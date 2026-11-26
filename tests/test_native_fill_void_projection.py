@@ -38,17 +38,25 @@ def test_zero_filled_without_any_native_void_evidence_is_not_zero_fee():
     assert cumulative_native_commission(empty) is None
 
 
-def test_real_native_void_reopens_same_bt_projection_and_pending_size_without_cash_mutation():
+@pytest.mark.parametrize('spilled', [False, True])
+def test_real_native_void_reopens_same_bt_projection_and_pending_size_without_cash_mutation(tmp_path, spilled):
     from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
     from tradelearn.core.broker_contracts import OrderRequest
     from tradelearn import engine as bt
     ins,native=filled_order();owner=N(_pending_size={});seen=[]
     broker=NautilusBroker(N());broker.bind(owner)
-    broker.bind_runtime(N(step_broker=lambda order,**kwargs:seen.append(order.clone())))
+    if spilled:
+        broker.enable_history_spill(tmp_path/'history.sqlite', identity='native-void-test')
     data=type('Data',(),{'_name':str(ins.id)})()
+    broker.bind_runtime(N(strategy=owner, feeds={str(ins.id): data},
+                          step_broker=lambda order,**kwargs:seen.append(order.clone())))
     request=OrderRequest(str(ins.id),'buy',.125,client_oid=str(native.client_order_id))
     order=broker.restore(request,data,native)
     assert order.status==bt.Order.Completed and owner._pending_size[data]==0.
+    if spilled:
+        flush_terminal(broker)
+        assert request.client_oid not in broker._orders.hot
     event=void_event(ins,native);native.apply(event)
     proof=dict(type='OrderFillVoided',event_id=str(event.event_id),reason=None,ts_event=int(event.ts_event))
     assert broker.apply(request.client_oid,status=native.status.name,filled_qty=float(native.filled_qty.as_double()),avg_price=native.avg_px,event_id=str(event.event_id),commission=cumulative_native_commission(native),native_ts_ns=int(event.ts_event),native_event=proof,native_correction=(native,event))

@@ -7,6 +7,12 @@ preserves acknowledged facts for readback and deduplication within the process.
 
 import math
 from collections.abc import MutableMapping
+from datetime import date, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from weakref import WeakValueDictionary
+
+import pandas as pd
 
 from tradelearn.backtest.models import Order
 
@@ -15,16 +21,54 @@ from .durable_history import DurabilityUnavailable, DurableHistory
 ORDERS = "broker_order"
 
 
-def _json_ready(value):
+def _pack_value(value):
+    if value is pd.NaT:
+        return {"kind": "nat", "value": None}
+    if isinstance(value, pd.Timestamp):
+        return {"kind": "timestamp", "value": [value.isoformat(), str(value.tz) if value.tz else None]}
+    if isinstance(value, datetime):
+        return {"kind": "datetime", "value": value.isoformat()}
+    if isinstance(value, date):
+        return {"kind": "date", "value": value.isoformat()}
+    if isinstance(value, Decimal):
+        return {"kind": "decimal", "value": str(value)}
+    if isinstance(value, float) and not math.isfinite(value):
+        return {"kind": "float", "value": str(value)}
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, dict):
-        return {str(k): _json_ready(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_ready(v) for v in value]
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
+        return {"kind": "mapping", "value": [[_pack_value(k), _pack_value(v)] for k, v in value.items()]}
+    if isinstance(value, tuple):
+        return {"kind": "tuple", "value": [_pack_value(item) for item in value]}
+    if isinstance(value, list):
+        return [_pack_value(item) for item in value]
     raise TypeError(f"projection cannot serialize {type(value).__name__}")
+
+
+def _unpack_value(value):
+    if isinstance(value, list):
+        return [_unpack_value(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    kind, payload = value["kind"], value["value"]
+    if kind == "nat":
+        return pd.NaT
+    if kind == "timestamp":
+        timestamp = pd.Timestamp(payload[0])
+        return timestamp.tz_convert(payload[1]) if payload[1] else timestamp
+    if kind == "datetime":
+        return datetime.fromisoformat(payload)
+    if kind == "date":
+        return date.fromisoformat(payload)
+    if kind == "decimal":
+        return Decimal(payload)
+    if kind == "float":
+        return float(payload)
+    if kind == "mapping":
+        return {_unpack_value(k): _unpack_value(v) for k, v in payload}
+    if kind == "tuple":
+        return tuple(_unpack_value(item) for item in payload)
+    raise ValueError(f"unknown history value kind {kind!r}")
 
 
 def _restore_key(key):
@@ -56,17 +100,22 @@ def snapshot_order(order):
         transmit=order.transmit,
         trailamount=order.trailamount,
         trailpercent=order.trailpercent,
-        info=_json_ready(dict(order.info)),
+        info=dict(order.info),
         executed=dict(
             size=executed.size,
             price=executed.price,
             value=executed.value,
-            comm=executed.comm if math.isfinite(float(executed.comm)) else None,
+            comm=executed.comm,
             remsize=executed.remsize,
+            dt=executed.dt,
         ),
         symbol=symbol,
-        valid=None if order.valid is None else str(order.valid),
-        created_ts=None if order.created_ts is None else str(order.created_ts),
+        valid=order.valid,
+        created_ts=order.created_ts,
+        created=vars(order.created).copy(),
+        bt_dates=order._bt_dates,
+        executed_dt_raw=getattr(order, "_executed_dt_raw", None),
+        limit_offset=getattr(order, "_limitoffset", None),
     )
 
 
@@ -89,20 +138,24 @@ def restore_order(snapshot, *, data, owner):
         valid=snapshot["valid"],
         created_ts=snapshot["created_ts"],
     )
-    order._initialize_clock(owner, submitted_at=snapshot["created_ts"])
+    if "created" in snapshot:
+        order.created = SimpleNamespace(**snapshot["created"])
+        order._bt_dates = snapshot["bt_dates"]
+        if snapshot["limit_offset"] is not None:
+            order._limitoffset = snapshot["limit_offset"]
+        if snapshot["executed_dt_raw"] is not None:
+            order._executed_dt_raw = snapshot["executed_dt_raw"]
+    else:
+        order._initialize_clock(owner, submitted_at=snapshot["created_ts"])
     executed = snapshot["executed"]
     order.executed.size = executed["size"]
     order.executed.price = executed["price"] if executed["price"] is not None else math.nan
     order.executed.value = executed["value"]
     order.executed.comm = executed["comm"] if executed["comm"] is not None else math.nan
     order.executed.remsize = executed["remsize"]
+    order.executed.dt = executed.get("dt")
     order.status = snapshot["status"]
     return order
-
-
-def snapshot_seen(seen):
-    return [[_json_ready(list(k) if isinstance(k, tuple) else k), _json_ready(list(p) if isinstance(p, tuple) else p)]
-            for k, p in seen.items()]
 
 
 def restore_seen(rows):
@@ -153,9 +206,16 @@ class HistorySpill:
         if text is None:
             self._key, self._value = oid, None
             return None
+        codec = text.get("value_codec")
+        if codec is None:
+            order, seen = text["order"], restore_seen(text["seen"])
+        elif codec == 1:
+            order, seen = _unpack_value(text["order"]), _unpack_value(text["seen"])
+        else:
+            raise ValueError(f"unknown broker history codec {codec!r}")
         self._value = dict(
-            order=text["order"],
-            seen=restore_seen(text["seen"]),
+            order=order,
+            seen=seen,
             seq=text["seq"],
             owner_symbol=text["owner_symbol"],
         )
@@ -186,6 +246,7 @@ class SpillOrders(MutableMapping):
     def __init__(self, spill=None):
         self.hot = {}
         self.hot_seq = {}
+        self._references = WeakValueDictionary()
         self._next = 0
         self.spill = spill
         if spill is not None:
@@ -194,7 +255,10 @@ class SpillOrders(MutableMapping):
     def _load(self, oid):
         if self.spill is None:
             raise KeyError(oid)
-        order, owner, _seen = self.spill.materialize(oid)
+        order = self._references.get(oid)
+        if order is None:
+            order, _owner, _seen = self.spill.materialize(oid)
+            self._references[oid] = order
         return order
 
     def __getitem__(self, oid):
@@ -328,13 +392,9 @@ def flush_terminal(broker):
     if spill is None or spill.error is not None:
         return
     original = spill.hot_terminal, spill.batch
-    spill.hot_terminal, spill.batch = 0, max(1, len(broker._orders.hot))
+    spill.hot_terminal, spill.batch = 0, 1
     try:
-        while broker._orders.hot:
-            before = len(broker._orders.hot)
-            spill_terminal(broker)
-            if len(broker._orders.hot) == before:
-                break
+        spill_terminal(broker)
     finally:
         spill.hot_terminal, spill.batch = original
 
@@ -368,12 +428,11 @@ def spill_terminal(broker):
             symbol = getattr(order.data, "_name", None) or getattr(order.data, "_symbol", None) or order.info.get("symbol")
             payload = dict(
                 seq=orders.hot_seq[oid],
-                order=snapshot_order(order),
-                seen=snapshot_seen(seen),
+                value_codec=1,
+                order=_pack_value(snapshot_order(order)),
+                seen=_pack_value(seen),
                 owner_symbol=str(symbol or "data0"),
             )
-            for part in (payload["order"], payload["seen"]):
-                _json_ready(part)
             records.append((ORDERS, oid, payload, ()))
         spill.store.put_many(records)
     except (DurabilityUnavailable, TypeError, ValueError, AttributeError) as error:
@@ -385,7 +444,7 @@ def spill_terminal(broker):
         return
     spill.forget()
     for oid in chosen:
-        orders.hot.pop(oid, None)
+        orders._references[oid] = orders.hot.pop(oid)
         orders.hot_seq.pop(oid, None)
         broker._owners.hot.pop(oid, None)
         for key in by_oid[oid]:

@@ -167,3 +167,57 @@ def test_spill_cannot_be_enabled_twice_on_an_empty_broker():
         with pytest.raises(ValueError, match="already enabled"):
             broker.enable_history_spill(f"{directory}/other.sqlite", identity="x")
         assert broker._history_spill is original
+
+
+def test_flush_spills_terminal_orders_with_active_orders_remaining(tmp_path):
+    from tradelearn_runtime.broker_history import flush_terminal
+
+    r, broker = runtime(tmp_path)
+    live = r.strategy.buy(size=1)
+    trade(r, broker, 1)
+    orders = broker.get_orders_history()
+    terminal_oid = orders[-1].info["client_oid"]
+    flush_terminal(broker)
+    assert live.info["client_oid"] in broker._orders.hot
+    assert terminal_oid not in broker._orders.hot
+    assert broker.lookup_order(terminal_oid).executed.size == 1
+
+
+def test_cold_replay_without_event_id_preserves_nested_payload(tmp_path):
+    from decimal import Decimal
+    from tradelearn_runtime.broker_history import flush_terminal
+
+    r, broker = runtime(tmp_path)
+    order = r.strategy.buy(size=1)
+    oid = order.info["client_oid"]
+    price = Decimal("10.00000000000000001")
+    marker = {"kind": "decimal", "value": "metadata"}
+    order.info["test_metadata"] = (price, marker)
+    event = {"fields": ("price", price)}
+    args = dict(status="FILLED", filled_qty=1, avg_price=price, native_event=event)
+    assert broker.apply(oid, **args)
+    flush_terminal(broker)
+    assert oid not in broker._orders.hot
+    del order
+    gc.collect()
+    assert broker.lookup_order(oid).info["test_metadata"] == (price, marker)
+    assert not broker.apply(oid, **args)
+
+
+def test_cold_projection_keeps_original_creation_and_execution_clocks(tmp_path):
+    from tradelearn_runtime.broker_history import flush_terminal
+
+    r, broker = runtime(tmp_path)
+    order = r.strategy.buy(size=1)
+    oid = order.info["client_oid"]
+    broker.apply(oid, status="FILLED", filled_qty=1, avg_price=10,
+                 native_ts_ns=1767225600000000001, event_id="F1")
+    clocks = order.created_ts, order.created.dt, order.executed.dt
+    r.step_market("A", dict(ts=pd.Timestamp("2026-01-02", tz="UTC"), open=100, high=110,
+                            low=90, close=100, volume=100))
+    flush_terminal(broker)
+    del order
+    gc.collect()
+    restored = broker.lookup_order(oid)
+    assert (restored.created_ts, restored.created.dt, restored.executed.dt) == clocks
+    assert restored.created.pclose == 10
