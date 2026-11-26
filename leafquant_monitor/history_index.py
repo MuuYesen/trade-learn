@@ -1,64 +1,37 @@
-"""Hot monitor indexes with spill to durable record_id pointers (facts stay in segments)."""
+"""Optional hot monitor indexes with acknowledged spill to record-bound snapshots.
+
+Facts are written only through the recorder. The spill index stores record_id plus the
+exact dedupe snapshot that was admitted with that record, so callbacks never scan segments.
+"""
 from __future__ import annotations
 
 import json
 import marshal
-import sqlite3
+import math
 import zlib
 from collections import OrderedDict
 from collections.abc import MutableMapping
 from pathlib import Path
 
 
-def load_fact_by_record_id(state_dir, record_id):
-    """Resolve one durable fact from segments, then compact recovery.sqlite."""
-    from .codec import decode_fact
-
-    segments = Path(state_dir) / "segments"
-    if segments.is_dir():
-        for path in sorted(segments.glob("*.log")):
-            with path.open("rb") as stream:
-                for raw in stream:
-                    if not raw.endswith(b"\n"):
-                        continue
-                    if len(raw) > 96 * 1024:
-                        raise ValueError("corrupt durable segment line")
-                    fact = decode_fact(json.loads(raw))
-                    if fact.get("record_id") == record_id:
-                        return fact
-    recovery = Path(state_dir) / "recovery.sqlite"
-    if recovery.is_file():
-        db = sqlite3.connect(recovery)
-        try:
-            row = db.execute("SELECT body FROM facts WHERE record_id=?", (record_id,)).fetchone()
-        finally:
-            db.close()
-        if row is not None:
-            from .recovery import RecoveryIndex
-
-            return RecoveryIndex._unpack(json.loads(row[0]))
-    raise KeyError(record_id)
+class IndexEntryMissing(RuntimeError):
+    """A cold index key exists but its durable snapshot cannot be read."""
 
 
-def order_reference_from_fact(fact):
-    fields = fact["fields"]
-    reference = fields["reference"]
-    return dict(
-        reference,
-        reference_id=fields["reference_id"],
-        reference_revision=fields["reference_revision"],
-        origin_run_id=fields["origin_run_id"],
-    )
-
-
-def fill_event_from_fact(fact):
-    return dict(fact["fields"])
+def _json_ready(value):
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): _json_ready(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_ready(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    raise TypeError(f"index snapshot cannot serialize {type(value).__name__}")
 
 
 class BoundedPackedHistory(MutableMapping):
-    """Packed hot rows plus acknowledged spill to record_id index; values reload from segments."""
-
-    def __init__(self, settings, *, namespace, hot_limit, batch, max_bytes, unpack_fact):
+    def __init__(self, settings, *, namespace, hot_limit, batch, max_bytes):
         if type(hot_limit) is not int or hot_limit < 1 or type(batch) is not int or batch < 1:
             raise ValueError("positive hot limit and spill batch required")
         self.settings = settings
@@ -66,21 +39,37 @@ class BoundedPackedHistory(MutableMapping):
         self.hot_limit = hot_limit
         self.batch = batch
         self.max_bytes = max_bytes
-        self._unpack = unpack_fact
         self._hot = OrderedDict()
+        self._cold_keys = set()
+        self._hydrated = False
         self.error = None
         self._store = None
         self._identity = (
             f"monitor-index:{settings.source}:{settings.strategy_id}:{settings.account_id}:{namespace}"
         )
+        self._index_path = Path(settings.state_dir) / f"monitor-index-{namespace}.sqlite"
 
     def _open_store(self):
         if self._store is None:
             from tradelearn_runtime.durable_history import DurableHistory
 
-            path = Path(self.settings.state_dir) / f"monitor-index-{self.namespace}.sqlite"
-            self._store = DurableHistory(str(path), identity=self._identity, max_bytes=self.max_bytes)
+            self._store = DurableHistory(str(self._index_path), identity=self._identity, max_bytes=self.max_bytes)
         return self._store
+
+    def close(self):
+        store = self._store
+        if store is not None:
+            store.close()
+            self._store = None
+
+    def _hydrate_cold_keys(self):
+        if self._hydrated:
+            return
+        self._hydrated = True
+        if not self._index_path.is_file():
+            return
+        store = self._open_store()
+        self._cold_keys = {key for key, _ in store.seq_keys(self.namespace)}
 
     def acknowledge(self, key, record_id):
         if type(record_id) is not str or not record_id:
@@ -96,11 +85,14 @@ class BoundedPackedHistory(MutableMapping):
         excess = len(self._hot) - self.hot_limit
         if excess < self.batch:
             return
-        pending = [(key, record_id) for key, (_, record_id) in self._hot.items() if record_id]
+        pending = [(key, record_id, marshal.loads(zlib.decompress(blob)))
+                   for key, (blob, record_id) in self._hot.items() if record_id]
         if len(pending) < self.batch:
             return
         chosen = pending[:excess]
-        records = [(self.namespace, key, dict(record_id=record_id), ()) for key, record_id in chosen]
+        records = []
+        for key, record_id, value in chosen:
+            records.append((self.namespace, key, dict(record_id=record_id, fields=_json_ready(value)), ()))
         from tradelearn_runtime.durable_history import DurabilityUnavailable
 
         try:
@@ -112,69 +104,85 @@ class BoundedPackedHistory(MutableMapping):
             logging.getLogger(__name__).warning(
                 "Monitor history index spill unavailable (%s); retaining in memory", self.error)
             return
-        for key, _ in chosen:
+        for key, _, _ in chosen:
             self._hot.pop(key, None)
+            self._cold_keys.add(key)
 
     def _cold(self, key):
-        store = self._open_store()
-        row = store.get(self.namespace, key)
-        if row is None:
+        if key not in self._cold_keys:
             raise KeyError(key)
-        fact = load_fact_by_record_id(self.settings.state_dir, row["record_id"])
-        return self._unpack(fact)
+        row = self._open_store().get(self.namespace, key)
+        if row is None or "fields" not in row:
+            raise IndexEntryMissing(f"monitor index missing snapshot for {key!r}")
+        return dict(row["fields"])
 
     def __getitem__(self, key):
         if key in self._hot:
             return marshal.loads(zlib.decompress(self._hot[key][0]))
+        self._hydrate_cold_keys()
         return self._cold(key)
 
     def __setitem__(self, key, value):
+        if key in self._cold_keys:
+            self._cold_keys.discard(key)
+            if self._store is not None:
+                self._store.delete(self.namespace, [key])
         self._hot[key] = (zlib.compress(marshal.dumps(value), 1), None)
         self._hot.move_to_end(key)
-        if self._store is not None and self._store.contains(self.namespace, key):
-            self._store.delete(self.namespace, [key])
         self.maybe_spill()
 
     def __delitem__(self, key):
         if key in self._hot:
             del self._hot[key]
             return
-        if self._store is None or not self._store.contains(self.namespace, key):
+        self._hydrate_cold_keys()
+        if key not in self._cold_keys:
             raise KeyError(key)
-        self._store.delete(self.namespace, [key])
+        self._open_store().delete(self.namespace, [key])
+        self._cold_keys.discard(key)
 
     def __contains__(self, key):
-        return key in self._hot or (self._store is not None and self._store.contains(self.namespace, key))
+        if key in self._hot:
+            return True
+        if self._index_path.is_file():
+            self._hydrate_cold_keys()
+            return key in self._cold_keys
+        return False
 
     def get(self, key, default=None):
         try:
             return self[key]
         except KeyError:
             return default
+        except IndexEntryMissing:
+            raise
 
     def __iter__(self):
-        store = self._store
-        if store is None:
-            yield from self._hot
-            return
-        for key in self._hot:
-            yield key
-        for key, _ in store.seq_keys(self.namespace):
+        self._hydrate_cold_keys()
+        yield from self._hot
+        for key in sorted(self._cold_keys):
             if key not in self._hot:
                 yield key
 
     def __len__(self):
-        store = self._store
-        spilled = 0 if store is None else sum(
-            1 for key, _ in store.seq_keys(self.namespace) if key not in self._hot)
-        return len(self._hot) + spilled
+        self._hydrate_cold_keys()
+        return len(self._hot) + len(self._cold_keys)
 
     def move_to_end(self, key):
         if key in self._hot:
             self._hot.move_to_end(key)
 
-    def popitem(self, last=True):
-        if self._hot:
-            key, (blob, _) = self._hot.popitem(last=last)
-            return key, marshal.loads(zlib.decompress(blob))
-        raise KeyError("pop from empty history")
+
+def make_packed_history(settings, namespace):
+    """Plain packed history unless history_hot_limit is explicitly positive."""
+    from .logger import _PackedHistory
+
+    if settings.history_hot_limit <= 0:
+        return _PackedHistory()
+    return BoundedPackedHistory(
+        settings,
+        namespace=namespace,
+        hot_limit=settings.history_hot_limit,
+        batch=settings.history_spill_batch,
+        max_bytes=settings.history_index_max_bytes,
+    )

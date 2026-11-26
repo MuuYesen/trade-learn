@@ -87,7 +87,7 @@ class MonitorSettings:
     segment_bytes: int = 8 * 1024 * 1024
     max_disk_bytes: int = 1024 * 1024 * 1024
     max_event_history: int = 100_000
-    history_hot_limit: int = 4096
+    history_hot_limit: int = 0
     history_spill_batch: int = 32
     history_index_max_bytes: int = 64 * 1024 * 1024
     archive_window_seconds: int = 300
@@ -108,11 +108,17 @@ class MonitorSettings:
             raise ValueError('invalid account observation source')
         if any(type(v) is not int or v <= 0 for v in (self.heartbeat_seconds, self.account_seconds,
                 self.capacity, self.segment_bytes, self.max_disk_bytes, self.max_event_history,
-                self.history_hot_limit, self.history_spill_batch, self.history_index_max_bytes,
                 self.archive_window_seconds)):
             raise ValueError('positive monitor budgets required')
-        if self.history_hot_limit > self.max_event_history:
-            raise ValueError('history hot limit cannot exceed max event history')
+        if type(self.history_hot_limit) is not int or self.history_hot_limit < 0:
+            raise ValueError('non-negative history hot limit required')
+        if self.history_hot_limit > 0:
+            if self.history_hot_limit > self.max_event_history:
+                raise ValueError('history hot limit cannot exceed max event history')
+            if type(self.history_spill_batch) is not int or self.history_spill_batch < 1:
+                raise ValueError('positive history spill batch required')
+            if type(self.history_index_max_bytes) is not int or self.history_index_max_bytes < 1:
+                raise ValueError('positive history index byte budget required')
         if not isinstance(self.state_dir, str) or not self.state_dir:
             raise ValueError('durable monitor state directory required')
         if self.sender_config is not None:
@@ -162,15 +168,11 @@ class TradeLogger:
         self._monotonic_ns = monotonic_ns
         self._error = None
         self._order_traces = {}
-        from .history_index import BoundedPackedHistory, fill_event_from_fact, order_reference_from_fact
-        index = dict(hot_limit=settings.history_hot_limit, batch=settings.history_spill_batch,
-                     max_bytes=settings.history_index_max_bytes)
-        self._order_references = BoundedPackedHistory(
-            settings, namespace='order_reference', unpack_fact=order_reference_from_fact, **index)
+        from .history_index import make_packed_history
+        self._order_references = make_packed_history(settings, 'order_reference')
         self._active_calculation = None
         self._pending_submits = {}
-        self._fill_events = BoundedPackedHistory(
-            settings, namespace='fill_event', unpack_fact=fill_event_from_fact, **index)
+        self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
         self._account_events = OrderedDict()
         self._account_info_carriers = {}
@@ -235,7 +237,8 @@ class TradeLogger:
                 if cid in self._order_references and self._order_references[cid]!=bound:
                     raise ValueError('durable order reference identity conflict')
                 self._order_references[cid]=bound
-                self._order_references.acknowledge(cid, fact['record_id'])
+                if hasattr(self._order_references, 'acknowledge'):
+                    self._order_references.acknowledge(cid, fact['record_id'])
                 if len(self._order_references)>self.settings.max_event_history:
                     raise ValueError('durable order reference history exceeds configured budget')
                 self._order_traces[cid]=fields.get('trace_id')
@@ -256,7 +259,8 @@ class TradeLogger:
             if not trade or not fields.get('event_id'):
                 continue
             self._fill_events[fields['event_id']] = dict(fields)
-            self._fill_events.acknowledge(fields['event_id'], fact['record_id'])
+            if hasattr(self._fill_events, 'acknowledge'):
+                self._fill_events.acknowledge(fields['event_id'], fact['record_id'])
             if len(self._fill_events) > self.settings.max_event_history:
                 raise ValueError('durable native event history exceeds configured identity budget')
             execution = self._execution_key(fields)
@@ -353,7 +357,10 @@ class TradeLogger:
             event_id = fields['event_id']
             if previous:
                 fields['execution_source_ts_ns'] = previous['fields'].get('execution_source_ts_ns')
-            replay = self._fill_events.get(event_id)
+            if event_id and event_id in self._fill_events:
+                replay = self._fill_events[event_id]
+            else:
+                replay = None
             if event_id and replay is None and len(self._fill_events) >= self.settings.max_event_history:
                 self._error = 'EventHistoryCapacityExhausted'
                 raise RuntimeError('native event identity budget exhausted; retain source and increase budget before continuing')
@@ -412,9 +419,11 @@ class TradeLogger:
         # retry against the last accepted correction parent, including voids.
         if kind in ('order_filled', 'order_fill_voided') and trade and event_id:
             self._fill_events[event_id] = dict(fields)
-            self._fill_events.acknowledge(event_id, fact['record_id'])
+            if hasattr(self._fill_events, 'acknowledge'):
+                self._fill_events.acknowledge(event_id, fact['record_id'])
             self._fill_events.move_to_end(event_id)
-            self._fill_events.maybe_spill()
+            if hasattr(self._fill_events, 'maybe_spill'):
+                self._fill_events.maybe_spill()
             if previous is None or fields.get('revision', 0) >= previous['revision']:
                 self._fills[execution] = dict(event_id=event_id, revision=fields.get('revision', 0), fields=dict(fields))
                 self._fills.move_to_end(execution)
@@ -484,8 +493,10 @@ class TradeLogger:
         self._order_traces[cid] = trace_id
         if prepared is not None:
             self._order_references[cid]=prepared
-            self._order_references.acknowledge(cid, ref_fact['record_id'])
-            self._order_references.maybe_spill()
+            if hasattr(self._order_references, 'acknowledge'):
+                self._order_references.acknowledge(cid, ref_fact['record_id'])
+            if hasattr(self._order_references, 'maybe_spill'):
+                self._order_references.maybe_spill()
 
     @staticmethod
     def _logical_account_info(info):
@@ -732,6 +743,11 @@ class TradeLogger:
         try:
             self._drain_account_event_scan()
         finally:
+            for name in ('_order_references', '_fill_events'):
+                history = getattr(self, name, None)
+                close = getattr(history, 'close', None)
+                if callable(close):
+                    close()
             result = json.loads(self.recorder.close())
             if self.sender is not None:
                 self.sender.stop.set()
