@@ -474,10 +474,8 @@ def _acknowledge_hot_order(broker, client_oid, *, seen_updates=None, create=Fals
         delete = ()
         if order.alive():
             records.append((RECOVERY_PENDING, client_oid, {"v": 1}, ()))
-            broker._recovery_blocks.add(client_oid)
         elif spill.store.contains(RECOVERY_PENDING, client_oid):
             delete = ((RECOVERY_PENDING, client_oid),)
-            broker._recovery_blocks.discard(client_oid)
         spill.store.put_many(records, delete=delete)
     except (DurabilityUnavailable, TypeError, ValueError, AttributeError) as error:
         spill.error = type(error).__name__ + ": " + str(error)
@@ -487,6 +485,10 @@ def _acknowledge_hot_order(broker, client_oid, *, seen_updates=None, create=Fals
                                             spill.error)
         return False
     spill.forget()
+    if order.alive():
+        broker._recovery_blocks.add(client_oid)
+    else:
+        broker._recovery_blocks.discard(client_oid)
     return True
 
 
