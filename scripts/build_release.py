@@ -58,6 +58,30 @@ def main(argv=None) -> int:
     if args.offline:
         command.append("--offline")
     subprocess.run(command, cwd=ROOT, env=build_environment(ROOT), check=True)
+    ic_receipt = (
+        ROOT.parent
+        / "交易策略/deploy/strategy/ic-btcusd-cfd-dual-ma-1s-v1.0/docker/linux_owned_wheel_builder_receipt.py"
+    )
+    if ic_receipt.is_file():
+        subprocess.run(
+            [
+                sys.executable,
+                str(ic_receipt),
+                "--repo-root",
+                str(ROOT),
+                "--out",
+                str(args.out.resolve()),
+                "--distribution",
+                "trade-learn",
+                "--wheel-prefix",
+                "trade_learn-",
+                "--build-entrypoint",
+                "scripts/build_release.py",
+                "--interpreter",
+                args.interpreter,
+            ],
+            check=True,
+        )
     return 0
 
 
