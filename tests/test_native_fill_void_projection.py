@@ -228,6 +228,99 @@ def test_cold_alive_lookup_blocks_recovery_without_authoritative_restore(tmp_pat
     assert owner2._pending_size.get(data, 0) == 0
 
 
+def test_restart_hydrates_recovery_pending_and_blocks_submit_without_lookup(tmp_path):
+    """Persisted pending CIDs alone block new orders; no lookup or order-blob scan required."""
+    from tradelearn.backtest.models import Order
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import RECOVERY_PENDING, flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda o=owner: N(strategy=o, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None)
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-recovery-persist')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker1.apply(
+        oid, status=native.status.name, filled_qty=0.0, avg_price=None, event_id=str(event.event_id),
+        commission=0.0, native_ts_ns=int(event.ts_event), native_event=proof, native_correction=(native, event),
+    )
+    broker1._history_spill.store.close()
+
+    owner2 = N(_pending_size={})
+    broker2 = NautilusBroker(N())
+    broker2.bind(owner2)
+    broker2.enable_history_spill(path, identity='native-recovery-persist')
+    broker2.bind_runtime(runtime(owner2))
+    assert oid in broker2._recovery_blocks
+    assert broker2._history_spill.store.contains(RECOVERY_PENDING, oid)
+    # no lookup_order
+    with pytest.raises(RuntimeError, match='unresolved submission blocks'):
+        broker2._submit(owner2, data, Order.Buy, .1)
+
+
+def test_restore_projection_authoritative_after_cold_lookup(tmp_path):
+    """Cold lookup must not short-circuit restore_projection; native recovery repairs pending_size."""
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+    from tradelearn import engine as bt
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda o=owner: N(strategy=o, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None)
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-restore-after-cold')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker1.apply(
+        oid, status=native.status.name, filled_qty=0.0, avg_price=None, event_id=str(event.event_id),
+        commission=0.0, native_ts_ns=int(event.ts_event), native_event=proof, native_correction=(native, event),
+    )
+    broker1._history_spill.store.close()
+
+    owner2 = N(_pending_size={})
+    broker2 = NautilusBroker(N())
+    class Gateway:
+        def lookup_order(self, client_oid):  # noqa: ARG002
+            return native
+
+        def validate_recovery(self, req, nat):  # noqa: ARG002
+            return None
+
+    broker2.gateway = Gateway()
+    broker2.bind(owner2)
+    broker2.enable_history_spill(path, identity='native-restore-after-cold')
+    broker2.bind_runtime(runtime(owner2))
+    broker2.lookup_order(oid)
+    assert owner2._pending_size.get(data, 0) == 0
+    order = broker2.restore_projection(request, data, native)
+    assert order.status == bt.Order.Accepted
+    assert owner2._pending_size[data] == pytest.approx(.125)
+    assert oid in broker2._orders.hot
+
+
 def test_void_reopen_keeps_original_durable_intent_and_terminal_proof(tmp_path):
     from tradelearn_runtime.intents import IntentJournal
     from tradelearn_runtime.order_corrections import native_void_evidence

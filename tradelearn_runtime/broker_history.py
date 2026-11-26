@@ -19,6 +19,7 @@ from tradelearn.backtest.models import Order
 from .durable_history import DurabilityUnavailable, DurableHistory
 
 ORDERS = "broker_order"
+RECOVERY_PENDING = "broker_recovery_pending"
 
 
 def _pack_value(value):
@@ -261,8 +262,7 @@ class SpillOrders(MutableMapping):
             self._references[oid] = order
             broker = self.spill._broker
             if broker is not None and order.alive():
-                # Cold readback is not authoritative active recovery; match restore guard.
-                broker._recovery_blocks.add(oid)
+                note_recovery_pending(broker, oid)
         return order
 
     def __getitem__(self, oid):
@@ -390,6 +390,39 @@ class SpillSeen(MutableMapping):
         return len(self.hot)
 
 
+def hydrate_recovery_blocks(broker):
+    spill = broker._history_spill
+    if spill is None or spill.error is not None:
+        return
+    try:
+        for key, _ in spill.store.items(RECOVERY_PENDING):
+            broker._recovery_blocks.add(key)
+    except (DurabilityUnavailable, RuntimeError, ValueError):
+        return
+
+
+def note_recovery_pending(broker, client_oid):
+    broker._recovery_blocks.add(client_oid)
+    spill = broker._history_spill
+    if spill is None or spill.error is not None:
+        return
+    try:
+        spill.store.put(RECOVERY_PENDING, client_oid, {"v": 1})
+    except DurabilityUnavailable:
+        return
+
+
+def clear_recovery_pending(broker, client_oid):
+    broker._recovery_blocks.discard(client_oid)
+    spill = broker._history_spill
+    if spill is None or spill.error is not None:
+        return
+    try:
+        spill.store.delete(RECOVERY_PENDING, [client_oid])
+    except (DurabilityUnavailable, RuntimeError, ValueError):
+        return
+
+
 def flush_terminal(broker):
     """Spill every eligible terminal order before shutdown or handoff."""
     spill = broker._history_spill
@@ -446,6 +479,10 @@ def _acknowledge_hot_order(broker, client_oid, *, seen_updates=None, create=Fals
                                             spill.error)
         return False
     spill.forget()
+    if order.alive():
+        note_recovery_pending(broker, client_oid)
+    else:
+        clear_recovery_pending(broker, client_oid)
     return True
 
 
@@ -492,4 +529,5 @@ def enable(broker, path, *, identity, hot_terminal=256, batch=32, max_bytes=64 *
     broker._orders = SpillOrders(spill)
     broker._owners = SpillOwners(spill)
     broker._seen = SpillSeen(spill)
+    hydrate_recovery_blocks(broker)
     return spill

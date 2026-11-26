@@ -377,7 +377,9 @@ class NautilusBroker:
         self._seen[key]=payload
         if raw_correction is not None:self._void_event_payloads[key]=raw_correction
         self._unresolved.discard(client_oid)
-        if terminal:self._recovery_blocks.discard(client_oid)
+        if terminal:
+            from .broker_history import clear_recovery_pending
+            clear_recovery_pending(self, client_oid)
         self._notify(owner,order)
         if self._history_spill is not None:
             from .broker_history import ORDERS, refresh_acknowledged, spill_terminal
@@ -388,7 +390,13 @@ class NautilusBroker:
 
     def restore_projection(self,request,data,native=None):
         self._check_mutation()
-        if request.client_oid in self._orders:return self._orders[request.client_oid]
+        oid = request.client_oid
+        hot = getattr(self._orders, 'hot', None)
+        if hot is not None:
+            if oid in hot and oid not in self._recovery_blocks:
+                return self._orders[oid]
+        elif oid in self._orders:
+            return self._orders[oid]
         native=native if native is not None else self.gateway.lookup_order(request.client_oid)
         if native is None:raise RuntimeError('recovery has no authoritative native order')
         if not callable(getattr(self.gateway,'validate_recovery',None)):
@@ -399,7 +407,14 @@ class NautilusBroker:
     def restore(self,request,data,native):
         self._check_mutation()
         oid=request.client_oid
-        if oid in self._orders:raise ValueError('duplicate recovery projection')
+        hot = getattr(self._orders, 'hot', None)
+        if hot is not None:
+            if oid in hot:
+                raise ValueError('duplicate recovery projection')
+            if oid in self._orders:
+                self._orders._references.pop(oid, None)
+        elif oid in self._orders:
+            raise ValueError('duplicate recovery projection')
         order=Order._from_request(next(self._refs),request,data=data)
         order._initialize_clock(self.owner)
         order.status=Order.Submitted
@@ -430,7 +445,9 @@ class NautilusBroker:
                        commission=cumulative_native_commission(native),
                        native_ts_ns=int(native.ts_last),total_qty=float(native.quantity.as_double()),
                        native_event=native_event_evidence(native.last_event))
-        if order.alive():self._recovery_blocks.add(oid)
+        if order.alive():
+            from .broker_history import note_recovery_pending
+            note_recovery_pending(self, oid)
         return order
 
     def lookup_order(self, client_oid):
