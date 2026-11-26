@@ -59,6 +59,7 @@ class NautilusBroker:
         self._void_event_payloads = {}
         self._unresolved = set()
         self._recovery_blocks = set()
+        self._history_spill = None
         self._thread = get_ident()
         self.storage = None
         from tradelearn.engine.comminfo import CommInfoBase
@@ -71,6 +72,18 @@ class NautilusBroker:
             raise RuntimeError('broker projection cannot be reused across runtimes')
         self.gateway = gateway
         self._thread = get_ident()
+
+    def enable_history_spill(self, path, *, identity, hot_terminal=256, batch=32, max_bytes=64 * 1024 * 1024):
+        """Opt in before the first order: acknowledged spill of terminal history."""
+        self._check_thread()
+        if self._history_spill is not None:
+            raise ValueError("history spill already enabled")
+        from .broker_history import enable
+        return enable(self, path, identity=identity, hot_terminal=hot_terminal, batch=batch, max_bytes=max_bytes)
+
+    def _hot_orders(self):
+        # Pending-transmit and active orders are never spilled.
+        return getattr(self._orders, 'hot', self._orders)
 
     def bind_runtime(self, runtime):
         self.runtime = runtime
@@ -238,7 +251,7 @@ class NautilusBroker:
         order._group_root = root
         order._pending_transmit = True
         order._native_request, order._native_controls = request, controls
-        orders = [value for value in self._orders.values()
+        orders = [value for value in self._hot_orders().values()
                   if getattr(value, '_pending_transmit', False) and value._group_root == root]
         orders.append(order)
         entries = [dict(request=value._native_request, controls=value._native_controls,
@@ -335,6 +348,9 @@ class NautilusBroker:
         terminal=mapping[status] in (Order.Completed,Order.Canceled,Order.Expired,Order.Rejected)
         if status=='FILLED' and qty!=new_total:
             raise ValueError('full fill requires full cumulative quantity')
+        if self._history_spill is not None:
+            self._orders.promote(client_oid)
+            self._owners.promote(client_oid)
         delta=qty-old
         sign=1 if order.isbuy() else -1
         order.size=sign*new_total
@@ -363,6 +379,9 @@ class NautilusBroker:
         self._unresolved.discard(client_oid)
         if terminal:self._recovery_blocks.discard(client_oid)
         self._notify(owner,order)
+        if self._history_spill is not None:
+            from .broker_history import spill_terminal
+            spill_terminal(self)
         return True
 
     def restore_projection(self,request,data,native=None):
@@ -421,7 +440,7 @@ class NautilusBroker:
         oid=order if isinstance(order,str) else order.info['client_oid']
         staged = self._orders.get(oid)
         if staged is not None and getattr(staged, '_pending_transmit', False):
-            group = [value for value in self._orders.values()
+            group = [value for value in self._hot_orders().values()
                      if getattr(value, '_pending_transmit', False)
                      and value._group_root == staged._group_root and value.alive()]
             for value in group:
