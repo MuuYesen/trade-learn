@@ -52,13 +52,13 @@ def test_len_and_contains_bounded_without_per_insert_store_open():
             opened.append(1)
             return real_open()
 
-            with patch.object(history, "_open_store", side_effect=track_open):
-                for n in range(5):
-                    history[f"E{n}"] = {"event_id": f"E{n}"}
-                    history.acknowledge(f"E{n}", f"run:{n}")
-                    history.maybe_spill()
-                assert len(history) == 5
-                after_spill_opens = len(opened)
+        with patch.object(history, "_open_store", side_effect=track_open):
+            for n in range(5):
+                history[f"E{n}"] = {"event_id": f"E{n}"}
+                history.acknowledge(f"E{n}", f"run:{n}")
+                history.maybe_spill()
+            assert len(history) == 5
+            after_spill_opens = len(opened)
             assert len(history) == 5
             assert len(opened) == after_spill_opens
 
@@ -155,3 +155,35 @@ class _Recorder:
         return self.status()
 
     flush = status
+
+
+def test_logger_spills_only_after_native_recorder_confirms_durability(tmp_path):
+    from types import SimpleNamespace
+
+    class QueuedRecorder(_Recorder):
+        durable = 0
+
+        def status(self):
+            return f'{{"run_id":"test-run","accepted":{len(self.rows)},"durable":{self.durable},"error":null}}'
+
+        flush = status
+
+    recorder = QueuedRecorder(tmp_path)
+    logger = TradeLogger(settings(str(tmp_path), hot=1, batch=1), recorder=recorder)
+
+    def record_fill(n):
+        event = SimpleNamespace(strategy_id="ic-test", account_id="123", client_order_id=f"C{n}",
+                                instrument_id="BTCUSD.CTRADER", order_side="BUY", last_qty="0.01",
+                                last_px="100.25", trade_id=f"T{n}", id=f"E{n}", ts_event=1_000+n)
+        logger.record_event("order_filled", event)
+
+    for n in range(3):
+        record_fill(n)
+    assert len(logger._fill_events._hot) == 3
+    assert logger._fill_events._store is None
+    recorder.durable = len(recorder.rows)
+    logger.flush()
+    assert len(logger._fill_events._hot) == 1
+    assert logger._fill_events._store.count("fill_event") == 2
+    assert logger._fill_events["E0"]["trade_id"] == "T0"
+    logger.close()

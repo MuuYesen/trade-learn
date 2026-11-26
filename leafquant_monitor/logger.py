@@ -239,6 +239,7 @@ class TradeLogger:
                 self._order_references[cid]=bound
                 if hasattr(self._order_references, 'acknowledge'):
                     self._order_references.acknowledge(cid, fact['record_id'])
+                    self._order_references.maybe_spill()
                 if len(self._order_references)>self.settings.max_event_history:
                     raise ValueError('durable order reference history exceeds configured budget')
                 self._order_traces[cid]=fields.get('trace_id')
@@ -261,6 +262,7 @@ class TradeLogger:
             self._fill_events[fields['event_id']] = dict(fields)
             if hasattr(self._fill_events, 'acknowledge'):
                 self._fill_events.acknowledge(fields['event_id'], fact['record_id'])
+                self._fill_events.maybe_spill()
             if len(self._fill_events) > self.settings.max_event_history:
                 raise ValueError('durable native event history exceeds configured identity budget')
             execution = self._execution_key(fields)
@@ -423,7 +425,7 @@ class TradeLogger:
                 self._fill_events.acknowledge(event_id, fact['record_id'])
             self._fill_events.move_to_end(event_id)
             if hasattr(self._fill_events, 'maybe_spill'):
-                self._fill_events.maybe_spill()
+                self._fill_events.maybe_spill(self._history_is_durable)
             if previous is None or fields.get('revision', 0) >= previous['revision']:
                 self._fills[execution] = dict(event_id=event_id, revision=fields.get('revision', 0), fields=dict(fields))
                 self._fills.move_to_end(execution)
@@ -496,7 +498,7 @@ class TradeLogger:
             if hasattr(self._order_references, 'acknowledge'):
                 self._order_references.acknowledge(cid, ref_fact['record_id'])
             if hasattr(self._order_references, 'maybe_spill'):
-                self._order_references.maybe_spill()
+                self._order_references.maybe_spill(self._history_is_durable)
 
     @staticmethod
     def _logical_account_info(info):
@@ -726,6 +728,15 @@ class TradeLogger:
             result['sender'] = self.sender.health()
         return result
 
+    @staticmethod
+    def _recorder_is_durable(state):
+        accepted, durable = state.get('accepted'), state.get('durable')
+        return (not state.get('error') and type(accepted) is int and type(durable) is int
+                and accepted >= 0 and durable == accepted)
+
+    def _history_is_durable(self):
+        return self._recorder_is_durable(json.loads(self.recorder.status()))
+
     def flush(self):
         result = json.loads(self.recorder.flush())
         if result.get('error'):
@@ -735,6 +746,9 @@ class TradeLogger:
         # recovery. Preserve unrelated observation/IO errors.
         if self._error == 'storage: recorder disk limit exceeded':
             self._error = None
+        if self.settings.history_hot_limit and self._recorder_is_durable(result):
+            self._order_references.maybe_spill()
+            self._fill_events.maybe_spill()
         return result
 
     def close(self):

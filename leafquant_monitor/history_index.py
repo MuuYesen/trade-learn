@@ -80,7 +80,7 @@ class BoundedPackedHistory(MutableMapping):
         blob, _ = self._hot[key]
         self._hot[key] = (blob, record_id)
 
-    def maybe_spill(self):
+    def maybe_spill(self, durable=None):
         if self.error is not None:
             return
         excess = len(self._hot) - self.hot_limit
@@ -88,7 +88,7 @@ class BoundedPackedHistory(MutableMapping):
             return
         pending = ((key, blob, record_id) for key, (blob, record_id) in self._hot.items() if record_id)
         chosen = list(islice(pending, excess))
-        if len(chosen) < self.batch:
+        if len(chosen) < self.batch or (durable is not None and not durable()):
             return
         records = []
         for key, blob, record_id in chosen:
@@ -131,7 +131,6 @@ class BoundedPackedHistory(MutableMapping):
         self._cold_keys.discard(key)
         self._hot[key] = (blob, None)
         self._hot.move_to_end(key)
-        self.maybe_spill()
 
     def __delitem__(self, key):
         if key in self._hot:
