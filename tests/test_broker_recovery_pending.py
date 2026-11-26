@@ -87,6 +87,7 @@ def test_void_acknowledge_atomic_pending_and_orders(tmp_path):
     )
     assert not store.contains(RECOVERY_PENDING, oid)
     assert store.get(ORDERS, oid) == frozen_row
+    assert oid in broker._recovery_blocks
     assert len(attempts) == 1
     assert any(rec[0] == RECOVERY_PENDING for rec in attempts[0][0])
     assert any(rec[0] == ORDERS for rec in attempts[0][0])

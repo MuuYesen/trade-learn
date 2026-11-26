@@ -377,17 +377,21 @@ class NautilusBroker:
         self._seen[key]=payload
         if raw_correction is not None:self._void_event_payloads[key]=raw_correction
         self._unresolved.discard(client_oid)
-        self._notify(owner,order)
         if self._history_spill is not None:
             from .broker_history import ORDERS, clear_recovery_pending, refresh_acknowledged, spill_terminal
-            if client_oid in self._orders.hot and self._history_spill.store.contains(ORDERS, client_oid):
+
+            if self._history_spill.store.contains(ORDERS, client_oid):
+                if not terminal:
+                    self._recovery_blocks.add(client_oid)
                 refresh_acknowledged(self, client_oid)
             elif terminal and client_oid in self._recovery_blocks:
-                if not self._history_spill.store.contains(ORDERS, client_oid):
-                    clear_recovery_pending(self, client_oid)
+                clear_recovery_pending(self, client_oid)
+            self._notify(owner,order)
             spill_terminal(self)
-        elif terminal and client_oid in self._recovery_blocks:
-            self._recovery_blocks.discard(client_oid)
+        else:
+            if terminal:
+                self._recovery_blocks.discard(client_oid)
+            self._notify(owner,order)
         return True
 
     def restore_projection(self,request,data,native=None):
