@@ -104,8 +104,14 @@ def test_setitem_does_not_drop_cold_pointer_before_acknowledgement():
         history.maybe_spill()
         assert "K" in history._cold_keys
         history["K"] = {"event_id": "K", "v": 2}
+        assert history._store.get("fill_event", "K")["record_id"] == "run:1"
         history.acknowledge("K", "run:3")
         assert "K" in history._hot
+        history.close()
+        reopened = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                        max_bytes=state.history_index_max_bytes)
+        assert reopened["K"] == {"event_id": "K", "v": 1}
+        reopened.close()
 
 
 def test_low_max_event_history_without_spill_opt_in_still_valid():

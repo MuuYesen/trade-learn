@@ -11,6 +11,7 @@ import math
 import zlib
 from collections import OrderedDict
 from collections.abc import MutableMapping
+from itertools import islice
 from pathlib import Path
 
 
@@ -85,13 +86,13 @@ class BoundedPackedHistory(MutableMapping):
         excess = len(self._hot) - self.hot_limit
         if excess < self.batch:
             return
-        pending = [(key, record_id, marshal.loads(zlib.decompress(blob)))
-                   for key, (blob, record_id) in self._hot.items() if record_id]
-        if len(pending) < self.batch:
+        pending = ((key, blob, record_id) for key, (blob, record_id) in self._hot.items() if record_id)
+        chosen = list(islice(pending, excess))
+        if len(chosen) < self.batch:
             return
-        chosen = pending[:excess]
         records = []
-        for key, record_id, value in chosen:
+        for key, blob, record_id in chosen:
+            value = marshal.loads(zlib.decompress(blob))
             records.append((self.namespace, key, dict(record_id=record_id, fields=_json_ready(value)), ()))
         from tradelearn_runtime.durable_history import DurabilityUnavailable
 
@@ -123,16 +124,19 @@ class BoundedPackedHistory(MutableMapping):
         return self._cold(key)
 
     def __setitem__(self, key, value):
-        if key in self._cold_keys:
-            self._cold_keys.discard(key)
-            if self._store is not None:
-                self._store.delete(self.namespace, [key])
-        self._hot[key] = (zlib.compress(marshal.dumps(value), 1), None)
+        blob = zlib.compress(marshal.dumps(value), 1)
+        self._hydrate_cold_keys()
+        # The hot value shadows the last acknowledged snapshot until its own
+        # durable write commits. A restart can still find the previous snapshot.
+        self._cold_keys.discard(key)
+        self._hot[key] = (blob, None)
         self._hot.move_to_end(key)
         self.maybe_spill()
 
     def __delitem__(self, key):
         if key in self._hot:
+            if self._store is not None and self._store.contains(self.namespace, key):
+                self._store.delete(self.namespace, [key])
             del self._hot[key]
             return
         self._hydrate_cold_keys()
