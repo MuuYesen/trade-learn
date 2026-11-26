@@ -259,6 +259,10 @@ class SpillOrders(MutableMapping):
         if order is None:
             order, _owner, _seen = self.spill.materialize(oid)
             self._references[oid] = order
+            broker = self.spill._broker
+            if broker is not None and order.alive():
+                # Cold readback is not authoritative active recovery; match restore guard.
+                broker._recovery_blocks.add(oid)
         return order
 
     def __getitem__(self, oid):
@@ -399,37 +403,40 @@ def flush_terminal(broker):
         spill.hot_terminal, spill.batch = original
 
 
-def refresh_acknowledged(broker, client_oid):
-    """Replace a cold acknowledged snapshot after correction without evicting hot state."""
+def _acknowledge_hot_order(broker, client_oid, *, seen_updates=None, create=False):
+    """Write the current hot projection to durable storage without evicting hot state."""
     spill = broker._history_spill
     if spill is None or spill.error is not None:
-        return
-    if not spill.store.contains(ORDERS, client_oid):
-        return
+        return False
+    exists = spill.store.contains(ORDERS, client_oid)
+    if not exists and not create:
+        return False
     orders = broker._orders
     order = orders.hot.get(client_oid)
     if order is None:
-        return
-    owner = broker._owners[client_oid]
-    previous = spill.record(client_oid)
+        return False
+    previous = spill.record(client_oid) if exists else None
     seen = dict(previous["seen"]) if previous is not None else {}
-    for key, value in broker._seen.hot.items():
-        if isinstance(key, tuple) and key and key[0] == client_oid:
-            seen[key] = value
+    if seen_updates is not None:
+        seen.update(seen_updates)
+    else:
+        for key, value in broker._seen.hot.items():
+            if isinstance(key, tuple) and key and key[0] == client_oid:
+                seen[key] = value
     symbol = getattr(order.data, "_name", None) or getattr(order.data, "_symbol", None) or order.info.get("symbol")
     seq = orders.hot_seq.get(client_oid)
     if seq is None and previous is not None:
         seq = previous["seq"]
     if seq is None:
-        return
-    payload = dict(
-        seq=seq,
-        value_codec=1,
-        order=_pack_value(snapshot_order(order)),
-        seen=_pack_value(seen),
-        owner_symbol=str(symbol or "data0"),
-    )
+        return False
     try:
+        payload = dict(
+            seq=seq,
+            value_codec=1,
+            order=_pack_value(snapshot_order(order)),
+            seen=_pack_value(seen),
+            owner_symbol=str(symbol or "data0"),
+        )
         spill.store.put_many([(ORDERS, client_oid, payload, ())])
     except (DurabilityUnavailable, TypeError, ValueError, AttributeError) as error:
         spill.error = type(error).__name__ + ": " + str(error)
@@ -437,8 +444,14 @@ def refresh_acknowledged(broker, client_oid):
 
         logging.getLogger(__name__).warning("Frontend history spill unavailable (%s); retaining in memory",
                                             spill.error)
-        return
+        return False
     spill.forget()
+    return True
+
+
+def refresh_acknowledged(broker, client_oid, *, seen_updates=None):
+    """Replace a cold acknowledged snapshot without evicting hot state."""
+    _acknowledge_hot_order(broker, client_oid, seen_updates=seen_updates)
 
 
 def spill_terminal(broker):
@@ -459,32 +472,9 @@ def spill_terminal(broker):
     for key, value in broker._seen.hot.items():
         if isinstance(key, tuple) and key and key[0] in by_oid:
             by_oid[key[0]][key] = value
-    records = []
-    try:
-        for oid in chosen:
-            order = orders.hot[oid]
-            owner = broker._owners[oid]
-            previous = spill.record(oid)
-            seen = dict(previous["seen"]) if previous is not None else {}
-            seen.update(by_oid[oid])
-            symbol = getattr(order.data, "_name", None) or getattr(order.data, "_symbol", None) or order.info.get("symbol")
-            payload = dict(
-                seq=orders.hot_seq[oid],
-                value_codec=1,
-                order=_pack_value(snapshot_order(order)),
-                seen=_pack_value(seen),
-                owner_symbol=str(symbol or "data0"),
-            )
-            records.append((ORDERS, oid, payload, ()))
-        spill.store.put_many(records)
-    except (DurabilityUnavailable, TypeError, ValueError, AttributeError) as error:
-        spill.error = type(error).__name__ + ": " + str(error)
-        import logging
-
-        logging.getLogger(__name__).warning("Frontend history spill unavailable (%s); retaining in memory",
-                                            spill.error)
-        return
-    spill.forget()
+    for oid in chosen:
+        if not _acknowledge_hot_order(broker, oid, seen_updates=by_oid[oid], create=True):
+            return
     for oid in chosen:
         orders._references[oid] = orders.hot.pop(oid)
         orders.hot_seq.pop(oid, None)

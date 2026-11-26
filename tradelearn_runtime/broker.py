@@ -380,8 +380,8 @@ class NautilusBroker:
         if terminal:self._recovery_blocks.discard(client_oid)
         self._notify(owner,order)
         if self._history_spill is not None:
-            from .broker_history import refresh_acknowledged, spill_terminal
-            if correction is not None and order.alive():
+            from .broker_history import ORDERS, refresh_acknowledged, spill_terminal
+            if client_oid in self._orders.hot and self._history_spill.store.contains(ORDERS, client_oid):
                 refresh_acknowledged(self, client_oid)
             spill_terminal(self)
         return True

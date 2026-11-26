@@ -67,7 +67,7 @@ def test_real_native_void_reopens_same_bt_projection_and_pending_size_without_ca
 
 
 def test_cold_void_correction_survives_broker_restart(tmp_path):
-    """Stale terminal spill must not mask void-reopened projection on a new broker."""
+    """Durable sqlite matches void-reopened Accepted after broker restart (not stale FILLED)."""
     from tradelearn_runtime.broker import NautilusBroker
     from tradelearn_runtime.broker_history import flush_terminal
     from tradelearn.core.broker_contracts import OrderRequest
@@ -124,6 +124,108 @@ def test_cold_void_correction_survives_broker_restart(tmp_path):
     assert reopened.status == bt.Order.Accepted
     assert reopened.executed.size == 0.0
     assert owner._pending_size[data] == .125
+
+
+def test_cold_void_refill_survives_broker_restart(tmp_path):
+    """After fill→cold→void, a genuine re-fill must persist through restart (hot below spill batch)."""
+    from nautilus_trader.core import UUID4
+    from nautilus_trader import model as m
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+    from tradelearn import engine as bt
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda: N(strategy=owner, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None)
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-void-refill-restart')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    broker1._history_spill.store.close()
+
+    broker2 = NautilusBroker(N())
+    broker2.bind(owner)
+    broker2.enable_history_spill(path, identity='native-void-refill-restart')
+    broker2.bind_runtime(runtime())
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker2.apply(
+        oid, status=native.status.name, filled_qty=0.0, avg_price=None, event_id=str(event.event_id),
+        commission=0.0, native_ts_ns=int(event.ts_event), native_event=proof, native_correction=(native, event),
+    )
+    fill = m.OrderFilled(
+        native.trader_id, native.strategy_id, ins.id, native.client_order_id, native.venue_order_id,
+        native.account_id, m.TradeId('T-002'), m.OrderSide.BUY, m.OrderType.MARKET, ins.make_qty(.125),
+        ins.make_price(1100), m.Currency.from_str('USDT'), m.LiquiditySide.TAKER, UUID4(), 6, 6, False,
+        position_id=m.PositionId('P-001'), commission=m.Money(1, m.Currency.from_str('USDT')),
+    )
+    native.apply(fill)
+    broker2.apply(oid, status='FILLED', filled_qty=.125, avg_price=1100.0, event_id=str(fill.event_id),
+                  commission=1.0, native_ts_ns=6)
+    assert broker2.lookup_order(oid).status == bt.Order.Completed
+    assert oid in broker2._orders.hot
+    broker2._history_spill.store.close()
+
+    broker3 = NautilusBroker(N())
+    broker3.bind(owner)
+    broker3.enable_history_spill(path, identity='native-void-refill-restart')
+    broker3.bind_runtime(runtime())
+    completed = broker3.lookup_order(oid)
+    assert completed.status == bt.Order.Completed
+    assert completed.executed.size == pytest.approx(.125)
+    assert completed.executed.price == pytest.approx(1100.0)
+
+
+def test_cold_alive_lookup_blocks_recovery_without_authoritative_restore(tmp_path):
+    """Cold Accepted readback is not active recovery: recovery_blocks only, no pending/open repair."""
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+    from tradelearn import engine as bt
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda: N(strategy=owner, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None)
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-cold-active-guard')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker1.apply(
+        oid, status=native.status.name, filled_qty=0.0, avg_price=None, event_id=str(event.event_id),
+        commission=0.0, native_ts_ns=int(event.ts_event), native_event=proof, native_correction=(native, event),
+    )
+    assert oid in broker1._orders.hot
+    broker1._history_spill.store.close()
+
+    owner2 = N(_pending_size={})
+    broker2 = NautilusBroker(N())
+    broker2.bind(owner2)
+    broker2.enable_history_spill(path, identity='native-cold-active-guard')
+    broker2.bind_runtime(N(strategy=owner2, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None))
+    order = broker2.lookup_order(oid)
+    assert order.status == bt.Order.Accepted
+    assert oid in broker2._recovery_blocks
+    assert oid not in broker2._active_orders
+    assert owner2._pending_size.get(data, 0) == 0
 
 
 def test_void_reopen_keeps_original_durable_intent_and_terminal_proof(tmp_path):
