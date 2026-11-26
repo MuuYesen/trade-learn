@@ -98,16 +98,21 @@ class DurableHistory:
         """Commit one record and its aliases; return only after acknowledgement."""
         self.put_many([(ns, key, value, aliases)])
 
-    def put_many(self, records):
-        """Commit all records in one transaction; none is acknowledged on failure."""
+    def put_many(self, records, *, delete=()):
+        """Commit inserts/replaces and optional deletes in one transaction."""
         self._check()
+        delete = [(ns, str(key)) for ns, key in delete]
+        if not records and not delete:
+            return
         rows = [(ns, str(key), json.dumps(value, separators=(",", ":"), allow_nan=False), tuple(aliases))
                 for ns, key, value, aliases in records]
-        if self.size_bytes() + sum(len(text) for _, _, text, _ in rows) * 2 > self.max_bytes:
+        if rows and self.size_bytes() + sum(len(text) for _, _, text, _ in rows) * 2 > self.max_bytes:
             raise DurabilityUnavailable("durable history byte budget reached")
         seq = self._seq
         try:
             with self._tx():
+                for ns, key in delete:
+                    self._db.execute("DELETE FROM records WHERE ns=? AND key=?", (ns, key))
                 for ns, key, text, aliases in rows:
                     seq += 1
                     self._db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)", (ns, key, seq, text))

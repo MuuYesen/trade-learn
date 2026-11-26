@@ -447,7 +447,7 @@ class NautilusBroker:
                        native_event=native_event_evidence(native.last_event))
         if order.alive():
             from .broker_history import note_recovery_pending
-            note_recovery_pending(self, oid)
+            note_recovery_pending(self, oid, durable=True)
         return order
 
     def lookup_order(self, client_oid):

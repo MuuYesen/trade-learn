@@ -262,7 +262,7 @@ class SpillOrders(MutableMapping):
             self._references[oid] = order
             broker = self.spill._broker
             if broker is not None and order.alive():
-                note_recovery_pending(broker, oid)
+                broker._recovery_blocks.add(oid)
         return order
 
     def __getitem__(self, oid):
@@ -390,26 +390,27 @@ class SpillSeen(MutableMapping):
         return len(self.hot)
 
 
+def _validate_recovery_marker(value, *, client_oid):
+    if not isinstance(value, dict) or value.get("v") != 1:
+        raise ValueError(f"unreadable broker recovery pending marker for {client_oid!r}")
+
+
 def hydrate_recovery_blocks(broker):
     spill = broker._history_spill
     if spill is None or spill.error is not None:
         return
-    try:
-        for key, _ in spill.store.items(RECOVERY_PENDING):
-            broker._recovery_blocks.add(key)
-    except (DurabilityUnavailable, RuntimeError, ValueError):
-        return
+    for key, value in spill.store.items(RECOVERY_PENDING):
+        _validate_recovery_marker(value, client_oid=key)
+        broker._recovery_blocks.add(key)
 
 
-def note_recovery_pending(broker, client_oid):
+def note_recovery_pending(broker, client_oid, *, durable=False):
+    """Record in-memory recovery guard; durable marker only when explicitly requested."""
     broker._recovery_blocks.add(client_oid)
     spill = broker._history_spill
-    if spill is None or spill.error is not None:
+    if not durable or spill is None or spill.error is not None:
         return
-    try:
-        spill.store.put(RECOVERY_PENDING, client_oid, {"v": 1})
-    except DurabilityUnavailable:
-        return
+    spill.store.put(RECOVERY_PENDING, client_oid, {"v": 1})
 
 
 def clear_recovery_pending(broker, client_oid):
@@ -417,10 +418,9 @@ def clear_recovery_pending(broker, client_oid):
     spill = broker._history_spill
     if spill is None or spill.error is not None:
         return
-    try:
-        spill.store.delete(RECOVERY_PENDING, [client_oid])
-    except (DurabilityUnavailable, RuntimeError, ValueError):
+    if not spill.store.contains(RECOVERY_PENDING, client_oid):
         return
+    spill.store.put_many([], delete=[(RECOVERY_PENDING, client_oid)])
 
 
 def flush_terminal(broker):
@@ -470,7 +470,15 @@ def _acknowledge_hot_order(broker, client_oid, *, seen_updates=None, create=Fals
             seen=_pack_value(seen),
             owner_symbol=str(symbol or "data0"),
         )
-        spill.store.put_many([(ORDERS, client_oid, payload, ())])
+        records = [(ORDERS, client_oid, payload, ())]
+        delete = ()
+        if order.alive():
+            records.append((RECOVERY_PENDING, client_oid, {"v": 1}, ()))
+            broker._recovery_blocks.add(client_oid)
+        elif spill.store.contains(RECOVERY_PENDING, client_oid):
+            delete = ((RECOVERY_PENDING, client_oid),)
+            broker._recovery_blocks.discard(client_oid)
+        spill.store.put_many(records, delete=delete)
     except (DurabilityUnavailable, TypeError, ValueError, AttributeError) as error:
         spill.error = type(error).__name__ + ": " + str(error)
         import logging
@@ -479,10 +487,6 @@ def _acknowledge_hot_order(broker, client_oid, *, seen_updates=None, create=Fals
                                             spill.error)
         return False
     spill.forget()
-    if order.alive():
-        note_recovery_pending(broker, client_oid)
-    else:
-        clear_recovery_pending(broker, client_oid)
     return True
 
 
