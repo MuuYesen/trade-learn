@@ -399,6 +399,48 @@ def flush_terminal(broker):
         spill.hot_terminal, spill.batch = original
 
 
+def refresh_acknowledged(broker, client_oid):
+    """Replace a cold acknowledged snapshot after correction without evicting hot state."""
+    spill = broker._history_spill
+    if spill is None or spill.error is not None:
+        return
+    if not spill.store.contains(ORDERS, client_oid):
+        return
+    orders = broker._orders
+    order = orders.hot.get(client_oid)
+    if order is None:
+        return
+    owner = broker._owners[client_oid]
+    previous = spill.record(client_oid)
+    seen = dict(previous["seen"]) if previous is not None else {}
+    for key, value in broker._seen.hot.items():
+        if isinstance(key, tuple) and key and key[0] == client_oid:
+            seen[key] = value
+    symbol = getattr(order.data, "_name", None) or getattr(order.data, "_symbol", None) or order.info.get("symbol")
+    seq = orders.hot_seq.get(client_oid)
+    if seq is None and previous is not None:
+        seq = previous["seq"]
+    if seq is None:
+        return
+    payload = dict(
+        seq=seq,
+        value_codec=1,
+        order=_pack_value(snapshot_order(order)),
+        seen=_pack_value(seen),
+        owner_symbol=str(symbol or "data0"),
+    )
+    try:
+        spill.store.put_many([(ORDERS, client_oid, payload, ())])
+    except (DurabilityUnavailable, TypeError, ValueError, AttributeError) as error:
+        spill.error = type(error).__name__ + ": " + str(error)
+        import logging
+
+        logging.getLogger(__name__).warning("Frontend history spill unavailable (%s); retaining in memory",
+                                            spill.error)
+        return
+    spill.forget()
+
+
 def spill_terminal(broker):
     """Spill eligible terminal orders in batches; evict only acknowledged ones."""
     spill = broker._history_spill
