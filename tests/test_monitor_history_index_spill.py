@@ -181,9 +181,10 @@ def test_logger_spills_only_after_native_recorder_confirms_durability(tmp_path):
         record_fill(n)
     assert len(logger._fill_events._hot) == 3
     assert logger._fill_events._store is None
-    recorder.durable = len(recorder.rows)
-    logger.flush()
-    assert len(logger._fill_events._hot) == 1
+    recorder.durable = 2
+    record_fill(3)
+    assert len(logger._fill_events._hot) == 2
     assert logger._fill_events._store.count("fill_event") == 2
+    assert {"E2", "E3"} == logger._fill_events._hot.keys()
     assert logger._fill_events["E0"]["trade_id"] == "T0"
     logger.close()

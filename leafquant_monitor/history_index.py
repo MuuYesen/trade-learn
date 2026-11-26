@@ -72,13 +72,13 @@ class BoundedPackedHistory(MutableMapping):
         store = self._open_store()
         self._cold_keys = {key for key, _ in store.seq_keys(self.namespace)}
 
-    def acknowledge(self, key, record_id):
+    def acknowledge(self, key, record_id, *, accepted=None):
         if type(record_id) is not str or not record_id:
             raise ValueError("durable monitor index requires record_id")
         if key not in self._hot:
             return
         blob, _ = self._hot[key]
-        self._hot[key] = (blob, record_id)
+        self._hot[key] = (blob, (record_id, accepted))
 
     def maybe_spill(self, durable=None):
         if self.error is not None:
@@ -86,9 +86,11 @@ class BoundedPackedHistory(MutableMapping):
         excess = len(self._hot) - self.hot_limit
         if excess < self.batch:
             return
-        pending = ((key, blob, record_id) for key, (blob, record_id) in self._hot.items() if record_id)
+        watermark = durable() if durable is not None else -1
+        pending = ((key, blob, proof[0]) for key, (blob, proof) in self._hot.items()
+                   if proof is not None and (proof[1] is None or proof[1] <= watermark))
         chosen = list(islice(pending, excess))
-        if len(chosen) < self.batch or (durable is not None and not durable()):
+        if len(chosen) < self.batch:
             return
         records = []
         for key, blob, record_id in chosen:

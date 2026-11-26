@@ -163,7 +163,12 @@ class TradeLogger:
                                 settings.segment_bytes, settings.max_disk_bytes,
                                 archive_window_seconds=settings.archive_window_seconds)
         self.recorder = recorder
-        self.run_id = json.loads(recorder.status())['run_id']
+        recorder_state = json.loads(recorder.status())
+        self.run_id = recorder_state['run_id']
+        accepted = recorder_state.get('accepted')
+        self._history_accepted = None
+        if settings.history_hot_limit:
+            self._history_accepted = accepted if type(accepted) is int and accepted >= 0 else math.inf
         self._sequence = 0
         self._monotonic_ns = monotonic_ns
         self._error = None
@@ -313,6 +318,8 @@ class TradeLogger:
                            if rejection_code == 'RECORDER_DISK_BUDGET_EXHAUSTED'
                            else type(exc).__name__)
             raise
+        if type(self._history_accepted) is int:
+            self._history_accepted += 1
         return fact
 
     def record_event(self, kind, event, *, observed_ts_ns=None, observed_mono_ns=None, extra=None):
@@ -422,10 +429,10 @@ class TradeLogger:
         if kind in ('order_filled', 'order_fill_voided') and trade and event_id:
             self._fill_events[event_id] = dict(fields)
             if hasattr(self._fill_events, 'acknowledge'):
-                self._fill_events.acknowledge(event_id, fact['record_id'])
+                self._fill_events.acknowledge(event_id, fact['record_id'], accepted=self._history_accepted)
             self._fill_events.move_to_end(event_id)
             if hasattr(self._fill_events, 'maybe_spill'):
-                self._fill_events.maybe_spill(self._history_is_durable)
+                self._fill_events.maybe_spill(self._history_durable_watermark)
             if previous is None or fields.get('revision', 0) >= previous['revision']:
                 self._fills[execution] = dict(event_id=event_id, revision=fields.get('revision', 0), fields=dict(fields))
                 self._fills.move_to_end(execution)
@@ -496,9 +503,9 @@ class TradeLogger:
         if prepared is not None:
             self._order_references[cid]=prepared
             if hasattr(self._order_references, 'acknowledge'):
-                self._order_references.acknowledge(cid, ref_fact['record_id'])
+                self._order_references.acknowledge(cid, ref_fact['record_id'], accepted=self._history_accepted)
             if hasattr(self._order_references, 'maybe_spill'):
-                self._order_references.maybe_spill(self._history_is_durable)
+                self._order_references.maybe_spill(self._history_durable_watermark)
 
     @staticmethod
     def _logical_account_info(info):
@@ -728,14 +735,15 @@ class TradeLogger:
             result['sender'] = self.sender.health()
         return result
 
-    @staticmethod
-    def _recorder_is_durable(state):
+    def _history_durable_watermark(self):
+        # An acceptance ordinal is distinct from record_id. Failed appends
+        # consume an ID, and the recorder's durable count only includes successes.
+        state = json.loads(self.recorder.status())
         accepted, durable = state.get('accepted'), state.get('durable')
-        return (not state.get('error') and type(accepted) is int and type(durable) is int
-                and accepted >= 0 and durable == accepted)
-
-    def _history_is_durable(self):
-        return self._recorder_is_durable(json.loads(self.recorder.status()))
+        if (state.get('error') or type(accepted) is not int or type(durable) is not int
+                or accepted != self._history_accepted or not 0 <= durable <= accepted):
+            return -1
+        return durable
 
     def flush(self):
         result = json.loads(self.recorder.flush())
@@ -746,9 +754,6 @@ class TradeLogger:
         # recovery. Preserve unrelated observation/IO errors.
         if self._error == 'storage: recorder disk limit exceeded':
             self._error = None
-        if self.settings.history_hot_limit and self._recorder_is_durable(result):
-            self._order_references.maybe_spill()
-            self._fill_events.maybe_spill()
         return result
 
     def close(self):
