@@ -38,17 +38,25 @@ def test_zero_filled_without_any_native_void_evidence_is_not_zero_fee():
     assert cumulative_native_commission(empty) is None
 
 
-def test_real_native_void_reopens_same_bt_projection_and_pending_size_without_cash_mutation():
+@pytest.mark.parametrize('spilled', [False, True])
+def test_real_native_void_reopens_same_bt_projection_and_pending_size_without_cash_mutation(tmp_path, spilled):
     from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
     from tradelearn.core.broker_contracts import OrderRequest
     from tradelearn import engine as bt
     ins,native=filled_order();owner=N(_pending_size={});seen=[]
     broker=NautilusBroker(N());broker.bind(owner)
-    broker.bind_runtime(N(step_broker=lambda order,**kwargs:seen.append(order.clone())))
+    if spilled:
+        broker.enable_history_spill(tmp_path/'history.sqlite', identity='native-void-test')
     data=type('Data',(),{'_name':str(ins.id)})()
+    broker.bind_runtime(N(strategy=owner, feeds={str(ins.id): data},
+                          step_broker=lambda order,**kwargs:seen.append(order.clone())))
     request=OrderRequest(str(ins.id),'buy',.125,client_oid=str(native.client_order_id))
     order=broker.restore(request,data,native)
     assert order.status==bt.Order.Completed and owner._pending_size[data]==0.
+    if spilled:
+        flush_terminal(broker)
+        assert request.client_oid not in broker._orders.hot
     event=void_event(ins,native);native.apply(event)
     proof=dict(type='OrderFillVoided',event_id=str(event.event_id),reason=None,ts_event=int(event.ts_event))
     assert broker.apply(request.client_oid,status=native.status.name,filled_qty=float(native.filled_qty.as_double()),avg_price=native.avg_px,event_id=str(event.event_id),commission=cumulative_native_commission(native),native_ts_ns=int(event.ts_event),native_event=proof,native_correction=(native,event))
@@ -56,6 +64,261 @@ def test_real_native_void_reopens_same_bt_projection_and_pending_size_without_ca
     assert order.status==bt.Order.Accepted and order.executed.size==0. and order.executed.comm==0.
     assert owner._pending_size[data]==.125
     assert not broker.apply(request.client_oid,status=native.status.name,filled_qty=0.,avg_price=None,event_id=str(event.event_id),commission=0.,native_ts_ns=int(event.ts_event),native_event=proof,native_correction=(native,event))
+
+
+def test_cold_void_correction_survives_broker_restart(tmp_path):
+    """Durable sqlite matches void-reopened Accepted after broker restart (not stale FILLED)."""
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+    from tradelearn import engine as bt
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda: N(
+        strategy=owner,
+        feeds={str(ins.id): data},
+        step_broker=lambda order, **kwargs: None,
+    )
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-void-restart')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    assert oid not in broker1._orders.hot
+    broker1._history_spill.store.close()
+
+    broker2 = NautilusBroker(N())
+    broker2.bind(owner)
+    broker2.enable_history_spill(path, identity='native-void-restart')
+    broker2.bind_runtime(runtime())
+    assert broker2.lookup_order(oid).status == bt.Order.Completed
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker2.apply(
+        oid,
+        status=native.status.name,
+        filled_qty=0.0,
+        avg_price=None,
+        event_id=str(event.event_id),
+        commission=0.0,
+        native_ts_ns=int(event.ts_event),
+        native_event=proof,
+        native_correction=(native, event),
+    )
+    assert broker2.lookup_order(oid).status == bt.Order.Accepted
+    broker2._history_spill.store.close()
+
+    broker3 = NautilusBroker(N())
+    broker3.bind(owner)
+    broker3.enable_history_spill(path, identity='native-void-restart')
+    broker3.bind_runtime(runtime())
+    reopened = broker3.lookup_order(oid)
+    assert reopened.status == bt.Order.Accepted
+    assert reopened.executed.size == 0.0
+    assert owner._pending_size[data] == .125
+
+
+def test_cold_void_refill_survives_broker_restart(tmp_path):
+    """After fill→cold→void, a genuine re-fill must persist through restart (hot below spill batch)."""
+    from nautilus_trader.core import UUID4
+    from nautilus_trader import model as m
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+    from tradelearn import engine as bt
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda: N(strategy=owner, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None)
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-void-refill-restart')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    broker1._history_spill.store.close()
+
+    broker2 = NautilusBroker(N())
+    broker2.bind(owner)
+    broker2.enable_history_spill(path, identity='native-void-refill-restart')
+    broker2.bind_runtime(runtime())
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker2.apply(
+        oid, status=native.status.name, filled_qty=0.0, avg_price=None, event_id=str(event.event_id),
+        commission=0.0, native_ts_ns=int(event.ts_event), native_event=proof, native_correction=(native, event),
+    )
+    fill = m.OrderFilled(
+        native.trader_id, native.strategy_id, ins.id, native.client_order_id, native.venue_order_id,
+        native.account_id, m.TradeId('T-002'), m.OrderSide.BUY, m.OrderType.MARKET, ins.make_qty(.125),
+        ins.make_price(1100), m.Currency.from_str('USDT'), m.LiquiditySide.TAKER, UUID4(), 6, 6, False,
+        position_id=m.PositionId('P-001'), commission=m.Money(1, m.Currency.from_str('USDT')),
+    )
+    native.apply(fill)
+    broker2.apply(oid, status='FILLED', filled_qty=.125, avg_price=1100.0, event_id=str(fill.event_id),
+                  commission=1.0, native_ts_ns=6)
+    assert broker2.lookup_order(oid).status == bt.Order.Completed
+    assert oid in broker2._orders.hot
+    broker2._history_spill.store.close()
+
+    broker3 = NautilusBroker(N())
+    broker3.bind(owner)
+    broker3.enable_history_spill(path, identity='native-void-refill-restart')
+    broker3.bind_runtime(runtime())
+    completed = broker3.lookup_order(oid)
+    assert completed.status == bt.Order.Completed
+    assert completed.executed.size == pytest.approx(.125)
+    assert completed.executed.price == pytest.approx(1100.0)
+
+
+def test_cold_alive_lookup_blocks_recovery_without_authoritative_restore(tmp_path):
+    """Cold Accepted readback is not active recovery: recovery_blocks only, no pending/open repair."""
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+    from tradelearn import engine as bt
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda: N(strategy=owner, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None)
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-cold-active-guard')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker1.apply(
+        oid, status=native.status.name, filled_qty=0.0, avg_price=None, event_id=str(event.event_id),
+        commission=0.0, native_ts_ns=int(event.ts_event), native_event=proof, native_correction=(native, event),
+    )
+    assert oid in broker1._orders.hot
+    broker1._history_spill.store.close()
+
+    owner2 = N(_pending_size={})
+    broker2 = NautilusBroker(N())
+    broker2.bind(owner2)
+    broker2.enable_history_spill(path, identity='native-cold-active-guard')
+    broker2.bind_runtime(N(strategy=owner2, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None))
+    order = broker2.lookup_order(oid)
+    assert order.status == bt.Order.Accepted
+    assert oid in broker2._recovery_blocks
+    assert oid not in broker2._active_orders
+    assert owner2._pending_size.get(data, 0) == 0
+
+
+def test_restart_hydrates_recovery_pending_and_blocks_submit_without_lookup(tmp_path):
+    """Persisted pending CIDs alone block new orders; no lookup or order-blob scan required."""
+    from tradelearn.backtest.models import Order
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import RECOVERY_PENDING, flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda o=owner: N(strategy=o, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None)
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-recovery-persist')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker1.apply(
+        oid, status=native.status.name, filled_qty=0.0, avg_price=None, event_id=str(event.event_id),
+        commission=0.0, native_ts_ns=int(event.ts_event), native_event=proof, native_correction=(native, event),
+    )
+    broker1._history_spill.store.close()
+
+    owner2 = N(_pending_size={})
+    broker2 = NautilusBroker(N())
+    broker2.bind(owner2)
+    broker2.enable_history_spill(path, identity='native-recovery-persist')
+    broker2.bind_runtime(runtime(owner2))
+    assert oid in broker2._recovery_blocks
+    assert broker2._history_spill.store.contains(RECOVERY_PENDING, oid)
+    # no lookup_order
+    with pytest.raises(RuntimeError, match='unresolved submission blocks'):
+        broker2._submit(owner2, data, Order.Buy, .1)
+
+
+def test_restore_projection_authoritative_after_cold_lookup(tmp_path):
+    """Cold lookup must not short-circuit restore_projection; native recovery repairs pending_size."""
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.broker_history import flush_terminal
+    from tradelearn.core.broker_contracts import OrderRequest
+    from tradelearn import engine as bt
+
+    path = tmp_path / 'history.sqlite'
+    ins, native = filled_order()
+    owner = N(_pending_size={})
+    data = type('Data', (), {'_name': str(ins.id)})()
+    request = OrderRequest(str(ins.id), 'buy', .125, client_oid=str(native.client_order_id))
+    oid = request.client_oid
+    runtime = lambda o=owner: N(strategy=o, feeds={str(ins.id): data}, step_broker=lambda *a, **k: None)
+
+    broker1 = NautilusBroker(N())
+    broker1.bind(owner)
+    broker1.enable_history_spill(path, identity='native-restore-after-cold')
+    broker1.bind_runtime(runtime())
+    broker1.restore(request, data, native)
+    flush_terminal(broker1)
+    event = void_event(ins, native)
+    native.apply(event)
+    proof = dict(type='OrderFillVoided', event_id=str(event.event_id), reason=None, ts_event=int(event.ts_event))
+    broker1.apply(
+        oid, status=native.status.name, filled_qty=0.0, avg_price=None, event_id=str(event.event_id),
+        commission=0.0, native_ts_ns=int(event.ts_event), native_event=proof, native_correction=(native, event),
+    )
+    broker1._history_spill.store.close()
+
+    owner2 = N(_pending_size={})
+    broker2 = NautilusBroker(N())
+    class Gateway:
+        def lookup_order(self, client_oid):  # noqa: ARG002
+            return native
+
+        def validate_recovery(self, req, nat):  # noqa: ARG002
+            return None
+
+    broker2.gateway = Gateway()
+    broker2.bind(owner2)
+    broker2.enable_history_spill(path, identity='native-restore-after-cold')
+    broker2.bind_runtime(runtime(owner2))
+    broker2.lookup_order(oid)
+    assert owner2._pending_size.get(data, 0) == 0
+    order = broker2.restore_projection(request, data, native)
+    assert order.status == bt.Order.Accepted
+    assert owner2._pending_size[data] == pytest.approx(.125)
+    assert oid in broker2._orders.hot
 
 
 def test_void_reopen_keeps_original_durable_intent_and_terminal_proof(tmp_path):
@@ -91,6 +354,8 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
     from nautilus_trader.live.clients import MarketDataClient,DataClientFactory,ExecutionClient,ExecutionClientFactory
     ins=TestInstrumentProvider.btcusdt_perp_binance();currency=m.Currency.from_str('USDT');aid=m.AccountId('BINANCE-001');symbol=str(ins.id)
     bars=m.BarType.from_str(symbol+'-1-MINUTE-LAST-EXTERNAL');notices=[];errors=[];correction_tasks=[]
+    corrections_scheduled = asyncio.Event()
+    expected_corrections = 2 if void_both else 1
     class Data(MarketDataClient):
         async def _connect(self):
             self._handle_instrument(ins)
@@ -113,9 +378,12 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
             self.generate_order_submitted(order);await asyncio.sleep(.005)
             self.generate_order_accepted(order,vid,self.clock.timestamp_ns());await asyncio.sleep(.005)
             self.generate_order_filled(order,vid,None,m.TradeId('T-'+str(index)),order.quantity,ins.make_price(1000),currency,m.Money(1,currency),m.LiquiditySide.TAKER,self.clock.timestamp_ns())
+            if spawn and not void_both and str(order.quantity) != '0.050':
+                return
+
             async def deliver():
-                await asyncio.sleep(.03)
-                if spawn and not void_both and str(order.quantity)!='0.050':return
+                # Exercise a correction arriving after the former fixed shutdown deadline.
+                await asyncio.sleep(.30)
                 native=self.cache.order(order.client_order_id)
                 event=void_event(ins,native,trade_id=native.last_event.trade_id,voided_qty=native.quantity,is_reopened=reopened,position_id=native.last_event.position_id,ts_event=self.clock.timestamp_ns(),ts_init=self.clock.timestamp_ns())
                 self._handle_event(event)
@@ -128,6 +396,8 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
                     self._handle_event(event)  # Exact old void after a real new native fill.
                     await asyncio.sleep(.01)
             correction_tasks.append(asyncio.create_task(deliver()))
+            if len(correction_tasks) == expected_corrections:
+                corrections_scheduled.set()
     class EF(ExecutionClientFactory):
         def create(self,**kwargs):return Exec(**kwargs,venue=ins.id.venue,account_id=aid,account_type=m.AccountType.MARGIN,oms_type=m.OmsType.NETTING,base_currency=currency)
     class Business(bt.Strategy):
@@ -146,11 +416,18 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
             node.add_exec_algorithm(RouteOnce(ExecutionAlgorithmConfig(exec_algorithm_id=m.ExecAlgorithmId('VOID-ROUTE'))))
         node.add_strategy(host)
         handle=node.handle();cache=node.cache
-        async def stop():await asyncio.sleep(.25);handle.stop()
-        stopper=asyncio.create_task(stop())
+        async def stop_after_corrections():
+            try:
+                await corrections_scheduled.wait()
+                await asyncio.gather(*correction_tasks)
+            finally:
+                handle.stop()
+
+        stopper = asyncio.create_task(stop_after_corrections())
         try:
-            async with asyncio.timeout(4):await node.run_async()
-            await asyncio.gather(*correction_tasks)
+            async with asyncio.timeout(4):
+                await node.run_async()
+                await stopper
             await host.drain();errors.append(host._worker_error)
             [order]=host.frontend_broker._orders.values()
             expected_qty=.125 if refill else (.075 if spawn and not void_both else 0.)
@@ -180,7 +457,8 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
                         duplicate=N(frontend_broker=recovery,_project_order=lambda event:(_ for _ in ()).throw(AssertionError('restored correction replay must not project')))
                         ExecutionHost.on_strategy_order_fill_voided(duplicate,historical)
         finally:
-            await stopper
+            stopper.cancel()
+            await asyncio.gather(stopper, *correction_tasks, return_exceptions=True)
             host.intent_journal.close();node.dispose()
         with_journal=IntentJournal(tmp_path/'intent.sqlite',identity='void-offline')
         try:assert (oid in with_journal.unfinished()) is (reopened and not refill)
