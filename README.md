@@ -33,21 +33,23 @@
 
 ## 给 AI 助手
 
-如果你是帮用户做量化研究的 AI 助手（Muse、Codex、Claude、WorkBuddy 等），开始前：
+用 AI 助手做策略研究、回测或复盘时，可以安装 [TradeLearn 研究 Skill](.agents/skills/tradelearn-research/SKILL.md)。
 
-1. **装上研究流程 Skill**：把本仓库的 [`.agents/skills/tradelearn-research/`](https://github.com/MuuYesen/trade-learn/tree/master/.agents/skills/tradelearn-research) 整个目录放进你的技能目录（例如 `git clone --depth 1 https://github.com/MuuYesen/trade-learn` 后复制该目录）。它规定了样本切分、成本、稳健性检验、结论分级和实盘复盘的流程。
-2. **在虚拟环境里安装** `trade-learn`；系统 Python 常因 PEP 668 拒绝安装，不要绕过。需要实验记录和研究工具时安装 `trade-learn[research]`。
-3. **接口以已安装的版本为准**，拿不准时用 `help()` 查，不要照搬旧教程。
-4. **让 AI 沿用人的工作流**。Skill 按用户目标选择现有 Python API，读取本地数据或已有研究目录，交回结构化产物和重跑命令。优先从所用版本的发行标签或源码提交复制完整 Skill，并在运行前核验能力。示例见 [从上次结果继续](.agents/skills/tradelearn-research/references/experiment-log.md#七从上次结果继续)。
+1. 把整个 `.agents/skills/tradelearn-research/` 目录复制到助手的技能目录。
+2. 在虚拟环境安装 `trade-learn`，需要研究工具时选择 `trade-learn[research]`。调用前按已安装版本核对接口。
+3. 可以让助手用现有数据跑回测，或[沿用上次配置，只改一项](.agents/skills/tradelearn-research/references/experiment-log.md#七从上次结果继续)。结果附上产物路径和重跑命令。
 
 ## 实现路径
 
-**Engine** 和 **Lite** 共用策略运行内核，各自提供不同的策略接口。
+> **统一改造状态**　Engine 与 Lite 已共用策略运行内核。已支持的功能和兼容范围见 [API 状态说明](docs/concepts/api-boundary.md#pending-unification-20261111)。
 
-- **Engine** 采用 Backtrader 风格，适合需要细致控制订单、数据源和分析器的回测。
-- **Lite** 提供简洁的 Python 接口，适合快速验证策略、因子和组合权重。
+**trade-learn** 拒绝功能的简单堆砌，而是通过Engine与Lite两种外观共用运行内核，在专业深度与研发效率之间构建了平衡。底层通过 **Engine** 深度对齐 Backtrader 语义以夯实逻辑正确性，上层则由 **Lite** 提供极简的 Pythonic 接口，确保了“快”与“准”的统一。
 
-指标支持 TA-Lib、通达信和 TradingView 等口径。实现与兼容范围见[架构说明](docs/concepts/architecture.md)和 [API 边界](docs/concepts/api-boundary.md)。
+您可以根据研发阶段，自由定义策略的深度：
+- **Engine 模式 (深度研发)**：深度对齐 Backtrader 语义，提供已核 Analyzer/Sizer/Signal 入口，剩余差异见API状态说明，适合逐项研究订单、指标与分析器行为的复杂回测策略。
+- **Lite 模式 (敏捷验证)**：沿袭 backtesting.py 的极简主义，支持模型权重直连，极其适合在因子挖掘阶段进行高频迭代与原型验证。
+
+在生态层面，**trade-learn** 提供完善的指标支持。框架兼容 TA-Lib、TDX、TradingView/PyneCore 等主流指标库，并支持灵活扩展自定义指标与数据源，满足不同研究场景的需求。
 
 ## 核心亮点
 
@@ -100,17 +102,24 @@
 
 ## 安装
 
-建议在 Python 虚拟环境中安装。[PyPI 正式版为 0.3.6](https://pypi.org/project/trade-learn/0.3.6/)。
+当前正式版本为 [0.3.6](https://pypi.org/project/trade-learn/0.3.6/)，建议在 Python 虚拟环境中安装。
 
 ```bash
-python -m pip install trade-learn==0.3.6
-# 因子、模型、报告及 JupyterLab 和 MLflow
-python -m pip install "trade-learn[research]==0.3.6"
-# NautilusTrader 与 cTrader
-python -m pip install "trade-learn[nautilus,tl-store]==0.3.6"
+pip install trade-learn==0.3.6
+# NautilusTrader 与 cTrader 需要 CPython 3.13 或 3.14 及匹配平台的 wheel
+pip install "trade-learn[nautilus,tl-store]==0.3.6"
+# 研究工具、JupyterLab、本地 MLflow
+pip install "trade-learn[research]==0.3.6"
 ```
 
-NautilusTrader 和 cTrader 需要 CPython 3.13 或 3.14 及匹配平台的 wheel。配置和限制见[执行接入指南](docs/guides/live.md)，构建范围见 [GitHub Releases](https://github.com/MuuYesen/trade-learn/releases)。
+| 安装组 | 用途 |
+|---|---|
+| 默认 | 使用 Engine 和 Lite 进行回测 |
+| `[research]` | 数据、因子、模型、报告及实验记录 |
+| `[nautilus]` | 接入 NautilusTrader |
+| `[tl-store]` | 增加 cTrader 适配器 |
+
+外部执行通过 `bt.stores.NautilusStore` 接入。配置示例与适配器限制见[执行接入指南](docs/guides/live.md)，构建范围见 [GitHub Releases](https://github.com/MuuYesen/trade-learn/releases)。
 
 ## 快速上手
 
