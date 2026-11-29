@@ -354,6 +354,8 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
     from nautilus_trader.live.clients import MarketDataClient,DataClientFactory,ExecutionClient,ExecutionClientFactory
     ins=TestInstrumentProvider.btcusdt_perp_binance();currency=m.Currency.from_str('USDT');aid=m.AccountId('BINANCE-001');symbol=str(ins.id)
     bars=m.BarType.from_str(symbol+'-1-MINUTE-LAST-EXTERNAL');notices=[];errors=[];correction_tasks=[]
+    corrections_scheduled = asyncio.Event()
+    expected_corrections = 2 if void_both else 1
     class Data(MarketDataClient):
         async def _connect(self):
             self._handle_instrument(ins)
@@ -376,9 +378,12 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
             self.generate_order_submitted(order);await asyncio.sleep(.005)
             self.generate_order_accepted(order,vid,self.clock.timestamp_ns());await asyncio.sleep(.005)
             self.generate_order_filled(order,vid,None,m.TradeId('T-'+str(index)),order.quantity,ins.make_price(1000),currency,m.Money(1,currency),m.LiquiditySide.TAKER,self.clock.timestamp_ns())
+            if spawn and not void_both and str(order.quantity) != '0.050':
+                return
+
             async def deliver():
-                await asyncio.sleep(.03)
-                if spawn and not void_both and str(order.quantity)!='0.050':return
+                # Exercise a correction arriving after the former fixed shutdown deadline.
+                await asyncio.sleep(.30)
                 native=self.cache.order(order.client_order_id)
                 event=void_event(ins,native,trade_id=native.last_event.trade_id,voided_qty=native.quantity,is_reopened=reopened,position_id=native.last_event.position_id,ts_event=self.clock.timestamp_ns(),ts_init=self.clock.timestamp_ns())
                 self._handle_event(event)
@@ -391,6 +396,8 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
                     self._handle_event(event)  # Exact old void after a real new native fill.
                     await asyncio.sleep(.01)
             correction_tasks.append(asyncio.create_task(deliver()))
+            if len(correction_tasks) == expected_corrections:
+                corrections_scheduled.set()
     class EF(ExecutionClientFactory):
         def create(self,**kwargs):return Exec(**kwargs,venue=ins.id.venue,account_id=aid,account_type=m.AccountType.MARGIN,oms_type=m.OmsType.NETTING,base_currency=currency)
     class Business(bt.Strategy):
@@ -409,11 +416,18 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
             node.add_exec_algorithm(RouteOnce(ExecutionAlgorithmConfig(exec_algorithm_id=m.ExecAlgorithmId('VOID-ROUTE'))))
         node.add_strategy(host)
         handle=node.handle();cache=node.cache
-        async def stop():await asyncio.sleep(.25);handle.stop()
-        stopper=asyncio.create_task(stop())
+        async def stop_after_corrections():
+            try:
+                await corrections_scheduled.wait()
+                await asyncio.gather(*correction_tasks)
+            finally:
+                handle.stop()
+
+        stopper = asyncio.create_task(stop_after_corrections())
         try:
-            async with asyncio.timeout(4):await node.run_async()
-            await asyncio.gather(*correction_tasks)
+            async with asyncio.timeout(4):
+                await node.run_async()
+                await stopper
             await host.drain();errors.append(host._worker_error)
             [order]=host.frontend_broker._orders.values()
             expected_qty=.125 if refill else (.075 if spawn and not void_both else 0.)
@@ -443,7 +457,8 @@ def test_actual_official_node_fill_void_projects_and_physically_reopens_same_int
                         duplicate=N(frontend_broker=recovery,_project_order=lambda event:(_ for _ in ()).throw(AssertionError('restored correction replay must not project')))
                         ExecutionHost.on_strategy_order_fill_voided(duplicate,historical)
         finally:
-            await stopper
+            stopper.cancel()
+            await asyncio.gather(stopper, *correction_tasks, return_exceptions=True)
             host.intent_journal.close();node.dispose()
         with_journal=IntentJournal(tmp_path/'intent.sqlite',identity='void-offline')
         try:assert (oid in with_journal.unfinished()) is (reopened and not refill)
