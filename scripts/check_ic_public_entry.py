@@ -5,6 +5,7 @@ import importlib.metadata as metadata
 import json
 import os
 import pathlib
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -12,9 +13,9 @@ import types
 import zipfile
 
 import pytest
-import tradelearn._rust
 
 import tradelearn
+from tradelearn import _rust
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WHEEL = next((ROOT / "consumer-wheels").glob("*.whl"))
@@ -72,6 +73,8 @@ with tempfile.TemporaryDirectory() as temporary:
             "error::pytest.PytestUnraisableExceptionWarning",
         ]
     )
+    if result == pytest.ExitCode.OK:
+        runpy.run_path(str(ROOT / "scripts/check_recorder_capacity_wheel.py"), run_name="__main__")
 verify()
 for name, module in tuple(sys.modules.items()):
     if name.split(".")[0] in ("tradelearn", "tradelearn_runtime", "leafquant_monitor") and getattr(
@@ -83,7 +86,7 @@ receipt = {
     "installed_package_members_before_after": len(expected),
     "wheel_sha256": hashlib.sha256(WHEEL.read_bytes()).hexdigest(),
     "native_sha256": hashlib.sha256(
-        pathlib.Path(tradelearn._rust.__file__).read_bytes()
+        pathlib.Path(_rust.__file__).read_bytes()
     ).hexdigest(),
     "platform": sys.platform,
     "python": sys.version,
