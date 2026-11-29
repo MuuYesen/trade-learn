@@ -58,6 +58,12 @@ class DurableHistory:
                     "CREATE TABLE IF NOT EXISTS aliases(ns TEXT NOT NULL,alias TEXT NOT NULL,key TEXT NOT NULL,"
                     "PRIMARY KEY(ns,alias))")
                 self._db.execute("CREATE INDEX IF NOT EXISTS aliases_key ON aliases(ns,key)")
+            # Enforce the configured main-file limit in SQLite, including B-tree
+            # pages for keys, aliases and indexes. SQLite keeps an oversized
+            # existing file readable; the payload precheck still refuses new writes.
+            page_size = self._db.execute("PRAGMA page_size").fetchone()[0]
+            max_pages = max(1, self.max_bytes // page_size)
+            self._db.execute(f"PRAGMA max_page_count={max_pages}").fetchone()
             self._seq = self._db.execute("SELECT COALESCE(MAX(seq),0) FROM records").fetchone()[0]
         except BaseException:
             self.close()
@@ -119,7 +125,8 @@ class DurableHistory:
                     for alias_ns, alias in aliases:
                         self._db.execute("INSERT OR REPLACE INTO aliases VALUES(?,?,?)", (alias_ns, str(alias), key))
         except sqlite3.Error as error:
-            raise DurabilityUnavailable(type(error).__name__) from None
+            reason = getattr(error, "sqlite_errorname", None) or type(error).__name__
+            raise DurabilityUnavailable(reason) from None
         self._seq = seq
 
     def get(self, ns, key):

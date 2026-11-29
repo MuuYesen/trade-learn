@@ -188,3 +188,23 @@ def test_logger_spills_only_after_native_recorder_confirms_durability(tmp_path):
     assert {"E2", "E3"} == logger._fill_events._hot.keys()
     assert logger._fill_events["E0"]["trade_id"] == "T0"
     logger.close()
+
+
+@pytest.mark.parametrize("namespace", ["fill_event", "order_reference"])
+def test_sqlite_budget_warns_once_per_index_and_preserves_snapshots(tmp_path, caplog, namespace):
+    state = settings(str(tmp_path), hot=1, batch=1)
+    history = BoundedPackedHistory(state, namespace=namespace, hot_limit=1, batch=1, max_bytes=64 * 1024)
+    snapshots = {f"E{i}": {"event_id": f"E{i}", "fixture": "x" * 800} for i in range(120)}
+    try:
+        for key, value in snapshots.items():
+            history[key] = value
+            history.acknowledge(key, f"run:{key}")
+            history.maybe_spill()
+        assert history._store.size_bytes() <= 64 * 1024
+        assert 0 < len(history._hot) < len(snapshots)
+        assert dict(history) == snapshots
+        warnings = [r for r in caplog.records if "Monitor history index spill unavailable" in r.getMessage()]
+        assert len(warnings) == 1
+        assert f"index={namespace}" in warnings[0].getMessage()
+    finally:
+        history.close()

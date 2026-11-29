@@ -105,7 +105,9 @@ class BoundedPackedHistory(MutableMapping):
             import logging
 
             logging.getLogger(__name__).warning(
-                "Monitor history index spill unavailable (%s); retaining in memory", self.error)
+                "Monitor history index spill unavailable (%s); retaining in memory; index=%s",
+                self.error, self.namespace,
+            )
             return
         for key, _, _ in chosen:
             self._hot.pop(key, None)

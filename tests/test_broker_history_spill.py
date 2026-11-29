@@ -9,7 +9,7 @@ from tradelearn.backtest.event_runtime import StrategyRuntime
 from tradelearn.backtest.models import Position
 from tradelearn.lite import Strategy
 from tradelearn_runtime.broker import NautilusBroker
-from tradelearn_runtime.durable_history import DurabilityUnavailable
+from tradelearn_runtime.durable_history import DurabilityUnavailable, DurableHistory
 
 
 class Gateway:
@@ -221,3 +221,34 @@ def test_cold_projection_keeps_original_creation_and_execution_clocks(tmp_path):
     restored = broker.lookup_order(oid)
     assert (restored.created_ts, restored.created.dt, restored.executed.dt) == clocks
     assert restored.created.pclose == 10
+
+
+def test_sqlite_budget_warns_once_and_preserves_order_history(tmp_path, caplog):
+    runtime_, broker = runtime(tmp_path, max_bytes=64 * 1024)
+    trade(runtime_, broker, 120)
+    spill = broker._history_spill
+    assert spill.store.size_bytes() <= 64 * 1024
+    assert 0 < len(broker._orders.hot) < 120
+    assert [row[4]["trade_ids"] for row in state(broker)] == [[f"T{i}"] for i in range(120)]
+    warnings = [r for r in caplog.records if "Frontend history spill unavailable" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "retaining in memory" in warnings[0].getMessage()
+
+
+def test_large_alias_rolls_back_entire_batch_at_sqlite_page_limit(tmp_path):
+    cap = 256 * 1024
+    store = DurableHistory(tmp_path / "alias-budget.sqlite", identity="test:alias-budget", max_bytes=cap)
+    try:
+        store.put("orders", "old", {"v": 1}, aliases=(("client", "old"),))
+        with pytest.raises(DurabilityUnavailable, match="SQLITE_FULL"):
+            store.put_many([
+                ("orders", "new", {"v": 2}, (("client", "new"),)),
+                ("orders", "oversize", {"v": 3}, (("client", "x" * cap),)),
+            ])
+        assert store.size_bytes() <= cap
+        assert store.count("orders") == 1
+        assert store.resolve("client", "old") == "old"
+        assert store.resolve("client", "new") is None
+        store.put("orders", "retry", {"v": 2})
+    finally:
+        store.close()
