@@ -1,6 +1,7 @@
 """Frontend history spill: acknowledged eviction keeps history, replay and dedupe identical."""
 import gc
 import tempfile
+from contextlib import closing, contextmanager
 
 import pandas as pd
 import pytest
@@ -43,6 +44,14 @@ def runtime(directory=None, **bounds):
     return r, broker
 
 
+@contextmanager
+def opened_spill():
+    with tempfile.TemporaryDirectory() as directory:
+        runtime_, broker = runtime(directory)
+        with closing(broker._history_spill.store):
+            yield runtime_, broker
+
+
 def trade(r, broker, n, *, keep=None):
     s = r.strategy
     for i in range(n):
@@ -61,8 +70,8 @@ def state(broker):
 
 
 def test_spill_bounds_hot_history_and_keeps_queries_equal():
-    with tempfile.TemporaryDirectory() as directory:
-        (r1, spilled), (r2, plain) = runtime(directory), runtime()
+    with opened_spill() as (r1, spilled):
+        r2, plain = runtime()
         trade(r1, spilled, 40)
         trade(r2, plain, 40)
         assert len(spilled._orders.hot) <= 6 and len(plain._orders) == 40
@@ -73,8 +82,8 @@ def test_spill_bounds_hot_history_and_keeps_queries_equal():
 
 
 def test_duplicate_conflict_and_late_replay_match_memory_history():
-    with tempfile.TemporaryDirectory() as directory:
-        (r1, spilled), (r2, plain) = runtime(directory), runtime()
+    with opened_spill() as (r1, spilled):
+        r2, plain = runtime()
         trade(r1, spilled, 30)
         trade(r2, plain, 30)
         for broker in (spilled, plain):
@@ -91,8 +100,7 @@ def test_duplicate_conflict_and_late_replay_match_memory_history():
 
 
 def test_referenced_orders_keep_identity_and_unreferenced_restore_state():
-    with tempfile.TemporaryDirectory() as directory:
-        r, broker = runtime(directory)
+    with opened_spill() as (r, broker):
         held = []
         trade(r, broker, 30, keep=held)
         oid = held[0].info["client_oid"]
@@ -107,14 +115,12 @@ def test_referenced_orders_keep_identity_and_unreferenced_restore_state():
 
 
 def test_active_unresolved_and_failed_ack_are_never_evicted():
-    with tempfile.TemporaryDirectory() as directory:
-        r, broker = runtime(directory)
+    with opened_spill() as (r, broker):
         s = r.strategy
         live = s.buy(size=1)
         trade(r, broker, 20)
         assert live.info["client_oid"] in broker._orders.hot
-    with tempfile.TemporaryDirectory() as directory:
-        r, broker = runtime(directory)
+    with opened_spill() as (r, broker):
 
         def refuse(records):
             raise DurabilityUnavailable("disk full")
@@ -128,23 +134,23 @@ def test_reopen_store_preserves_acknowledged_history():
     with tempfile.TemporaryDirectory() as directory:
         path = f"{directory}/history.sqlite"
         r1, broker1 = runtime(directory)
-        trade(r1, broker1, 25)
-        baseline = state(broker1)
-        from tradelearn_runtime.broker_history import flush_terminal
-        flush_terminal(broker1)
-        broker1._history_spill.store.close()
+        with closing(broker1._history_spill.store):
+            trade(r1, broker1, 25)
+            baseline = state(broker1)
+            from tradelearn_runtime.broker_history import flush_terminal
+            flush_terminal(broker1)
         broker2 = NautilusBroker(Gateway())
         broker2.enable_history_spill(path, identity="test:history", hot_terminal=4, batch=2)
-        broker2.bind_runtime(r1)
-        assert len(broker2._orders) == 25
-        oid = baseline[0][0]
-        assert broker2.lookup_order(oid).executed.price == 10
-        assert broker2.apply(oid, status="FILLED", filled_qty=1, avg_price=10, event_id=f"{oid}:F") is False
+        with closing(broker2._history_spill.store):
+            broker2.bind_runtime(r1)
+            assert len(broker2._orders) == 25
+            oid = baseline[0][0]
+            assert broker2.lookup_order(oid).executed.price == 10
+            assert broker2.apply(oid, status="FILLED", filled_qty=1, avg_price=10, event_id=f"{oid}:F") is False
 
 
 def test_invalid_duplicate_replay_on_spilled_order_stays_off_hot():
-    with tempfile.TemporaryDirectory() as directory:
-        r, broker = runtime(directory)
+    with opened_spill() as (r, broker):
         trade(r, broker, 20)
         oid = state(broker)[5][0]
         assert oid not in broker._orders.hot
@@ -161,11 +167,10 @@ def test_enable_requires_empty_history():
 
 
 def test_spill_cannot_be_enabled_twice_on_an_empty_broker():
-    with tempfile.TemporaryDirectory() as directory:
-        _, broker = runtime(directory)
+    with opened_spill() as (_, broker):
         original = broker._history_spill
         with pytest.raises(ValueError, match="already enabled"):
-            broker.enable_history_spill(f"{directory}/other.sqlite", identity="x")
+            broker.enable_history_spill(original.store.path.with_name("other.sqlite"), identity="x")
         assert broker._history_spill is original
 
 

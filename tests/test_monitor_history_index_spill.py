@@ -1,6 +1,7 @@
 """Bounded monitor indexes: opt-in, bounded reads, fail-closed missing cold entries."""
 import marshal
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,7 +53,7 @@ def test_len_and_contains_bounded_without_per_insert_store_open():
             opened.append(1)
             return real_open()
 
-        with patch.object(history, "_open_store", side_effect=track_open):
+        with closing(history), patch.object(history, "_open_store", side_effect=track_open):
             for n in range(5):
                 history[f"E{n}"] = {"event_id": f"E{n}"}
                 history.acknowledge(f"E{n}", f"run:{n}")
@@ -88,7 +89,7 @@ def test_cold_snapshot_missing_fail_closed():
                                        max_bytes=state.history_index_max_bytes)
         history._hydrated = True
         history._cold_keys.add("ghost")
-        with pytest.raises(IndexEntryMissing):
+        with closing(history), pytest.raises(IndexEntryMissing):
             history["ghost"]
 
 
