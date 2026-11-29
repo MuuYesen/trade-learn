@@ -81,3 +81,68 @@ def test_psr_dsr_and_minimum_length_known_answers():
 def test_mean_hac_for_chronological_ic_or_excess_return_series():
     scores = pd.Series([-1., -1., 1., 1., 1., 1., -1., -1.])
     assert metrics.hac_mean_se(scores, bandwidth=1) == pytest.approx(sqrt((1 + 3 / 8) / 8))
+    assert metrics.hac_mean_se(scores) == metrics.hac_mean_se(scores, bandwidth=2)
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"method": "unknown"}, "method must be"),
+        ({"bandwidth": 1}, "bandwidth applies only to HAC"),
+        ({"method": "hac", "bandwidth": 4}, "bandwidth must be an integer"),
+    ],
+)
+def test_sharpe_standard_error_rejects_invalid_options(options, message):
+    with pytest.raises(ValueError, match=message):
+        metrics.sharpe_se(pd.Series([-1., 2., -3., 4.]), 252, **options)
+
+
+def test_sharpe_inference_rejects_missing_sample_information():
+    with pytest.raises(TypeError, match="pandas Series"):
+        metrics.sharpe_se([1., 2.], 252)
+    with pytest.raises(ValueError, match="at least two"):
+        metrics.sharpe_se(pd.Series([1.]), 252)
+    with pytest.raises(ValueError, match="at least four"):
+        metrics.probabilistic_sharpe(pd.Series([1., 2., 3.]))
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"block_length": 2}, "block_length must be an integer"),
+        ({"draws": 1}, "draws must be an integer"),
+        ({"confidence": 1.0}, "confidence must be between"),
+        ({"draws": 2, "seed": 0}, "fewer than two bootstrap draws"),
+    ],
+)
+def test_paired_sharpe_rejects_invalid_or_insufficient_draws(options, message):
+    left = pd.Series([1., 2.])
+    with pytest.raises(ValueError, match=message):
+        metrics.paired_sharpe_diff(left, left + 1, 252, **({"block_length": 1} | options))
+
+
+@pytest.mark.parametrize(
+    ("method", "options", "message"),
+    [
+        (metrics.probabilistic_sharpe, {"benchmark": np.inf}, "benchmark must be finite"),
+        (
+            metrics.deflated_sharpe,
+            {"n_trials": 3, "variance_trials": -.1},
+            "variance_trials must be",
+        ),
+        (metrics.minimum_track_record_length, {"benchmark": np.nan}, "benchmark must be finite"),
+        (metrics.minimum_track_record_length, {"confidence": .5}, "confidence must be greater"),
+    ],
+)
+def test_sharpe_probability_and_minimum_length_reject_invalid_options(method, options, message):
+    with pytest.raises(ValueError, match=message):
+        method(pd.Series([-1., 2., -3., 4.]), **options)
+
+
+def test_probabilistic_sharpe_rejects_numerically_undefined_moments():
+    # Sample volatility remains representable, while population volatility
+    # underflows. An undefined estimator variance must not produce a score.
+    returns = pd.Series([-2e-162, 0., 0., 2e-162])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        with pytest.raises(ValueError, match="invalid Sharpe estimator variance"):
+            metrics.probabilistic_sharpe(returns)
