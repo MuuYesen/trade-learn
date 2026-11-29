@@ -10,6 +10,7 @@ import pytest
 from leafquant_monitor.history_index import BoundedPackedHistory, IndexEntryMissing, make_packed_history
 from leafquant_monitor.logger import MonitorSettings, TradeLogger, _PackedHistory
 from leafquant_monitor.recovery import RecoveryIndex
+from tests.windows_private_directory import make_private_test_directory
 
 
 def settings(directory, *, hot=0, max_history=100_000, batch=2):
@@ -23,6 +24,7 @@ def test_default_settings_use_packed_history_without_index_files():
     with tempfile.TemporaryDirectory() as directory:
         state = settings(directory, hot=0)
         assert state.history_hot_limit == 0
+        make_private_test_directory(directory)
         logger = TradeLogger(state, recorder=_Recorder(directory))
         assert isinstance(logger._fill_events, _PackedHistory)
         assert isinstance(logger._order_references, _PackedHistory)
@@ -169,6 +171,7 @@ def test_logger_spills_only_after_native_recorder_confirms_durability(tmp_path):
 
         flush = status
 
+    make_private_test_directory(tmp_path)
     recorder = QueuedRecorder(tmp_path)
     logger = TradeLogger(settings(str(tmp_path), hot=1, batch=1), recorder=recorder)
 
