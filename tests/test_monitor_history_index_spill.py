@@ -1,0 +1,190 @@
+"""Bounded monitor indexes: opt-in, bounded reads, fail-closed missing cold entries."""
+import marshal
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from leafquant_monitor.history_index import BoundedPackedHistory, IndexEntryMissing, make_packed_history
+from leafquant_monitor.logger import MonitorSettings, TradeLogger, _PackedHistory
+from leafquant_monitor.recovery import RecoveryIndex
+
+
+def settings(directory, *, hot=0, max_history=100_000, batch=2):
+    return MonitorSettings(
+        "CTRADER", "ic-test", "123", directory, max_event_history=max_history,
+        history_hot_limit=hot, history_spill_batch=batch,
+    )
+
+
+def test_default_settings_use_packed_history_without_index_files():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=0)
+        assert state.history_hot_limit == 0
+        logger = TradeLogger(state, recorder=_Recorder(directory))
+        assert isinstance(logger._fill_events, _PackedHistory)
+        assert isinstance(logger._order_references, _PackedHistory)
+        assert not list(Path(directory).glob("monitor-index-*.sqlite"))
+        logger.close()
+
+
+def test_unknown_ids_do_not_create_index_store():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=4, batch=1)
+        history = make_packed_history(state, "fill_event")
+        assert "E-new" not in history
+        assert history.get("E-new") is None
+        assert not Path(directory, "monitor-index-fill_event.sqlite").exists()
+        history["E1"] = {"event_id": "E1", "trade_id": "T1"}
+        assert not Path(directory, "monitor-index-fill_event.sqlite").exists()
+
+
+def test_len_and_contains_bounded_without_per_insert_store_open():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=2, batch=1)
+        history = BoundedPackedHistory(state, namespace="fill_event", hot_limit=2, batch=1,
+                                       max_bytes=state.history_index_max_bytes)
+        opened = []
+        real_open = history._open_store
+
+        def track_open():
+            opened.append(1)
+            return real_open()
+
+        with patch.object(history, "_open_store", side_effect=track_open):
+            for n in range(5):
+                history[f"E{n}"] = {"event_id": f"E{n}"}
+                history.acknowledge(f"E{n}", f"run:{n}")
+                history.maybe_spill()
+            assert len(history) == 5
+            after_spill_opens = len(opened)
+            assert len(history) == 5
+            assert len(opened) == after_spill_opens
+
+
+def test_reopen_hydrates_cold_keys_once():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=1, batch=1)
+        first = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                     max_bytes=state.history_index_max_bytes)
+        for key, qty in (("A", 1), ("B", 2), ("C", 3)):
+            first[key] = {"event_id": key, "qty": qty}
+            first.acknowledge(key, f"run:{key}")
+        first.maybe_spill()
+        first.close()
+        second = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                      max_bytes=state.history_index_max_bytes)
+        assert len(second) == 2
+        assert second["A"]["qty"] == 1 and second["B"]["qty"] == 2
+        assert "C" not in second
+        second.close()
+
+
+def test_cold_snapshot_missing_fail_closed():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=1, batch=1)
+        history = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                       max_bytes=state.history_index_max_bytes)
+        history._hydrated = True
+        history._cold_keys.add("ghost")
+        with pytest.raises(IndexEntryMissing):
+            history["ghost"]
+
+
+def test_setitem_does_not_drop_cold_pointer_before_acknowledgement():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=1, batch=1)
+        history = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                       max_bytes=state.history_index_max_bytes)
+        history["K"] = {"event_id": "K", "v": 1}
+        history["L"] = {"event_id": "L", "v": 0}
+        history.acknowledge("K", "run:1")
+        history.acknowledge("L", "run:2")
+        history.maybe_spill()
+        assert "K" in history._cold_keys
+        history["K"] = {"event_id": "K", "v": 2}
+        assert history._store.get("fill_event", "K")["record_id"] == "run:1"
+        history.acknowledge("K", "run:3")
+        assert "K" in history._hot
+        history.close()
+        reopened = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                        max_bytes=state.history_index_max_bytes)
+        assert reopened["K"] == {"event_id": "K", "v": 1}
+        reopened.close()
+
+
+def test_low_max_event_history_without_spill_opt_in_still_valid():
+    with tempfile.TemporaryDirectory() as directory:
+        MonitorSettings("CTRADER", "s", "a", directory, max_event_history=1024, history_hot_limit=0)
+
+
+def test_recovery_compact_keeps_fill_and_reference_exact_fields():
+    fill = dict(kind="order_filled", fields=dict(event_id="E1", trade_id="T1", quantity="1", price="2"))
+    ctx = dict(kind="order_context", fields=dict(context_type="submit_reference", client_order_id="C1",
+                                                  reference=dict(price="1", side="BUY")))
+    assert RecoveryIndex._compact(fill) == fill
+    assert RecoveryIndex._compact(ctx) == ctx
+    assert RecoveryIndex._compact(dict(kind="order_context", fields=dict(context_type="other"))) is None
+
+
+def test_logger_close_releases_index_store():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=1, batch=1)
+        history = make_packed_history(state, "fill_event")
+        history["X"] = {"event_id": "X"}
+        history.acknowledge("X", "run:1")
+        history.maybe_spill()
+        history.close()
+        assert history._store is None
+
+
+class _Recorder:
+    def __init__(self, directory):
+        self.directory = directory
+        self.rows = []
+
+    def append(self, raw):
+        self.rows.append(raw)
+        return True
+
+    def status(self):
+        return '{"run_id":"test-run","accepted":0,"durable":0,"error":null}'
+
+    def close(self):
+        return self.status()
+
+    flush = status
+
+
+def test_logger_spills_only_after_native_recorder_confirms_durability(tmp_path):
+    from types import SimpleNamespace
+
+    class QueuedRecorder(_Recorder):
+        durable = 0
+
+        def status(self):
+            return f'{{"run_id":"test-run","accepted":{len(self.rows)},"durable":{self.durable},"error":null}}'
+
+        flush = status
+
+    recorder = QueuedRecorder(tmp_path)
+    logger = TradeLogger(settings(str(tmp_path), hot=1, batch=1), recorder=recorder)
+
+    def record_fill(n):
+        event = SimpleNamespace(strategy_id="ic-test", account_id="123", client_order_id=f"C{n}",
+                                instrument_id="BTCUSD.CTRADER", order_side="BUY", last_qty="0.01",
+                                last_px="100.25", trade_id=f"T{n}", id=f"E{n}", ts_event=1_000+n)
+        logger.record_event("order_filled", event)
+
+    for n in range(3):
+        record_fill(n)
+    assert len(logger._fill_events._hot) == 3
+    assert logger._fill_events._store is None
+    recorder.durable = 2
+    record_fill(3)
+    assert len(logger._fill_events._hot) == 2
+    assert logger._fill_events._store.count("fill_event") == 2
+    assert {"E2", "E3"} == logger._fill_events._hot.keys()
+    assert logger._fill_events["E0"]["trade_id"] == "T0"
+    logger.close()
