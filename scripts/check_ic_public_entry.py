@@ -15,7 +15,7 @@ import zipfile
 import pytest
 
 import tradelearn
-import tradelearn._rust
+from tradelearn import _rust
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WHEEL = next((ROOT / "consumer-wheels").glob("*.whl"))
@@ -86,7 +86,7 @@ receipt = {
     "installed_package_members_before_after": len(expected),
     "wheel_sha256": hashlib.sha256(WHEEL.read_bytes()).hexdigest(),
     "native_sha256": hashlib.sha256(
-        pathlib.Path(tradelearn._rust.__file__).read_bytes()
+        pathlib.Path(_rust.__file__).read_bytes()
     ).hexdigest(),
     "platform": sys.platform,
     "python": sys.version,
