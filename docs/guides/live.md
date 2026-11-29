@@ -1,19 +1,16 @@
+> 当前正式组合为TL0.3.2/Store0.2.1a4/官方NA2.0.0rc7。独立只读Collector接口另由已发行Store0.2.1a5提供，不改变TL0.3.2 extra的a4锁；精确平台、SHA和真实验收见TL整合正式回执。下文日期化旧候选仅证明其历史，0.3.2之后源码不冒充已发行行为。
+
 # 实盘协议
 
-策略使用常规 Engine 接口。外部执行由 NautilusTrader 及所选适配器提供，各平台和订单类型的适用范围见本页相关章节。
+> **待实现目标（2026-11-11）**：收敛共同策略/流水线与运行产物、历史资格/截面/调仓恢复、数量与在途订单处理；不新增执行引擎或自动扩展venue资格。当前唯一NautilusStore和真实SQS/IAM合同继续有效，讨论中的endpoint+token不是可用接口；本页候选/发行/真实验收状态分别保留。见[统一改造状态](../concepts/api-boundary.md#pending-unification-20261111)。
+
+0.3.0通过内部 `tradelearn.backtest.event_runtime.StrategyRuntime` 协调默认研究、事件回放和外部驱动 paper/live 的策略生命周期；Engine根导出已退出。接入方负责事件调度、行情、权威订单/账户事实和执行保护；Runtime 不启动后台循环。完整调用与限制见 [Runtime](../concepts/runtime.md#正式增量策略runtime)。
 
 ## NautilusStore：唯一执行装配入口
 
-使用 PyPI 正式版时，NautilusTrader 和 cTrader 接入均需要 CPython 3.13 或 3.14，以及对应平台的 wheel。使用官方 NautilusTrader 适配器时安装 `[nautilus]`，使用 cTrader 时同时安装 `[tl-store]`。
+通过TL使用cTrader的推荐发行目标命令为 `pip install "trade-learn[nautilus,tl-store]"`。TL的单向optional依赖选择真实发行包tl-store（正式TL0.3.2固定0.2.1a4，本轮未发行034源码固定已发行0.2.1a8，内置cTrader），不要求用户另装adapter。未来适配器按需选择，不默认全部安装。独立NA用户可以只装tl-store及官方NA，不反向依赖TL或商业监控。当前组合仅验CPython3.13 Mac arm64/Linux x86_64；旧公开TL0.2.9没有新extra和统一Store能力，本地候选可装不表示公网PyPI已可用。
 
-```bash
-python -m pip install "trade-learn[nautilus]==0.3.6"
-python -m pip install "trade-learn[nautilus,tl-store]==0.3.6"
-```
-
-通过 `bt.stores.NautilusStore` 组装 Broker 和行情源。官方适配器传入 `config`、`data_factories` 和 `exec_factories`。cTrader 使用 `NautilusStore(adapter="ctrader", config=adapter_config)`。两种用法均沿用 Cerebro 的 `setbroker`、`adddata`、`addstrategy` 和 `run`。连接在运行时建立。
-
-运行机制见 [Runtime](../concepts/runtime.md#正式增量策略runtime)，各版本的构建和验收记录见 [GitHub Releases](https://github.com/MuuYesen/trade-learn/releases)。
+当前源码唯一公开Store类是 `tradelearn.engine.stores.NautilusStore`（同一内部实现，正式032历史导入路径不变）。官方适配器仍使用下方的 `NautilusStore(config, data_factories=..., exec_factories=...)`；TL-Store的cTrader使用 `NautilusStore(adapter="ctrader", config=adapter_config)`。随后都沿Cerebro.setbroker/adddata/addstrategy/run，不增加转发Store、第二Runtime或额外事件循环。构造/getdata/getbroker不连接、不读取凭据、不创建持久状态。旧一期DefaultStore及其包装、全局register_adapter入口和NautilusAdapterStore类已退出当前候选；历史验收只证明其原版本。
 
 独立适配器由已安装的 `tradelearn.store_adapters` entrypoint按名称发现，或通过 `NautilusStore.register_adapter(name, factory)` 显式注册可信工厂。注册表只保存工厂，不保存账户实例；未安装、重名、未知/冲突配置明确拒绝。选择独立adapter不能同时另传官方factories、账户或策略组装参数；这些参数由adapter config唯一拥有。官方路径继续核对固定NA版本清单及实际官方factory类型身份，不接受未显式选择的第三方factory。
 
@@ -24,6 +21,8 @@ python -m pip install "trade-learn[nautilus,tl-store]==0.3.6"
 官方/独立路径共同禁止外部polling Runtime叠加、混合Store或外来feed。实例、broker、会话和持久身份隔离，失败保留主异常并完成退出。具体账户与订单能力按来源验收，工厂存在不等于实盘资格。
 
 ### 官方适配器例子
+
+以下是 **2026-11-08 本地源码新增、尚未发布** 的接口；已发行的 0.2.9 不据此获得 Store。安装目标为 Python 3.13/3.14 上的 `pip install "trade-learn[nautilus]"`；使用本轮源码时须安装对应本地构建包。官方依赖固定 `nautilus_trader==2.0.0rc7`，平台须有相应 wheel。
 
 Store 仅组装配置、订阅、现有 ExecutionHost 与 NautilusBroker。`engine.run()` 在进入原有 live 轮询前选择 NA 驱动；由 NA 回调线程创建唯一 StrategyRuntime，订单仍直接进入现有执行桥。创建 Store、`getbroker()`、`getdata()` 均不连接、不创建 Node/Recorder/意图文件，也不交易。
 
@@ -88,7 +87,7 @@ engine.run()
 
 ### 通用运行诊断日志（0.3.6，2026-11-15正式发行）
 
-诊断日志配置随 0.3.6 发布。平台范围和验收结果见 [0.3.6 发布说明](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.6)。
+0.3.6已通过原精确提交20项CI、四平台构建和Linux/Mac原生指标资格，并在[PyPI](https://pypi.org/project/trade-learn/0.3.6/)及[GitHub Release](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.6)正式发行，源码固定`6f50f6f68a50aaa21460efa2166bb29d2bc69ca0`。公开16个wheel与sdist共17文件的两站SHA、源码/RECORD闭包已核；公网Mac arm64 CP313包已实际独立安装验证6项诊断、原Recorder并发关闭/崩溃恢复及回测可选依赖边界。其他平台按正式构建与原资格报告，不外推全部NA venue实盘；私有IC运行镜像尚未因此切换。已发tag和产物保持冻结，本段为发布后状态同步。
 
 所有使用NautilusStore的官方NA适配器和独立适配器共用原生LoggerConfig；
 默认INFO控制台及工作目录下`logs`文件，每文件10MiB、5份备份加当前文件，
@@ -153,7 +152,9 @@ adapter 必须核对接口能力。构造和 feed/broker 登记不启动 Node、
 或后台刷新。显式原生 `CTraderStoreConfig` 保留，与简洁字段互斥，二者进入同一工厂/
 会话/Runtime/Broker装配与退出链。`run` 对清理异常保留原主异常。
 
-早期版本的适配器依赖和平台范围见[更新日志](../../CHANGELOG.md)。
+0.3.0 extra锁定`tl-store==0.2.1a3`，正式命令为
+`pip install "trade-learn[nautilus,tl-store]==0.3.0"`，组合须用CPython3.13；
+a3已提供Mac arm64/Linux x86_64（glibc2.34+）真实wheel。新增平台及ABI仍独立实施；旧公开0.2.9不具备此入口。
 
 ### 实时功能映射现状（2026-11-10候选，尚未完成全量覆盖）
 
