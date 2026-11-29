@@ -4,10 +4,9 @@
   <img src="tradelearn-logo.png" alt="trade-learn logo" width="620" />
 </p>
 
-欢迎来到 **trade-learn** 官方文档。
+本手册涵盖策略回测、因子与模型研究，以及可选的外部执行和日志接入。第一次使用请从[快速开始](quickstart.md)入手。
 
-本手册对应正式 **0.3.5**，源码固定为`v0.3.5`/`250a0678`。历史研究与可选外部执行共用策略协调，执行仍由固定官方NA及适配器负责。平台与验证范围见[Release](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5)。先阅读[架构与边界](concepts/architecture.md)，再按需选择研究或[外部执行接入](guides/live.md)。
-本手册说明研究回测、可选外部执行及日志接入；具体来源与生产使用需要单独验收。
+安装示例使用 [PyPI 正式版 0.3.6](https://pypi.org/project/trade-learn/0.3.6/)。`master` 上的 0.4.0 源码尚未发布。各版本的构建范围与变更见 [GitHub Releases](https://github.com/MuuYesen/trade-learn/releases)。
 
 ---
 
@@ -17,7 +16,7 @@
 
 -   **快速开始**
     ---
-    30 行代码走通第一个回测。
+    运行第一个回测。
     [立即前往 &rarr;](quickstart.md)
 
 -   **投研流水线**
@@ -27,7 +26,7 @@
 
 -   **核心架构**
     ---
-    深入了解 Python / Rust 混合动力内核。
+    了解 Lite、Engine 与共用内核的分工。
     [查看架构 &rarr;](concepts/architecture.md)
 
 -   **一致性基准**
@@ -51,7 +50,7 @@
 
 ### 2. 量化投研 (Research & ML)
 *   **[研究指南](guides/research.md)**：构建可复现的投研流水线。
-*   **[因果推断](guides/causal.md)**：利用因果发现破除伪相关因子。
+*   **[因果推断](guides/causal.md)**：用因果分析提出并检验研究假设。
 *   **[实验追踪](guides/mlflow-lab-mcp.md)**：集成 MLflow 管理海量实验。
 
 ### 3. 底层内幕 (Internals)

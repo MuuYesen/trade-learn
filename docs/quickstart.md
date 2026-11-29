@@ -2,33 +2,19 @@
 
 ## 安装与环境
 
-直接安装：
+在 Python 3.11 及以上的虚拟环境中安装 PyPI 正式版。
 
 ```bash
-pip install trade-learn==0.3.5
+python -m pip install trade-learn==0.3.6
 ```
 
-下面的快速示例使用 TradingView 数据源、内置 TDX 指标及报告；如果要直接运行示例，请安装对应 extras：
+下文示例会读取 TradingView 行情并生成报告，运行前请安装研究扩展。
 
 ```bash
-pip install "trade-learn[research]==0.3.5"
+python -m pip install "trade-learn[research]==0.3.6"
 ```
 
-推荐使用虚拟环境（如 `uv`）：
-
-```bash
-uv pip install trade-learn==0.3.5
-# 或者克隆源码开发模式
-uv pip install ".[research]"
-```
-
-0.3.5的统一`uv.lock`已通过检查，Store0.2.1a8已公开。PyPI wheel无需本机Rust工具链；只有源码开发才执行下面的maturin步骤。官方NA/Store组合需要CP313/314，见[执行接入](guides/live.md)。
-
-如果需要开发 Rust 扩展：
-
-```bash
-maturin develop --release
-```
+使用 PyPI wheel 时无需本机 Rust 工具链。修改源码并开发 Rust 扩展时，可在仓库根目录运行 `maturin develop --release`。如需连接外部执行系统，见[执行接入](guides/live.md)。
 
 ## Lite：最短路径
 
