@@ -90,7 +90,7 @@ assert not any(n.startswith('nautilus_trader') for n in sys.modules)
         import sys
         with tempfile.TemporaryDirectory() as folder:
             code = r'''from tradelearn.engine.stores import NautilusStore
-from nautilus_trader.common import Environment, logger_flush
+from nautilus_trader.common import Environment, Logger, logger_flush
 from nautilus_trader.live import LiveNodeConfig
 from nautilus_trader.model import TraderId, AccountId
 from nautilus_trader.adapters.binance import (BinanceDataClientConfig,
@@ -109,11 +109,24 @@ store = NautilusStore(config, data_factories={'BINANCE': BinanceDataClientFactor
     logging={'directory': folder, 'max_bytes': 4096, 'backup_count': 2})
 assert not list(Path(folder).iterdir())
 node = store._build_node()
+probe = Logger('TradeLearnOfflineRotation')
+for index in range(24):
+    probe.info(f'TL_ROTATION_SAMPLE_{index:03d} ' + 'x' * 1024)
 node.dispose()
 logger_flush()
-time.sleep(0.05)
-files = list(Path(folder).glob('*.log'))
+deadline = time.monotonic() + 3
+while True:
+    files = list(Path(folder).glob('*.log'))
+    try:
+        retained = b''.join(file.read_bytes() for file in files)
+    except FileNotFoundError:
+        retained = b''  # The native writer can retire a file during this snapshot.
+    if b'TL_ROTATION_SAMPLE_023' in retained or time.monotonic() >= deadline:
+        break
+    time.sleep(0.01)
 assert len(files) == 3, len(files)
+assert b'TL_ROTATION_SAMPLE_023' in retained
+assert b'TL_ROTATION_SAMPLE_000' not in retained
 assert all(f.stat().st_size <= 4096 for f in files)
 print('OFFLINE_ROTATION_OK')
 '''
