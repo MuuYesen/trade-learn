@@ -72,7 +72,6 @@ pub struct BacktestEngine {
     cash_error: bool,
     submission_checks: HashMap<OrderId, f64>,
     market_close_references: HashMap<OrderId, f64>,
-    activation_bar: usize,
 
     // Records
     results: BacktestResults,
@@ -158,7 +157,6 @@ impl BacktestEngine {
             cash_error: false,
             submission_checks: HashMap::new(),
             market_close_references: HashMap::new(),
-            activation_bar: 1,
             results: BacktestResults::default(),
         }
     }
@@ -327,8 +325,9 @@ impl BacktestEngine {
                 continue;
             }
             if let Some((rank, raw_price)) = smart_match_price(order, bar, options) {
-                let fill_event = fill_from_raw_price(order, raw_price, bar, options);
-                candidates.push((rank, smart_order_priority(order), idx, fill_event));
+                if let Some(fill_event) = fill_from_raw_price(order, raw_price, bar, options) {
+                    candidates.push((rank, smart_order_priority(order), idx, fill_event));
+                }
             }
         }
         candidates.sort_by(|a, b| {
@@ -721,6 +720,10 @@ impl BacktestEngine {
         }
         self.market_close_references.insert(order_id,price);
         Ok(())
+    }
+
+    pub(crate) fn configure_slippage(&mut self, model: SlippageModel) {
+        self.options.slippage = model;
     }
 
     pub fn configure_bt_precision(&mut self, preserve: bool) {

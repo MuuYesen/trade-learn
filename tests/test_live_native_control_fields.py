@@ -196,7 +196,14 @@ def actual_native_control_replay(case,*,restart=False,recovery_view=None):
                     rows[0]['startup_unfinished']=list(journal.unfinished())
                     host.on_strategy_stop();journal.close();host.intent_journal=None
         return rows,notices,algorithm_calls
-    finally:native.dispose();host=None;algorithm=None;native=None
+    finally:
+        # The bound test observer captures another bound method of this host.
+        # Remove it on the owner thread before disposing the native engine.
+        del host._make_order
+        native.dispose()
+        host = None
+        algorithm = None
+        native = None
 
 
 @pytest.mark.parametrize('case',['display','trigger','emulated','algorithm'])
@@ -333,6 +340,34 @@ def test_actual_native_cache_startup_reconciliation_keeps_only_true_unfinished_g
     rows,_,_=actual_native_control_replay(case,restart=True)
     assert rows[0]['startup_status']==status
     assert bool(rows[0]['startup_unfinished'])==unfinished
+
+
+def test_native_replay_fixture_releases_owner_without_cyclic_gc(monkeypatch):
+    import gc
+    import weakref
+
+    from tradelearn_runtime import execution
+
+    owners = []
+    create = execution.create_execution_host
+
+    def remember_owner(*args, **kwargs):
+        owner = create(*args, **kwargs)
+        owners.append(weakref.ref(owner))
+        return owner
+
+    monkeypatch.setattr(execution, 'create_execution_host', remember_owner)
+    enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        actual_native_control_replay('algorithm-spawn', restart=True)
+        assert owners and owners[0]() is None
+    finally:
+        # Collect any retained native object on this same owner thread.
+        gc.collect()
+        if enabled:
+            gc.enable()
 
 
 def test_actual_native_algorithm_own_child_cancel_policy_finishes_parent_only_after_all_ack():
