@@ -106,24 +106,29 @@ config = LiveNodeConfig(trader_id=TraderId('TL-001'), environment=Environment.SA
         api_key='offline-placeholder', api_secret='offline-placeholder')})
 store = NautilusStore(config, data_factories={'BINANCE': BinanceDataClientFactory()},
     exec_factories={'BINANCE': BinanceExecutionClientFactory()},
-    logging={'directory': folder, 'max_bytes': 4096, 'backup_count': 2})
+    logging={'directory': folder, 'max_bytes': 4096, 'backup_count': 2,
+             'stdout_level': 'OFF'})
 assert not list(Path(folder).iterdir())
 node = store._build_node()
 probe = Logger('TradeLearnOfflineRotation')
 for index in range(24):
-    probe.info(f'TL_ROTATION_SAMPLE_{index:03d} ' + 'x' * 1024)
+    marker = f'TL_ROTATION_SAMPLE_{index:03d}'
+    probe.info(marker + ' ' + 'x' * 1024)
+    logger_flush()
+    deadline = time.monotonic() + 3
+    while True:
+        files = list(Path(folder).glob('*.log'))
+        try:
+            retained = b''.join(file.read_bytes() for file in files)
+        except FileNotFoundError:
+            retained = b''  # The native writer can retire a file during this snapshot.
+        if marker.encode() in retained:
+            break
+        assert time.monotonic() < deadline, (marker, files)
+        time.sleep(0.01)
+    # Native rotation paths have millisecond resolution.
+    time.sleep(0.005)
 node.dispose()
-logger_flush()
-deadline = time.monotonic() + 3
-while True:
-    files = list(Path(folder).glob('*.log'))
-    try:
-        retained = b''.join(file.read_bytes() for file in files)
-    except FileNotFoundError:
-        retained = b''  # The native writer can retire a file during this snapshot.
-    if b'TL_ROTATION_SAMPLE_023' in retained or time.monotonic() >= deadline:
-        break
-    time.sleep(0.01)
 assert len(files) == 3, len(files)
 assert b'TL_ROTATION_SAMPLE_023' in retained
 assert b'TL_ROTATION_SAMPLE_000' not in retained
