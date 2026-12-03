@@ -89,8 +89,7 @@ def test_cold_snapshot_missing_fail_closed():
         state = settings(directory, hot=1, batch=1)
         history = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
                                        max_bytes=state.history_index_max_bytes)
-        history._hydrated = True
-        history._cold_keys.add("ghost")
+        history._open_store().put("fill_event", "ghost", {"record_id": "run:0"})
         with closing(history), pytest.raises(IndexEntryMissing):
             history["ghost"]
 
@@ -105,7 +104,7 @@ def test_setitem_does_not_drop_cold_pointer_before_acknowledgement():
         history.acknowledge("K", "run:1")
         history.acknowledge("L", "run:2")
         history.maybe_spill()
-        assert "K" in history._cold_keys
+        assert "K" not in history._hot and "K" in history
         history["K"] = {"event_id": "K", "v": 2}
         assert history._store.get("fill_event", "K")["record_id"] == "run:1"
         history.acknowledge("K", "run:3")
@@ -212,3 +211,121 @@ def test_sqlite_budget_warns_once_per_index_and_preserves_snapshots(tmp_path, ca
         assert f"index={namespace}" in warnings[0].getMessage()
     finally:
         history.close()
+
+
+def _spilled(state, count, namespace="fill_event"):
+    history = BoundedPackedHistory(state, namespace=namespace, hot_limit=2, batch=1,
+                                   max_bytes=state.history_index_max_bytes)
+    for n in range(count):
+        history[f"E{n}"] = {"event_id": f"E{n}", "n": n}
+        history.acknowledge(f"E{n}", f"run:{n}")
+        history.maybe_spill()
+    return history
+
+
+def test_cold_index_is_counted_not_listed_and_len_tracks_shadowed_keys():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=2, batch=1)
+        history = _spilled(state, 20)
+        with closing(history):
+            assert not hasattr(history, "_cold_keys")
+            assert len(history) == 20 and len(history._hot) == 2
+            # Replacing a cold key keeps one logical entry until the new write commits.
+            history["E0"] = {"event_id": "E0", "n": -1}
+            assert len(history) == 20 and history["E0"]["n"] == -1
+            history.acknowledge("E0", "run:new")
+            history.maybe_spill()
+            assert len(history) == 20 and history["E0"]["n"] == -1
+            del history["E5"]
+            del history["E19"]
+            assert len(history) == 18 and "E5" not in history and "E19" not in history
+            with pytest.raises(KeyError):
+                del history["E5"]
+            assert len(list(history)) == 18
+
+
+def test_reopen_counts_cold_rows_without_loading_keys():
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=2, batch=1)
+        _spilled(state, 12).close()
+        again = BoundedPackedHistory(state, namespace="fill_event", hot_limit=2, batch=1,
+                                     max_bytes=state.history_index_max_bytes)
+        with closing(again):
+            assert len(again) == 10 and "E3" in again and again["E3"]["n"] == 3
+            assert "unknown" not in again
+
+
+def test_cold_index_memory_does_not_grow_with_spilled_keys():
+    import gc
+    import tracemalloc
+
+    with tempfile.TemporaryDirectory() as directory:
+        state = settings(directory, hot=2, batch=16)
+        history = BoundedPackedHistory(state, namespace="fill_event", hot_limit=2, batch=16,
+                                       max_bytes=state.history_index_max_bytes)
+        tracemalloc.start()
+        try:
+            marks = {}
+            for n in range(6001):
+                history[f"E{n}"] = {"event_id": f"E{n}", "n": n}
+                history.acknowledge(f"E{n}", f"run:{n}")
+                history.maybe_spill()
+                if n in (2000, 6000):
+                    gc.collect()
+                    marks[n] = tracemalloc.get_traced_memory()[0]
+            per_key = (marks[6000] - marks[2000]) / 4000
+        finally:
+            tracemalloc.stop()
+            history.close()
+        assert len(history._hot) <= 2 + 16
+        assert per_key < 64, per_key
+
+
+def test_logger_identity_maps_stay_flat_per_order_with_spill(tmp_path):
+    import gc
+    import json
+    import tracemalloc
+    from types import SimpleNamespace
+
+    class Durable:
+        accepted = 0
+
+        def append(self, raw):
+            self.accepted += 1
+            return True
+
+        def status(self):
+            return json.dumps(dict(run_id="r", accepted=self.accepted, durable=self.accepted, error=None))
+
+        flush = close = status
+
+    def slope(hot):
+        make_private_test_directory(tmp_path)
+        directory = tmp_path / ("spill" if hot else "plain")
+        directory.mkdir(mode=0o700)
+        make_private_test_directory(directory)
+        logger = TradeLogger(settings(str(directory), hot=hot, batch=32), recorder=Durable())
+        marks = {}
+        tracemalloc.start()
+        try:
+            # `_fills` is a fixed-size recent-execution cache; start measuring after it filled.
+            for n in range(1, 7001):
+                cid = f"C{n}"
+                logger.bind_order(cid, f"trace{n}")
+                for leg in range(2):
+                    logger.record_event("order_filled", SimpleNamespace(
+                        strategy_id="ic-test", account_id="123", client_order_id=cid,
+                        instrument_id="BTCUSD.CTRADER", order_side="BUY", last_qty="0.01",
+                        last_px="100.25", trade_id=f"T{n}-{leg}", id=f"E{n}-{leg}", ts_event=1_000 + n))
+                if n in (3500, 7000):
+                    gc.collect()
+                    marks[n] = tracemalloc.get_traced_memory()[0]
+        finally:
+            tracemalloc.stop()
+            logger.close()
+        return (marks[7000] - marks[3500]) / 3500 / 1024
+
+    plain, spilled = slope(0), slope(256)
+    print(f"LOGGER_KIB_PER_ORDER plain={plain:.3f} spill={spilled:.3f}")
+    assert plain > 1.0
+    assert spilled < 0.25, spilled

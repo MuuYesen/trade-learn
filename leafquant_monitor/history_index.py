@@ -41,7 +41,10 @@ class BoundedPackedHistory(MutableMapping):
         self.batch = batch
         self.max_bytes = max_bytes
         self._hot = OrderedDict()
-        self._cold_keys = set()
+        # Cold keys live only in the durable store. Memory holds an integer count
+        # and the (hot-bounded) set of hot keys whose older snapshot is still cold.
+        self._cold_count = 0
+        self._shadow = set()
         self._hydrated = False
         self.error = None
         self._store = None
@@ -69,8 +72,12 @@ class BoundedPackedHistory(MutableMapping):
         self._hydrated = True
         if not self._index_path.is_file():
             return
-        store = self._open_store()
-        self._cold_keys = {key for key, _ in store.seq_keys(self.namespace)}
+        self._cold_count = self._open_store().count(self.namespace)
+
+    def _in_store(self, key):
+        if self._store is None and not self._index_path.is_file():
+            return False
+        return self._open_store().contains(self.namespace, key)
 
     def acknowledge(self, key, record_id, *, accepted=None):
         if type(record_id) is not str or not record_id:
@@ -111,20 +118,22 @@ class BoundedPackedHistory(MutableMapping):
             return
         for key, _, _ in chosen:
             self._hot.pop(key, None)
-            self._cold_keys.add(key)
+            if key in self._shadow:
+                self._shadow.discard(key)
+            else:
+                self._cold_count += 1
 
     def _cold(self, key):
-        if key not in self._cold_keys:
+        row = self._open_store().get(self.namespace, key) if self._in_store(key) else None
+        if row is None:
             raise KeyError(key)
-        row = self._open_store().get(self.namespace, key)
-        if row is None or "fields" not in row:
+        if "fields" not in row:
             raise IndexEntryMissing(f"monitor index missing snapshot for {key!r}")
         return dict(row["fields"])
 
     def __getitem__(self, key):
         if key in self._hot:
             return marshal.loads(zlib.decompress(self._hot[key][0]))
-        self._hydrate_cold_keys()
         return self._cold(key)
 
     def __setitem__(self, key, value):
@@ -132,48 +141,42 @@ class BoundedPackedHistory(MutableMapping):
         self._hydrate_cold_keys()
         # The hot value shadows the last acknowledged snapshot until its own
         # durable write commits. A restart can still find the previous snapshot.
-        self._cold_keys.discard(key)
+        if key not in self._hot and self._in_store(key):
+            self._shadow.add(key)
         self._hot[key] = (blob, None)
         self._hot.move_to_end(key)
 
     def __delitem__(self, key):
-        if key in self._hot:
-            if self._store is not None and self._store.contains(self.namespace, key):
-                self._store.delete(self.namespace, [key])
-            del self._hot[key]
-            return
         self._hydrate_cold_keys()
-        if key not in self._cold_keys:
+        cold = self._in_store(key)
+        if key not in self._hot and not cold:
             raise KeyError(key)
-        self._open_store().delete(self.namespace, [key])
-        self._cold_keys.discard(key)
+        if cold:
+            self._open_store().delete(self.namespace, [key])
+            self._cold_count -= 1
+        self._shadow.discard(key)
+        self._hot.pop(key, None)
 
     def __contains__(self, key):
-        if key in self._hot:
-            return True
-        if self._index_path.is_file():
-            self._hydrate_cold_keys()
-            return key in self._cold_keys
-        return False
+        return key in self._hot or self._in_store(key)
 
     def get(self, key, default=None):
         try:
             return self[key]
         except KeyError:
             return default
-        except IndexEntryMissing:
-            raise
 
     def __iter__(self):
         self._hydrate_cold_keys()
-        yield from self._hot
-        for key in sorted(self._cold_keys):
-            if key not in self._hot:
-                yield key
+        yield from list(self._hot)
+        if self._store is not None or self._index_path.is_file():
+            for key in sorted(k for k, _ in self._open_store().seq_keys(self.namespace)):
+                if key not in self._hot:
+                    yield key
 
     def __len__(self):
         self._hydrate_cold_keys()
-        return len(self._hot) + len(self._cold_keys)
+        return len(self._hot) + self._cold_count - len(self._shadow)
 
     def move_to_end(self, key):
         if key in self._hot:
