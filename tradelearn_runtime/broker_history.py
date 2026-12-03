@@ -478,11 +478,14 @@ def _acknowledge_hot_order(broker, client_oid, *, seen_updates=None, create=Fals
             delete = ((RECOVERY_PENDING, client_oid),)
         spill.store.put_many(records, delete=delete)
     except (DurabilityUnavailable, TypeError, ValueError, AttributeError) as error:
+        first = spill.error is None
         spill.error = type(error).__name__ + ": " + str(error)
-        import logging
+        if first:
+            import logging
 
-        logging.getLogger(__name__).warning("Frontend history spill unavailable (%s); retaining in memory",
-                                            spill.error)
+            logging.getLogger(__name__).error(
+                "BROKER_HISTORY_SPILL_DEGRADED reason=%s; terminal history is retained in memory "
+                "and memory is no longer bounded", spill.error)
         return False
     spill.forget()
     if order.alive():

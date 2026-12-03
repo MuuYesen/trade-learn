@@ -88,8 +88,6 @@ class BoundedPackedHistory(MutableMapping):
         self._hot[key] = (blob, (record_id, accepted))
 
     def maybe_spill(self, durable=None):
-        if self.error is not None:
-            return
         excess = len(self._hot) - self.hot_limit
         if excess < self.batch:
             return
@@ -106,16 +104,25 @@ class BoundedPackedHistory(MutableMapping):
         from tradelearn_runtime.durable_history import DurabilityUnavailable
 
         try:
-            self._open_store().put_many(records)
+            try:
+                self._open_store().put_many(records)
+            except DurabilityUnavailable:
+                if len(records) <= self.batch:
+                    raise
+                # A large backlog may exceed the budget as a whole; drain it one batch at a time.
+                chosen, records = chosen[:self.batch], records[:self.batch]
+                self._open_store().put_many(records)
         except DurabilityUnavailable as error:
-            self.error = str(error)
-            import logging
+            if self.error is None:
+                import logging
 
-            logging.getLogger(__name__).warning(
-                "Monitor history index spill unavailable (%s); retaining in memory; index=%s",
-                self.error, self.namespace,
-            )
+                logging.getLogger(__name__).warning(
+                    "HISTORY_INDEX_SPILL_DEGRADED (%s); retaining in memory; index=%s",
+                    error, self.namespace,
+                )
+            self.error = str(error)
             return
+        self.error = None
         for key, _, _ in chosen:
             self._hot.pop(key, None)
             if key in self._shadow:
@@ -124,7 +131,9 @@ class BoundedPackedHistory(MutableMapping):
                 self._cold_count += 1
 
     def _cold(self, key):
-        row = self._open_store().get(self.namespace, key) if self._in_store(key) else None
+        if self._store is None and not self._index_path.is_file():
+            raise KeyError(key)
+        row = self._open_store().get(self.namespace, key)
         if row is None:
             raise KeyError(key)
         if "fields" not in row:
@@ -170,7 +179,8 @@ class BoundedPackedHistory(MutableMapping):
         self._hydrate_cold_keys()
         yield from list(self._hot)
         if self._store is not None or self._index_path.is_file():
-            for key in sorted(k for k, _ in self._open_store().seq_keys(self.namespace)):
+            # Streamed in acknowledgement order, one page of keys at a time.
+            for key, _ in self._open_store().seq_keys(self.namespace):
                 if key not in self._hot:
                     yield key
 

@@ -235,9 +235,11 @@ def test_sqlite_budget_warns_once_and_preserves_order_history(tmp_path, caplog):
     assert spill.store.size_bytes() <= 64 * 1024
     assert 0 < len(broker._orders.hot) < 120
     assert [row[4]["trade_ids"] for row in state(broker)] == [[f"T{i}"] for i in range(120)]
-    warnings = [r for r in caplog.records if "Frontend history spill unavailable" in r.getMessage()]
+    warnings = [r for r in caplog.records if "BROKER_HISTORY_SPILL_DEGRADED" in r.getMessage()]
     assert len(warnings) == 1
-    assert "retaining in memory" in warnings[0].getMessage()
+    assert "retained in memory" in warnings[0].getMessage() and warnings[0].levelname == "ERROR"
+    assert broker.history_spill_health()["state"] == "degraded"
+    assert NautilusBroker(Gateway()).history_spill_health() == dict(state="disabled")
 
 
 def test_large_alias_rolls_back_entire_batch_at_sqlite_page_limit(tmp_path):

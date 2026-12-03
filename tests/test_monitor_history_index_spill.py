@@ -206,7 +206,7 @@ def test_sqlite_budget_warns_once_per_index_and_preserves_snapshots(tmp_path, ca
         assert history._store.size_bytes() <= 64 * 1024
         assert 0 < len(history._hot) < len(snapshots)
         assert dict(history) == snapshots
-        warnings = [r for r in caplog.records if "Monitor history index spill unavailable" in r.getMessage()]
+        warnings = [r for r in caplog.records if "HISTORY_INDEX_SPILL_DEGRADED" in r.getMessage()]
         assert len(warnings) == 1
         assert f"index={namespace}" in warnings[0].getMessage()
     finally:
@@ -329,3 +329,113 @@ def test_logger_identity_maps_stay_flat_per_order_with_spill(tmp_path):
     print(f"LOGGER_KIB_PER_ORDER plain={plain:.3f} spill={spilled:.3f}")
     assert plain > 1.0
     assert spilled < 0.25, spilled
+
+
+def test_crash_after_commit_before_hot_drop_reopens_with_the_committed_snapshot(tmp_path):
+    state = settings(str(tmp_path), hot=1, batch=1)
+    first = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                 max_bytes=state.history_index_max_bytes)
+    for key in ("A", "B", "C"):
+        first[key] = {"event_id": key, "v": 1}
+        first.acknowledge(key, f"run:{key}")
+    # The process dies after the commit but before the hot copy is dropped.
+    first._open_store().put_many([("fill_event", "C", dict(record_id="run:C", fields={"event_id": "C", "v": 1}), ())])
+    first.close()
+    second = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                  max_bytes=state.history_index_max_bytes)
+    with closing(second):
+        assert second["C"] == {"event_id": "C", "v": 1}
+        assert "A" not in second and len(second) == 1
+
+
+def test_budget_exhausted_reads_stay_exact_degrade_is_visible_and_recovers(tmp_path, caplog):
+    state = settings(str(tmp_path), hot=1, batch=1)
+    history = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1, max_bytes=64 * 1024)
+    value = {"fixture": "x" * 800}
+    with closing(history):
+        for n in range(150):
+            history[f"E{n}"] = dict(value, event_id=f"E{n}")
+            history.acknowledge(f"E{n}", f"run:{n}")
+            history.maybe_spill()
+        assert history.error is not None
+        assert len(history) == 150 and all(history[f"E{n}"]["event_id"] == f"E{n}" for n in range(150))
+        assert len([r for r in caplog.records if "SPILL_DEGRADED" in r.getMessage()]) == 1
+        for n in range(40):  # freed pages count as free again, so writes resume
+            del history[f"E{n}"]
+        history.maybe_spill()
+        assert history.error is None and len(history) == 110
+        assert all(history[f"E{n}"]["event_id"] == f"E{n}" for n in range(40, 150))
+
+
+def test_logger_health_reports_degraded_history_index(tmp_path):
+    make_private_test_directory(tmp_path)
+    logger = TradeLogger(settings(str(tmp_path), hot=1, batch=1), recorder=_Recorder(str(tmp_path)))
+    try:
+        assert logger.health_summary()["history_index"] == dict(enabled=True, degraded=[])
+        logger._fill_events.error = "DurabilityUnavailable"
+        assert logger.health_summary()["history_index"]["degraded"] == ["fill_event"]
+    finally:
+        logger._fill_events.error = None
+        logger.close()
+
+
+def test_corrupt_or_foreign_index_file_fails_closed_at_startup(tmp_path):
+    import sqlite3
+
+    state = settings(str(tmp_path), hot=1, batch=1)
+    path = Path(state.state_dir, "monitor-index-fill_event.sqlite")
+    path.write_bytes(b"not a database" * 100)
+    history = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                   max_bytes=state.history_index_max_bytes)
+    with pytest.raises(sqlite3.DatabaseError):
+        len(history)
+    path.unlink()
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE records(ns TEXT, key TEXT, payload BLOB)")
+    db.commit()
+    db.close()
+    with pytest.raises(ValueError, match="schema mismatch"):
+        len(BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                 max_bytes=state.history_index_max_bytes))
+    other = settings(str(tmp_path), hot=1, batch=1)
+    path.unlink()
+    good = BoundedPackedHistory(other, namespace="fill_event", hot_limit=1, batch=1,
+                                max_bytes=other.history_index_max_bytes)
+    good["A"] = {"event_id": "A"}
+    good.acknowledge("A", "run:A")
+    good["B"] = {"event_id": "B"}
+    good.acknowledge("B", "run:B")
+    good.maybe_spill()
+    good.close()
+    foreign = MonitorSettings("CTRADER", "other-strategy", "123", str(tmp_path), history_hot_limit=1, history_spill_batch=1)
+    with pytest.raises(ValueError, match="identity mismatch"):
+        len(BoundedPackedHistory(foreign, namespace="fill_event", hot_limit=1, batch=1,
+                                 max_bytes=foreign.history_index_max_bytes))
+
+
+def test_cross_thread_use_is_serialized(tmp_path):
+    import threading
+
+    state = settings(str(tmp_path), hot=1, batch=1)
+    history = BoundedPackedHistory(state, namespace="fill_event", hot_limit=1, batch=1,
+                                   max_bytes=state.history_index_max_bytes)
+    for n in range(10):
+        history[f"E{n}"] = {"event_id": f"E{n}"}
+        history.acknowledge(f"E{n}", f"run:{n}")
+        history.maybe_spill()
+    failures = []
+
+    def read():
+        try:
+            for n in range(9):
+                assert history[f"E{n}"]["event_id"] == f"E{n}" and f"E{n}" in history
+        except BaseException as error:
+            failures.append(error)
+
+    threads = [threading.Thread(target=read) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    history.close()
+    assert not failures

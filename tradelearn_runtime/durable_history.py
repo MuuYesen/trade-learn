@@ -7,10 +7,23 @@ One process owns a store (exclusive lock); the identity row rejects reuse by
 another account/strategy binding.
 """
 
+import functools
 import json
 import os
 import sqlite3
+import threading
 from pathlib import Path
+
+
+def _locked(method):
+    """Serialize use of the single SQLite connection across threads."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._mutex:
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 class DurabilityUnavailable(RuntimeError):
@@ -27,6 +40,7 @@ class DurableHistory:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.max_bytes = max_bytes
         self._closed = False
+        self._mutex = threading.RLock()
         fd = os.open(str(self.path) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
         self._lock = os.fdopen(fd, "r+b")
         try:
@@ -42,8 +56,9 @@ class DurableHistory:
             self._lock.close()
             raise RuntimeError("durable history already owned") from None
         try:
-            self._db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            self._db = sqlite3.connect(self.path, timeout=10, isolation_level=None, check_same_thread=False)
             self._db.execute("PRAGMA synchronous=FULL")
+            self._require_schema()
             with self._tx():
                 self._db.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
                 row = self._db.execute("SELECT value FROM metadata WHERE key='identity'").fetchone()
@@ -68,6 +83,19 @@ class DurableHistory:
         except BaseException:
             self.close()
             raise
+
+    _SCHEMA = {
+        "records": ["ns", "key", "seq", "value"],
+        "aliases": ["ns", "alias", "key"],
+        "metadata": ["key", "value"],
+    }
+
+    def _require_schema(self):
+        """Refuse a file whose tables are not exactly ours instead of misreading it later."""
+        for table, columns in self._SCHEMA.items():
+            found = [row[1] for row in self._db.execute(f"PRAGMA table_info({table})")]
+            if found and found != columns:
+                raise ValueError(f"durable history schema mismatch in {table}")
 
     def _tx(self):
         db = self._db
@@ -95,15 +123,19 @@ class DurableHistory:
         if self._closed:
             raise RuntimeError("durable history closed")
 
+    @_locked
     def size_bytes(self):
         self._check()
-        pages, size = (self._db.execute(f"PRAGMA {name}").fetchone()[0] for name in ("page_count", "page_size"))
-        return pages * size
+        pages, free, size = (self._db.execute(f"PRAGMA {name}").fetchone()[0]
+                             for name in ("page_count", "freelist_count", "page_size"))
+        # Freed pages are reused by later inserts, so they do not count against the budget.
+        return (pages - free) * size
 
     def put(self, ns, key, value, *, aliases=()):
         """Commit one record and its aliases; return only after acknowledgement."""
         self.put_many([(ns, key, value, aliases)])
 
+    @_locked
     def put_many(self, records, *, delete=()):
         """Commit inserts/replaces and optional deletes in one transaction."""
         self._check()
@@ -129,36 +161,58 @@ class DurableHistory:
             raise DurabilityUnavailable(reason) from None
         self._seq = seq
 
+    @_locked
     def get(self, ns, key):
         self._check()
         row = self._db.execute("SELECT value FROM records WHERE ns=? AND key=?", (ns, str(key))).fetchone()
         return None if row is None else json.loads(row[0])
 
+    @_locked
     def contains(self, ns, key):
         self._check()
         return self._db.execute("SELECT 1 FROM records WHERE ns=? AND key=?", (ns, str(key))).fetchone() is not None
 
+    @_locked
     def resolve(self, ns, alias):
         self._check()
         row = self._db.execute("SELECT key FROM aliases WHERE ns=? AND alias=?", (ns, str(alias))).fetchone()
         return None if row is None else row[0]
 
+    @_locked
     def count(self, ns):
         self._check()
         return self._db.execute("SELECT COUNT(*) FROM records WHERE ns=?", (ns,)).fetchone()[0]
 
-    def items(self, ns):
-        """Acknowledged records in acknowledgement order."""
-        self._check()
-        for key, text in self._db.execute("SELECT key,value FROM records WHERE ns=? ORDER BY seq", (ns,)).fetchall():
-            yield key, json.loads(text)
+    def _page(self, ns, after, limit, columns):
+        with self._mutex:
+            self._check()
+            return self._db.execute(
+                f"SELECT {columns},seq FROM records WHERE ns=? AND seq>? ORDER BY seq LIMIT ?", (ns, after, limit)
+            ).fetchall()
 
-    def seq_keys(self, ns):
+    def items(self, ns, page=256):
+        """Acknowledged records in acknowledgement order, one page in memory at a time."""
+        last = 0
+        while True:
+            rows = self._page(ns, last, page, "key,value")
+            if not rows:
+                return
+            for key, text, _ in rows:
+                yield key, json.loads(text)
+            last = rows[-1][2]
+
+    def seq_keys(self, ns, page=1024):
         """Acknowledged keys in acknowledgement order without decoding payloads."""
-        self._check()
-        for key, seq in self._db.execute("SELECT key,seq FROM records WHERE ns=? ORDER BY seq", (ns,)):
-            yield key, seq
+        last = 0
+        while True:
+            rows = self._page(ns, last, page, "key")
+            if not rows:
+                return
+            for key, seq in rows:
+                yield key, seq
+            last = rows[-1][1]
 
+    @_locked
     def delete(self, ns, keys, *, alias_namespaces=()):
         self._check()
         with self._tx():
@@ -167,10 +221,12 @@ class DurableHistory:
                 for alias_ns in alias_namespaces:
                     self._db.execute("DELETE FROM aliases WHERE ns=? AND key=?", (alias_ns, str(key)))
 
+    @_locked
     def oldest(self, ns, limit):
         self._check()
         return [k for (k,) in self._db.execute("SELECT key FROM records WHERE ns=? ORDER BY seq LIMIT ?", (ns, limit))]
 
+    @_locked
     def reset(self, namespaces):
         self._check()
         with self._tx():
@@ -178,6 +234,7 @@ class DurableHistory:
                 self._db.execute("DELETE FROM records WHERE ns=?", (ns,))
                 self._db.execute("DELETE FROM aliases WHERE ns=?", (ns,))
 
+    @_locked
     def close(self):
         if getattr(self, "_db", None) is not None:
             try:

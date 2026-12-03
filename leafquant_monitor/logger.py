@@ -706,6 +706,9 @@ class TradeLogger:
         except Exception as exc:
             result.update(recorder_code='HEALTH_READ_FAILED',recorder_closed=None,accepted=None,durable=None,
                           accepted_minus_durable=None,status_read_error_class=self._safe_error_class(type(exc).__name__))
+        degraded=[name for name,index in (('fill_event',self._fill_events),('order_reference',self._order_references))
+                  if getattr(index,'error',None) is not None]
+        result['history_index']=dict(enabled=self.settings.history_hot_limit>0,degraded=degraded)
         if self.sender is not None:
             try:
                 sender=self.sender.health();sent=sender.get('sent');checked=sender.get('checked_at');running=sender.get('running')
