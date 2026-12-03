@@ -81,6 +81,13 @@ class NautilusBroker:
         from .broker_history import enable
         return enable(self, path, identity=identity, hot_terminal=hot_terminal, batch=batch, max_bytes=max_bytes)
 
+    def history_spill_health(self):
+        """Read-only state for monitors: memory is bounded unless `degraded`."""
+        spill = self._history_spill
+        if spill is None:
+            return dict(state="disabled")
+        return dict(state="degraded" if spill.error else "ok", error_class=(spill.error or "").split(":")[0] or None)
+
     def _hot_orders(self):
         # Pending-transmit and active orders are never spilled.
         return getattr(self._orders, 'hot', self._orders)

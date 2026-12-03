@@ -301,21 +301,26 @@ class SpillOrders(MutableMapping):
                 self.hot_seq[oid] = record["seq"]
 
     def _spilled(self):
+        """Spilled (seq, key) pairs in sequence order, one page at a time."""
         if self.spill is None:
-            return []
-        return [(seq, key) for key, seq in self.spill.store.seq_keys(ORDERS) if key not in self.hot]
+            return iter(())
+        return ((seq, key) for key, seq in self.spill.store.seq_keys(ORDERS) if key not in self.hot)
 
     def __iter__(self):
-        merged = self._spilled() + [(self.hot_seq[key], key) for key in list(self.hot)]
-        for _, key in sorted(merged):
+        from heapq import merge
+
+        hot = sorted((self.hot_seq[key], key) for key in list(self.hot))
+        for _, key in merge(self._spilled(), hot):
             yield key
 
     def __len__(self):
         hot = len(self.hot)
         if self.spill is None:
             return hot
-        spilled = sum(1 for key, _ in self.spill.store.seq_keys(ORDERS) if key not in self.hot)
-        return hot + spilled
+        store = self.spill.store
+        # Promoted orders are both hot and stored; count each key once.
+        shadowed = sum(1 for key in list(self.hot) if store.contains(ORDERS, key))
+        return store.count(ORDERS) + hot - shadowed
 
 
 class SpillOwners(MutableMapping):
@@ -478,11 +483,14 @@ def _acknowledge_hot_order(broker, client_oid, *, seen_updates=None, create=Fals
             delete = ((RECOVERY_PENDING, client_oid),)
         spill.store.put_many(records, delete=delete)
     except (DurabilityUnavailable, TypeError, ValueError, AttributeError) as error:
+        first = spill.error is None
         spill.error = type(error).__name__ + ": " + str(error)
-        import logging
+        if first:
+            import logging
 
-        logging.getLogger(__name__).warning("Frontend history spill unavailable (%s); retaining in memory",
-                                            spill.error)
+            logging.getLogger(__name__).error(
+                "BROKER_HISTORY_SPILL_DEGRADED reason=%s; terminal history is retained in memory "
+                "and memory is no longer bounded", spill.error)
         return False
     spill.forget()
     if order.alive():
