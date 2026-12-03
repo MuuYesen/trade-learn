@@ -607,7 +607,7 @@ def _normalise_group_key(key: Any) -> tuple[Any, ...]:
 
 
 def _safe_scale(value: float) -> float:
-    if not value or np.isnan(value):
+    if not value or np.isnan(value) or abs(value) <= 1e-12:
         return 1.0
     return float(value)
 

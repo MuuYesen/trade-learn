@@ -8,6 +8,7 @@ from tradelearn.data.providers import (
     TdxProvider,
     TradingViewProvider,
 )
+from tradelearn.data.tushare import TushareProvider
 
 __all__ = [
     "BarsCache",
@@ -19,4 +20,5 @@ __all__ = [
     "DuckDBBarsBackend",
     "TdxProvider",
     "TradingViewProvider",
+    "TushareProvider",
 ]
