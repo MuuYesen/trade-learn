@@ -259,3 +259,23 @@ def test_large_alias_rolls_back_entire_batch_at_sqlite_page_limit(tmp_path):
         store.put("orders", "retry", {"v": 2})
     finally:
         store.close()
+
+
+def test_len_is_a_sql_count_and_iteration_streams_in_sequence_order():
+    with opened_spill() as (r1, spilled):
+        r2, plain = runtime()
+        trade(r1, spilled, 40)
+        trade(r2, plain, 40)
+        first = state(spilled)[0][0]
+        spilled.lookup_order(first)  # promoted: both hot and stored
+        store = spilled._history_spill.store
+        calls = []
+        real = store.seq_keys
+        store.seq_keys = lambda *a, **k: (calls.append(1), real(*a, **k))[1]
+        assert len(spilled._orders) == len(plain._orders) == 40
+        assert not calls, "__len__ must not walk the keys"
+        keys = list(spilled._orders)
+        assert calls and len(keys) == len(set(keys)) == 40
+        assert [x[1:] for x in state(spilled)] == [x[1:] for x in state(plain)]
+        assert keys[0] == first
+        store.seq_keys = real

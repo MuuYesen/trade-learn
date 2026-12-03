@@ -301,21 +301,26 @@ class SpillOrders(MutableMapping):
                 self.hot_seq[oid] = record["seq"]
 
     def _spilled(self):
+        """Spilled (seq, key) pairs in sequence order, one page at a time."""
         if self.spill is None:
-            return []
-        return [(seq, key) for key, seq in self.spill.store.seq_keys(ORDERS) if key not in self.hot]
+            return iter(())
+        return ((seq, key) for key, seq in self.spill.store.seq_keys(ORDERS) if key not in self.hot)
 
     def __iter__(self):
-        merged = self._spilled() + [(self.hot_seq[key], key) for key in list(self.hot)]
-        for _, key in sorted(merged):
+        from heapq import merge
+
+        hot = sorted((self.hot_seq[key], key) for key in list(self.hot))
+        for _, key in merge(self._spilled(), hot):
             yield key
 
     def __len__(self):
         hot = len(self.hot)
         if self.spill is None:
             return hot
-        spilled = sum(1 for key, _ in self.spill.store.seq_keys(ORDERS) if key not in self.hot)
-        return hot + spilled
+        store = self.spill.store
+        # Promoted orders are both hot and stored; count each key once.
+        shadowed = sum(1 for key in list(self.hot) if store.contains(ORDERS, key))
+        return store.count(ORDERS) + hot - shadowed
 
 
 class SpillOwners(MutableMapping):
