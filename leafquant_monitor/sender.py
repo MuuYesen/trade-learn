@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import stat
@@ -10,6 +11,15 @@ from pathlib import Path
 import re
 import threading
 import time
+
+_logger = logging.getLogger(__name__)
+
+
+def _safe_error_reason(exc_or_msg):
+    """Return a bounded, secret-free single-line reason string."""
+    text = str(exc_or_msg or '').replace('\n', ' ').replace('\r', ' ').strip()
+    text = re.sub(r'https?://[^\s]+', '<url>', text)
+    return text[:200]
 
 from .source_retry import RetryingSourceFileSender
 from .recovery import RecoveryIndex
@@ -179,12 +189,65 @@ class BackgroundSender:
             raise ValueError('monitor send interval out of range')
         return value
 
-    def __init__(self, settings, client_factory=None, queue_url=None, *, interval=1, flush=None):
+    def __init__(self, settings, client_factory=None, queue_url=None, *, interval=1, flush=None, error_log_interval=60.0):
         self.settings, self.factory, self.queue_url = settings, client_factory, queue_url
         self.interval, self.flush = self._configured_interval(interval), flush
+        self.error_log_interval = float(error_log_interval)
         self.stop = threading.Event()
         self.thread = None
-        self._state = {'running': False, 'error': None, 'sent': 0, 'checked_at': None}
+        self._consecutive_errors = 0
+        self._last_error_log_at = None
+        self._last_error_type = None
+        self._state = {
+            'running': False,
+            'error': None,
+            'error_reason': None,
+            'consecutive_errors': 0,
+            'stalled': False,
+            'sent': 0,
+            'checked_at': None,
+            'last_success_at': None,
+        }
+
+    def _health_path(self):
+        state_dir = getattr(self.settings, 'state_dir', None)
+        if not state_dir:
+            return None
+        return Path(state_dir) / 'sender' / 'health.json'
+
+    def _write_health_file(self):
+        path = self._health_path()
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f'.health.{os.getpid()}.{threading.get_ident()}.tmp')
+            payload = json.dumps(self._state, sort_keys=True, separators=(',', ':'))
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, payload.encode('utf-8'))
+            finally:
+                os.close(fd)
+            os.replace(tmp, path)
+        except Exception:
+            pass
+
+    def _record_error_log(self, err_type, reason):
+        now = time.monotonic()
+        if (
+            self._consecutive_errors == 1
+            or self._last_error_type != err_type
+            or self._last_error_log_at is None
+            or (now - self._last_error_log_at) >= self.error_log_interval
+        ):
+            _logger.error(
+                'monitor_sender_failed error_type=%s consecutive=%d reason=%s',
+                err_type,
+                self._consecutive_errors,
+                reason,
+            )
+            self._last_error_log_at = now
+            self._last_error_type = err_type
 
     def start(self):
         if self.thread is not None:
@@ -218,9 +281,49 @@ class BackgroundSender:
                     if self.factory is not None and self.stop.is_set():
                         break
                     count = sender.send_once()
-                    self._state.update(running=True, error=flush_error or sender.maintenance_error(), sent=self._state['sent'] + count, checked_at=time.time())
+                    now = time.time()
+                    err = flush_error or sender.maintenance_error()
+                    if err:
+                        self._consecutive_errors += 1
+                        self._record_error_log(err, err)
+                        self._state.update(
+                            running=True,
+                            error=err,
+                            error_reason=err,
+                            consecutive_errors=self._consecutive_errors,
+                            stalled=True,
+                            sent=self._state['sent'] + count,
+                            checked_at=now,
+                        )
+                    else:
+                        self._consecutive_errors = 0
+                        self._last_error_log_at = None
+                        self._last_error_type = None
+                        self._state.update(
+                            running=True,
+                            error=None,
+                            error_reason=None,
+                            consecutive_errors=0,
+                            stalled=False,
+                            sent=self._state['sent'] + count,
+                            checked_at=now,
+                            last_success_at=now,
+                        )
+                    self._write_health_file()
                 except Exception as exc:
-                    self._state.update(running=True, error=type(exc).__name__, checked_at=time.time())
+                    err_type = type(exc).__name__
+                    reason = _safe_error_reason(exc)
+                    self._consecutive_errors += 1
+                    self._record_error_log(err_type, reason)
+                    self._state.update(
+                        running=True,
+                        error=err_type,
+                        error_reason=reason,
+                        consecutive_errors=self._consecutive_errors,
+                        stalled=True,
+                        checked_at=time.time(),
+                    )
+                    self._write_health_file()
                     if self.factory is not None and sender is not None:
                         sender.close()
                         sender = None
@@ -229,6 +332,7 @@ class BackgroundSender:
             if sender is not None:
                 sender.close()
             self._state['running'] = False
+            self._write_health_file()
 
     def health(self):
         return dict(self._state)
