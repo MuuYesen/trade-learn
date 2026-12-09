@@ -14,6 +14,7 @@ import pytest
 from leafquant_monitor.sender import BackgroundSender, SegmentSender
 from leafquant_monitor.source_file_sender import canonical
 from leafquant_monitor.source_retry import RetryingSourceFileSender
+from tests.windows_private_directory import make_private_test_directory
 
 
 class _FakeSQS:
@@ -66,6 +67,7 @@ def _create_4tuple_outbox(db_path: Path, binding_4tuple: list[str], extra_sql: s
 
 
 def test_migrates_matching_4tuple_binding_to_5tuple_atomically(tmp_path):
+    make_private_test_directory(tmp_path)
     db_path = tmp_path / 'sender' / 'outbox.sqlite'
     queue_url = 'https://sqs.example.com/123/queue.fifo'
     _create_4tuple_outbox(db_path, ['MT5', 'strat-demo-1s-100001', '100001', queue_url])
@@ -100,6 +102,7 @@ def test_migrates_matching_4tuple_binding_to_5tuple_atomically(tmp_path):
     ],
 )
 def test_rejects_mismatched_4tuple_or_5tuple_binding(tmp_path, legacy_tuple):
+    make_private_test_directory(tmp_path)
     db_path = tmp_path / 'sender' / 'outbox.sqlite'
     queue_url = 'https://sqs.example.com/123/queue.fifo'
     _create_4tuple_outbox(db_path, legacy_tuple)
@@ -125,6 +128,7 @@ def test_rejects_mismatched_4tuple_or_5tuple_binding(tmp_path, legacy_tuple):
 
 
 def test_backlogged_segments_drain_in_order_without_duplicates_after_migration(tmp_path):
+    make_private_test_directory(tmp_path)
     state_dir = tmp_path / 'state'
     seg_dir = state_dir / 'segments'
     seg_dir.mkdir(parents=True)
@@ -200,6 +204,7 @@ def test_backlogged_segments_drain_in_order_without_duplicates_after_migration(t
 
 
 def test_background_sender_logs_errors_and_writes_health_file(tmp_path, caplog, monkeypatch):
+    make_private_test_directory(tmp_path)
     state_dir = tmp_path / 'state'
     state_dir.mkdir()
     settings = _settings(state_dir)
