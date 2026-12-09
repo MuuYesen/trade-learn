@@ -116,8 +116,14 @@ class SourceFileSender:
                 self.db.execute('INSERT INTO receipt_retries SELECT f.producer,r.file_id,r.next_attempt,r.attempts FROM receipt_retries_migrating r JOIN source_files f ON f.file_id=r.file_id')
                 self.db.execute('DROP TABLE receipt_retries_migrating')
             binding=canonical([source,strategy,account_id,queue_url,archive_binding_id])
+            legacy_binding=canonical([source,strategy,account_id,queue_url])
             self.db.execute("INSERT OR IGNORE INTO file_sender_meta VALUES('binding',?)",(binding,))
-            if self.db.execute("SELECT value FROM file_sender_meta WHERE key='binding'").fetchone()[0]!=binding:
+            stored_binding=self.db.execute("SELECT value FROM file_sender_meta WHERE key='binding'").fetchone()[0]
+            if stored_binding==legacy_binding:
+                if not isinstance(archive_binding_id,str) or not archive_binding_id:
+                    raise ValueError('source sender binding changed')
+                self.db.execute("UPDATE file_sender_meta SET value=? WHERE key='binding'",(binding,))
+            elif stored_binding!=binding:
                 raise ValueError('source sender binding changed')
             self.db.execute("INSERT OR IGNORE INTO file_sender_meta VALUES('generation',?)",(uuid.uuid4().hex,))
             self.generation=self.db.execute("SELECT value FROM file_sender_meta WHERE key='generation'").fetchone()[0]
