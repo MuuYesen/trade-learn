@@ -222,13 +222,19 @@ class TradeLogger:
                    for k in ('source', 'strategy_id', 'account_id')):
                 raise ValueError('source segment identity differs from connector binding')
             fields = fact['fields']
+            kind = fact.get('kind', '')
+            if kind == 'order_event' and fields.get('account_id') != self.settings.account_id:
+                raise ValueError('source segment generic order account differs from connector binding')
             expected_native = {
                 'strategy_id': self.settings.framework_strategy_id or self.settings.strategy_id,
                 'account_id': self.settings.framework_account_id or self.settings.account_id,
             }
             for name, expected in expected_native.items():
                 mapped = fields.get('framework_' + name)
-                original = fields.get(name) if fact.get('kind', '').startswith(('order_', 'position_')) else None
+                # Generic order events carry the connector account above, not a framework account.
+                original = fields.get(name) if kind.startswith(('order_', 'position_')) else None
+                if kind == 'order_event' and name == 'account_id':
+                    original = None
                 if any(value is not None and value != expected for value in (mapped, original)):
                     raise ValueError('source segment native identity differs from connector binding')
             if fact.get('kind') == 'order_context' and fields.get('context_type') == 'submit_reference':
