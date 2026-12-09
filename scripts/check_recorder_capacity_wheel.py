@@ -4,10 +4,9 @@ import json
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
-from types import SimpleNamespace
 
 import tradelearn
-from leafquant_monitor.logger import TradeLogger
+from leafquant_monitor.logger import MonitorSettings, TradeLogger
 from tradelearn import _rust
 
 
@@ -17,15 +16,15 @@ def line(number):
 
 def check_recovery(folder):
     recorder = _rust.Recorder(str(folder), 8, 128, 300)
-    logger = TradeLogger.__new__(TradeLogger)
-    logger.recorder = recorder
-    logger.sender = None
-    logger._error = None
-    logger._sequence = 0
-    logger._monotonic_ns = lambda: 1
-    logger.settings = SimpleNamespace(
-        capacity=8, source="SYNTHETIC", strategy_id="test", account_id="test"
+    settings = MonitorSettings(
+        source="SYNTHETIC",
+        strategy_id="test",
+        account_id="test",
+        state_dir=str(folder),
+        capacity=8,
     )
+    logger = TradeLogger(settings, recorder=recorder)
+    logger._monotonic_ns = lambda: 1
 
     assert recorder.append(line(1))
     assert logger.flush()["durable"] == 1
