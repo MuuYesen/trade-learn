@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from leafquant_monitor.logger import MonitorSettings, TradeLogger
+from tests.windows_private_directory import make_private_test_directory
 
 
 class _NoopRecorder:
@@ -76,12 +77,14 @@ def _settings(state_dir: Path) -> MonitorSettings:
 
 
 def test_restore_fill_revisions_accepts_connector_account_on_order_event(tmp_path):
+    make_private_test_directory(tmp_path)
     _write_order_event_segment(tmp_path, field_account_id="99000001")
     logger = TradeLogger(_settings(tmp_path), recorder=_NoopRecorder())
     logger.close()
 
 
 def test_restore_fill_revisions_rejects_foreign_account_on_order_event(tmp_path):
+    make_private_test_directory(tmp_path)
     _write_order_event_segment(tmp_path, field_account_id="99000002")
     with pytest.raises(ValueError, match="generic order account differs"):
         TradeLogger(_settings(tmp_path), recorder=_NoopRecorder())
