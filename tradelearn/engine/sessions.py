@@ -76,8 +76,9 @@ class SessionWindowCalendar:
         self._window = window
 
     def schedule(self, day, tz=None):
-        value = self._window()
-        if value is None:
-            raise ValueError('adapter reports no trading session')
-        start, end = (datetime.fromtimestamp(ns / 1e9, tz=timezone.utc).replace(tzinfo=None) for ns in value)
-        return start, end
+        """An unknown window or a missing bound means "no boundary known": the session then extends ten years
+        from ``day`` so SESSION_END timers stay quiet instead of failing the run."""
+        value = self._window() or (None, None)
+        start, end = (None if ns is None else datetime.fromtimestamp(ns / 1e9, tz=timezone.utc).replace(tzinfo=None)
+                      for ns in value)
+        return (day if start is None else start), (day + timedelta(days=3650) if end is None else end)

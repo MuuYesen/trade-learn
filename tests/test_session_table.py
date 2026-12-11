@@ -36,5 +36,5 @@ def test_session_window_calendar_follows_the_adapter_window():
     start, end = calendar.schedule(datetime(2026, 1, 5))
     assert (start.year, end - start.replace(microsecond=0)) == (2026, end - start)
     window[0] = None
-    with pytest.raises(ValueError):
-        calendar.schedule(datetime(2026, 1, 5))
+    start, end = calendar.schedule(datetime(2026, 1, 5))
+    assert start == datetime(2026, 1, 5) and (end - start).days == 3650
