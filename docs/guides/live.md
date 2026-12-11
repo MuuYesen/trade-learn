@@ -207,6 +207,37 @@ TL-Store `tl_store/ctrader/execution.py` 的实际提交/拒绝分支。
 缺单推断可重下。`OrderUpdated`数量按原生事实修订TL投影及待成交量，重复同事件异值拒绝。
 触发/挂起状态保留真实native_status，不将其当独立Accepted确认，四段计时证据规则不变。
 
+### 交易状态与收盘前平仓（0.4.3）
+
+适配器把品种的交易状态按 Nautilus `InstrumentStatus` 推给框架，框架做三件事，用户代码不改也生效：
+
+1. **`notify_data(data, status, *args, **kwargs)`**（backtrader 原签名）。`status` 沿用 backtrader 的数据状态常量（`data.LIVE`、`data.DELAYED` 等），新增四个，与 `MarketStatusAction` 的对应如下（显式 `is_trading`/`is_quoting` 优先，与 Monitor 同一张表）：
+
+   | 常量 | MarketStatusAction | 含义 |
+   |---|---|---|
+   | `MARKETOPEN` | TRADING | 可交易 |
+   | `PREOPEN` | PRE_OPEN、PRE_CROSS、QUOTING | 只报价不成交 |
+   | `MARKETHALT` | HALT、PAUSE、SUSPEND | 中断 |
+   | `MARKETCLOSED` | CLOSE、POST_CLOSE、NOT_AVAILABLE_FOR_TRADING | 已收盘/不可交易 |
+
+   NONE、CROSS、ROTATION、NEW_PRICE_INDICATION、PRE_CLOSE、SHORT_SELL_RESTRICTION_CHANGE 不决定能否成交，状态保持、不调用 `notify_data`。回调 kwargs：`action`、`ts_event_ns`、`next_open`（naive UTC，适配器知道才有）、`reason`。`data.marketstatus`、`data.nextopen`、`data.market_open` 随时可读；适配器没报过状态时 `market_open` 为 True。
+2. **`add_timer(SESSION_START/SESSION_END, offset=...)`** 在 feed 的日历是 `bt.SessionTable`（或任何声明 `authoritative_sessions = True` 的 provider）时，按适配器给出的**当日真实**会话起止触发（一天多段也各自触发）；不声明时保持 backtrader 原行为（feed 的 `sessionstart/sessionend`）。适配器会话模式不支持 `repeat/weekdays/monthdays`。
+3. **每次状态变化写日志** `instrument_status`（字段同 Nautilus `InstrumentStatus`，可选 `next_open_ns`），由 `TradeLogStrategy` 写入，与策略代码无关；Monitor 契约见主仓 `docs/事件与通知契约.md`。`next_open_ns` 不在原生对象上，适配器通过 binding 的 `status_fields(instrument_id) -> dict|None` 提供（tl-store 的 `InstrumentStatusFeed.fields`）。
+
+适配器不支持状态订阅时订阅失败被忽略，策略照常运行。
+
+**收盘前平仓模板**：继承 `bt.SessionGuardStrategy`，默认关闭（`close_before_end_minutes = 0`），配置开启：
+
+```python
+class Ma(bt.SessionGuardStrategy):
+    params = (('close_before_end_minutes', 5),)
+    def next(self):
+        if not self.position and self.entries_allowed():
+            self.buy()
+```
+
+收盘前 N 分钟取消该品种全部挂单并平仓；之后到 `SESSION_START` 或 MARKETOPEN 前，会增加敞口的 `buy/sell` 返回 `None`（减仓单放行）。适配器报告休市/中断/开盘前时，即使不开收盘平仓也同样拒绝开新仓。在途订单：平仓信号后才成交的开仓单会在下一次 `next/notify_order` 再平；尚未在原生侧可撤的订单不撤，成交后再平；平仓被拒最多重试 `close_retry_limit`（默认 5）次。覆写 `next/notify_order` 无需调用 `super()`。
+
 ### 可选 SQS 监控
 
 **最终入口（当前源码候选，未进入正式032）**：用 `from tradelearn.engine.stores import NautilusStore` 或 `bt.stores.NautilusStore` 组装 `getdata/getbroker`。普通 `bt.Strategy` 与 `bt.talib.SMA` 不接收私有运行对象或 SDK 基类；只调用 `cerebro.run()`。源码删除公开 Store.run，内部仍为同一官方 NA 宿主、Runtime 和退出流程。`monitor=True` 仅开通用原生宿主的本地日志；私有 driver 本地开关仍未实现，不计支持。

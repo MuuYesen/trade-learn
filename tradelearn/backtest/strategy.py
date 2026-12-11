@@ -35,6 +35,7 @@ class Strategy:
             "notify_trade",
             "notify_cashvalue",
             "notify_fund",
+            "notify_data",
             "_pre_next",
         )
         for name in names:
@@ -146,6 +147,13 @@ class Strategy:
 
     @observer_mutation_guard
     def notify_fund(self, cash, value, fundvalue, shares):
+        pass
+
+    @observer_mutation_guard
+    def notify_data(self, data, status, *args, **kwargs):
+        """Data status change (backtrader signature). Live runs deliver the instrument trading
+        state here: ``status`` is one of ``data.MARKETOPEN/PREOPEN/MARKETHALT/MARKETCLOSED``
+        and ``kwargs`` carry ``action``, ``ts_event_ns``, ``next_open`` and ``reason``."""
         pass
 
     @observer_mutation_guard

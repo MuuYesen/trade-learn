@@ -374,6 +374,16 @@ class TradeLogStrategy(Strategy):
         origin = self._observe(self._market_origin, 'quote', quote)
         return self._market_callback('quote', quote, origin)
 
+    def on_instrument_status(self, status):
+        """Every native status change is logged as ``instrument_status`` before business code sees it."""
+        self._observe(self._record_instrument_status, status)
+        return self._business('on_strategy_instrument_status', status)
+
+    def _record_instrument_status(self, status):
+        from leafquant_monitor.status import status_fields
+        fields = status_fields(status, getattr(self, '_status_fields', None))
+        self.logger.record('instrument_status', fields, source_ts_ns=fields['ts_event'])
+
     def on_book_deltas(self, deltas):
         origin = self._observe(self._market_origin, 'book_deltas', deltas)
         return self._market_callback('book_deltas', deltas, origin)

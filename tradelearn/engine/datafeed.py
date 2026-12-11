@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 
 from tradelearn.backtest.feed import RuntimeDataFeed
+from tradelearn.core.market_status import MarketStatusMixin
 from tradelearn.backtest._bt_datetime import BTDateLine
 from tradelearn.engine.base import LineRoot, LineSeries
 
@@ -11,7 +12,7 @@ class _DateLine(BTDateLine, LineSeries):
     """BT view on unchanged Unix storage."""
 
 
-class DataFeed(RuntimeDataFeed, LineRoot):
+class DataFeed(MarketStatusMixin, RuntimeDataFeed, LineRoot):
     """Backtrader-style DataFeed with LineSeries magic."""
     _reset_line_aliases = True
     _bt_line_views = True
