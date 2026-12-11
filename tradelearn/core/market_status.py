@@ -29,7 +29,8 @@ STATUS_NAMES = ('CONNECTED', 'DISCONNECTED', 'CONNBROKEN', 'DELAYED', 'LIVE', 'N
                 'NOTSUPPORTED_TF', 'UNKNOWN', 'PREOPEN', 'MARKETOPEN', 'MARKETHALT', 'MARKETCLOSED')
 
 _TRADES = {'TRADING': True, 'CLOSE': False, 'POST_CLOSE': False, 'HALT': False, 'PAUSE': False,
-           'SUSPEND': False, 'NOT_AVAILABLE_FOR_TRADING': False, 'PRE_OPEN': False, 'PRE_CROSS': False}
+           'SUSPEND': False, 'NOT_AVAILABLE_FOR_TRADING': False, 'PRE_OPEN': False,
+           'PRE_CROSS': False}
 _QUOTES = {'TRADING': True, 'QUOTING': True, 'PRE_OPEN': True, 'CLOSE': False, 'POST_CLOSE': False,
            'HALT': False, 'PAUSE': False, 'SUSPEND': False, 'NOT_AVAILABLE_FOR_TRADING': False}
 _HALTS = frozenset({'HALT', 'PAUSE', 'SUSPEND'})
@@ -59,7 +60,8 @@ def status_of(action, is_trading=None, is_quoting=None):
 
 
 def status_name(status):
-    return STATUS_NAMES[status] if isinstance(status, int) and 0 <= status < len(STATUS_NAMES) else 'UNKNOWN'
+    known = isinstance(status, int) and 0 <= status < len(STATUS_NAMES)
+    return STATUS_NAMES[status] if known else 'UNKNOWN'
 
 
 def tradable(status):
