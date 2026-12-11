@@ -32,6 +32,8 @@ from tradelearn.engine.signal import (
 from tradelearn.engine.sizers import Sizer
 from tradelearn.engine import timer
 from tradelearn.engine.timer import Timer, SESSION_START, SESSION_END
+from tradelearn.engine.sessions import SessionTable, SessionWindowCalendar
+from tradelearn.engine.session_guard import SessionGuardStrategy
 from tradelearn.engine.strategy import (
     LineSeries,
     Order,
@@ -65,6 +67,9 @@ __all__ = [
     "timer",
     "SESSION_START",
     "SESSION_END",
+    "SessionTable",
+    "SessionWindowCalendar",
+    "SessionGuardStrategy",
     "Strategy",
     "Trade",
     "Indicator",

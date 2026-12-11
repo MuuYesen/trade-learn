@@ -99,7 +99,7 @@ class _RuntimeBridge:
                  account_provider=None, subscriptions=(), monitor=None, recorder=None, sender_factory=None,
                  intent_path=None, offline_test=False, runtime_observer_factory=None,
                  account_id=None, intent_identity=None, frontend_broker=None,
-                 strategy_args=(), buffer_capacity=512, failure_callback=None):
+                 strategy_args=(), buffer_capacity=512, failure_callback=None, status_fields=None):
         if nautilus_trader.__version__ != '2.0.0rc7':
             raise RuntimeError('live bridge requires verified Nautilus 2.0.0rc7')
         if not isinstance(business_cls,type) or not issubclass(business_cls,Strategy):
@@ -131,6 +131,9 @@ class _RuntimeBridge:
         self._buffer_capacity=buffer_capacity
         self._provided_broker=frontend_broker
         self._account_provider=account_provider
+        if status_fields is not None and not callable(status_fields):
+            raise TypeError('status_fields must be callable')
+        self._status_fields=status_fields
         self._subscriptions=tuple(subscriptions)
         self.frontend=None
         self.frontend_broker=None
@@ -350,6 +353,10 @@ class _RuntimeBridge:
         for symbol,mode in self._feeds.items():
             if mode=='tick':self.subscribe_quotes(self._instrument_ids[symbol])
         for bar_type in self._subscriptions:self.subscribe_bars(bar_type)
+        for instrument_id in dict.fromkeys(self._instrument_ids.values()):
+            # Status is optional venue knowledge: an adapter without it must not stop the strategy.
+            try:self.subscribe_instrument_status(instrument_id)
+            except Exception:pass
 
     def on_strategy_stop(self):
         self._stopping=True
@@ -437,6 +444,19 @@ class _RuntimeBridge:
             deadline=max(int(deadline),int(clock.timestamp_ns())+1)
             clock.set_time_alert_ns(name,deadline,
                 callback=lambda event,symbol=symbol:self._on_bar_check(symbol,event))
+
+    def on_strategy_instrument_status(self,status):
+        """Project the native InstrumentStatus onto the data's notify_data (backtrader vocabulary)."""
+        if self._stopping or self.frontend.failed:return
+        from .instrument_status import deliver_instrument_status
+        try:
+            symbol=self._symbol(status.instrument_id)
+        except ValueError:
+            return
+        try:
+            deliver_instrument_status(self.frontend,self.frontend.feeds[symbol],status,self._status_fields)
+        finally:
+            if self.frontend.failed:self._stopping=True
 
     def _on_bar_check(self,symbol,event):
         if self._stopping or self.frontend.failed:return
@@ -1214,6 +1234,7 @@ class ExecutionHost(_RuntimeBridge, NautilusStrategy):
     on_start = _RuntimeBridge.on_strategy_start
     on_stop = _RuntimeBridge.on_strategy_stop
     on_quote = _RuntimeBridge.on_strategy_quote
+    on_instrument_status = _RuntimeBridge.on_strategy_instrument_status
     on_bar = _RuntimeBridge.on_strategy_bar
     on_order_pending_update = _RuntimeBridge.on_strategy_order_pending_update
     on_order_pending_cancel = _RuntimeBridge.on_strategy_order_pending_cancel

@@ -22,6 +22,7 @@ from tradelearn.backtest.data import RollingBarBuffer
 from tradelearn.backtest.lines import Lines, LineSeries, _window_result
 from tradelearn.backtest._bt_datetime import BTDateLine
 from tradelearn.backtest.strategy import Strategy
+from tradelearn.core.market_status import MarketStatusMixin
 from tradelearn.core.strategy_context import engine_context, _G
 
 
@@ -461,7 +462,7 @@ class _EngineRuntimeDateLine(BTDateLine, RuntimeLine):
     """The Engine face shares the same BT conversion as preloaded feeds."""
 
 
-class RuntimeFeed:
+class RuntimeFeed(MarketStatusMixin):
     def __init__(self, runtime, symbol, capacity, buffer=None):
         self.runtime = runtime
         self._name = self._symbol = symbol

@@ -55,8 +55,29 @@ class Timer:
         self._eos=None
         self._month=_DateSelector(p.monthdays,p.monthcarry);self._week=_DateSelector(p.weekdays,p.weekcarry)
         self._date=None;self._blocked=None;self._target=None;self._deadline=None;self.lastwhen=None
+    def _adapter_sessions(self):
+        """True when the feed's calendar declares real per-session start/end (adapter sessions)."""
+        return (self.p.when in (SESSION_START,SESSION_END) and
+                getattr(getattr(self._reference,'_calendar',None),'authoritative_sessions',False) is True)
+    def _check_sessions(self,dt,now):
+        p=self.p
+        if p.repeat or p.weekdays or p.monthdays:
+            raise ValueError('timers on adapter sessions do not support repeat/weekdays/monthdays')
+        if getattr(self,'_session',None) is None or now>self._session[1]:
+            self._session=self._reference._calendar.schedule(now,None);self._fired=False
+        if self._fired:return False
+        if p.allow is not None and not p.allow(self._session[1].date()):
+            self._fired=True;return False
+        base=self._session[0] if p.when==SESSION_START else self._session[1]
+        from datetime import timezone
+        deadline=date2num((base+p.offset).replace(tzinfo=timezone.utc))
+        if dt<deadline:return False
+        self._fired=True
+        self.lastwhen=num2date(deadline,tz=self._zone)
+        return True
     def check(self,dt):
         now=num2date(dt);day=now.date()
+        if self._adapter_sessions():return self._check_sessions(dt,now)
         if self._blocked==day:return False
         if self._eos is None or now>self._eos:
             provider=getattr(self._reference,'_getnexteos',None)

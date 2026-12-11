@@ -88,6 +88,7 @@ class NautilusStore:
         if adapter_parameters and config is not None:
             raise ValueError("simple adapter parameters and native config are mutually exclusive")
         self._close_adapter = None
+        self._status_fields = None
         self._feed_compiler = None
         self._driver = None
         self._feed_validator = None
@@ -106,7 +107,7 @@ class NautilusStore:
                 self._configure_driver(binding)
                 return
             allowed = {'api_version', 'config', 'data_factories', 'exec_factories',
-                       'account_id', 'strategy_config', 'state_dir', 'account_provider',
+                       'account_id', 'strategy_config', 'state_dir', 'account_provider', 'status_fields',
                        'validate_feed', 'compile_feed', 'close_adapter'}
             if set(binding) - allowed:
                 raise ValueError('unknown independent adapter assembly fields')
@@ -116,6 +117,7 @@ class NautilusStore:
             strategy_config = binding.get('strategy_config')
             state_dir = binding.get('state_dir')
             account_provider = binding.get('account_provider')
+            self._status_fields = binding.get('status_fields')
             self._close_adapter = binding.get('close_adapter')
             if self._close_adapter is not None and not callable(self._close_adapter):
                 raise TypeError('adapter cleanup must be callable')
@@ -373,6 +375,7 @@ class NautilusStore:
                 data._runtime_feed = feed
                 context = data._view_context
                 feed._getnexteos = data._getnexteos
+                feed._calendar = data._calendar
             recipe = getattr(data, '_live_bar_recipe', None)
             if recipe is not None and recipe['kind'] == 'replay':
                 runtime.feeds[symbol]._live_replay = True
@@ -447,7 +450,7 @@ class NautilusStore:
             parameters=parameters, feeds={symbol:'bar' for symbol,data in bindings},
             instruments={symbol:data.bar_type.instrument_id for symbol,data in bindings},
             subscriptions=list(dict.fromkeys(data.bar_type for data in engine.datas)),
-            account_id=self.account_id, account_provider=self.account_provider,
+            account_id=self.account_id, account_provider=self.account_provider, status_fields=self._status_fields,
             intent_path=self.state_path / 'intents.sqlite', intent_identity=self.intent_identity,
             frontend_broker=self._broker, buffer_capacity=self.buffer_capacity,
             runtime_observer_factory=self._prepare_runtime, monitor=monitor, sender_factory=sender_factory,
