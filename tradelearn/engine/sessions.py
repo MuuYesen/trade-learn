@@ -61,3 +61,23 @@ class SessionTable:
                 if finish >= day:
                     return begin, finish
         raise ValueError('no trading session within two weeks')
+
+
+class SessionWindowCalendar:
+    """Calendar over an adapter's live ``session_window()``: ``(start_ns, end_ns)`` of the current or next session, or None.
+
+    The window is asked again whenever a schedule is needed, so holidays and schedule changes the adapter learns later
+    are followed. ``authoritative_sessions`` makes SESSION_START/SESSION_END timers use it."""
+    authoritative_sessions = True
+
+    def __init__(self, window):
+        if not callable(window):
+            raise TypeError('window must be callable')
+        self._window = window
+
+    def schedule(self, day, tz=None):
+        value = self._window()
+        if value is None:
+            raise ValueError('adapter reports no trading session')
+        start, end = (datetime.fromtimestamp(ns / 1e9, tz=timezone.utc).replace(tzinfo=None) for ns in value)
+        return start, end

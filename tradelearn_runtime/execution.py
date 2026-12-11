@@ -448,24 +448,13 @@ class _RuntimeBridge:
     def on_strategy_instrument_status(self,status):
         """Project the native InstrumentStatus onto the data's notify_data (backtrader vocabulary)."""
         if self._stopping or self.frontend.failed:return
-        from leafquant_monitor.status import status_fields
-        from tradelearn.core.market_status import next_open_datetime,status_of
+        from .instrument_status import deliver_instrument_status
         try:
             symbol=self._symbol(status.instrument_id)
         except ValueError:
             return
         try:
-            fields=status_fields(status,self._status_fields)
-            feed=self.frontend.feeds[symbol]
-            if fields['ts_event']<getattr(feed,'_marketstatus_ts',0):return  # late/replayed record
-            decided=status_of(fields['action'],fields.get('is_trading'),fields.get('is_quoting'))
-            if decided is None:return
-            feed._marketstatus_ts=fields['ts_event']
-            next_open=next_open_datetime(fields.get('next_open_ns'))
-            if decided==feed.marketstatus and next_open==feed.nextopen:return
-            feed.marketstatus,feed.nextopen=decided,next_open
-            self.frontend.invoke_business('notify_data',feed,decided,action=fields['action'],
-                ts_event_ns=fields['ts_event'],next_open=next_open,reason=fields.get('reason'))
+            deliver_instrument_status(self.frontend,self.frontend.feeds[symbol],status,self._status_fields)
         finally:
             if self.frontend.failed:self._stopping=True
 

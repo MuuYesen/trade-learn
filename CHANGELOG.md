@@ -11,7 +11,7 @@
 
 ### Added
 - 实时运行把适配器推送的 `InstrumentStatus` 映射为 backtrader `notify_data`（新增 `MARKETOPEN/PREOPEN/MARKETHALT/MARKETCLOSED`，`data.market_open/marketstatus/nextopen`），并自动写 `instrument_status` 日志事件。
-- `bt.SessionTable`：适配器声明的真实交易时段，`add_timer(SESSION_START/SESSION_END)` 按当日真实起止触发。
+- `bt.SessionTable`、`bt.SessionWindowCalendar`（包装适配器的 `session_window()`）：适配器声明的真实交易时段，`add_timer(SESSION_START/SESSION_END)` 按当日真实起止触发。
 - `bt.SessionGuardStrategy`：收盘前 N 分钟平仓、休市到开盘前不开新仓（默认关闭）。
 
 ## [0.4.0] - 2026-11-27

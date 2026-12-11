@@ -27,3 +27,14 @@ def test_status_mapping_follows_the_monitor_tables():
     assert status_of('CROSS') is None and status_of('PRE_CLOSE') is None
     assert status_of('PRE_CLOSE', is_trading=False, is_quoting=False) == MARKETCLOSED
     assert status_of('NONE', is_trading=True) == MARKETOPEN
+
+
+def test_session_window_calendar_follows_the_adapter_window():
+    from tradelearn.engine.sessions import SessionWindowCalendar
+    window = [(1_767_600_000_000_000_000, 1_767_610_000_000_000_000)]
+    calendar = SessionWindowCalendar(lambda: window[0])
+    start, end = calendar.schedule(datetime(2026, 1, 5))
+    assert (start.year, end - start.replace(microsecond=0)) == (2026, end - start)
+    window[0] = None
+    with pytest.raises(ValueError):
+        calendar.schedule(datetime(2026, 1, 5))
