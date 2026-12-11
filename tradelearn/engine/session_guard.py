@@ -38,6 +38,11 @@ def _reconciled(function):
 
 class SessionGuardStrategy(Strategy):
     params = (('close_before_end_minutes', 0), ('close_retry_limit', 5))
+    guard_auto_flatten = True   # False: the strategy flattens itself when ``flatten_requested()`` is true
+
+    def _guard_minutes(self):
+        """Minutes before the session end; override when the value is not a strategy param."""
+        return self.p.close_before_end_minutes
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -55,7 +60,7 @@ class SessionGuardStrategy(Strategy):
     # --- timers -----------------------------------------------------------------------------
     def start(self):
         super().start()
-        minutes = self.p.close_before_end_minutes
+        minutes = self._guard_minutes()
         if minutes < 0:
             raise ValueError('close_before_end_minutes must not be negative')
         if minutes:
@@ -92,6 +97,10 @@ class SessionGuardStrategy(Strategy):
         data = self._resolve_data(data)
         return data.market_open and data not in self._guard_state()['engaged']
 
+    def flatten_requested(self, data=None):
+        """True from ``close_before_end_minutes`` before the session end until the market is back."""
+        return self._resolve_data(data) in self._guard_state()['engaged']
+
     def _reduces(self, data, isbuy):
         size = self.getposition(data).size
         return (isbuy and size < 0) or (not isbuy and size > 0)
@@ -111,7 +120,7 @@ class SessionGuardStrategy(Strategy):
     # --- flattening -------------------------------------------------------------------------
     def _guard_reconcile(self):
         state = self.__dict__.get('_guard')
-        if not state or not state['engaged']:
+        if not state or not state['engaged'] or not self.guard_auto_flatten:
             return
         for data in list(state['engaged']):
             if not data.market_open:
