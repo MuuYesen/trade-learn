@@ -53,7 +53,7 @@ jobs:
           assert data['head_sha'] == os.environ['SOURCE_SHA']
           assert data['path'] == '.github/workflows/release.yml'
           assert data['conclusion'] == 'success'
-          assert data['event'] in {'push', 'workflow_dispatch'} and data['head_branch'] == 'dev'
+          assert data['event'] in {'push', 'workflow_dispatch'} and data['head_branch'] == 'master'
           # A test-only fix can use an explicit build-only dispatch because it
           # intentionally does not retrigger unchanged wheel inputs on push.
           jobs = json.loads(subprocess.check_output(['gh', 'api', 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/actions/runs/' + run + '/jobs?per_page=100']))['jobs']

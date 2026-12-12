@@ -22,8 +22,6 @@ on:
           - "3.13"
           - "3.11"
   push:
-    branches:
-      - "dev"
     tags:
       - "v*"
     # CI/oracle preparation alone does not change wheel inputs. Keep the
