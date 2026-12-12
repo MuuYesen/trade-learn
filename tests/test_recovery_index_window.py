@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from leafquant_monitor.recovery import MAX_BYTES, RETENTION_SECONDS, RecoveryIndex
+from tests.windows_private_directory import make_private_test_directory
 
 
 def settings(tmp_path, **changes):
@@ -32,6 +33,7 @@ def test_standard_index_uses_the_thirty_day_window_and_full_budget(tmp_path):
 
 
 def test_facts_older_than_the_window_are_dropped_not_counted_against_the_budget(tmp_path):
+    make_private_test_directory(tmp_path)
     now = time.time_ns()
     old = now - (RETENTION_SECONDS + 3600) * 1_000_000_000
     index = RecoveryIndex(settings(tmp_path), retention_seconds=RETENTION_SECONDS, max_bytes=4096)
