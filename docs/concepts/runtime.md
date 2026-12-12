@@ -151,8 +151,7 @@ from pathlib import Path
 from leafquant_monitor import MonitorSettings, TradeLogger
 
 private_root = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "state")))
-settings = MonitorSettings("LOCAL", "example", "offline", str(private_root / "trade-learn" / "example"),
-                           account_source="external")
+settings = MonitorSettings("LOCAL", "example", "offline", str(private_root / "trade-learn" / "example"))
 logger = TradeLogger(settings)
 try:
     logger.record("lifecycle", {"state": "started"})
