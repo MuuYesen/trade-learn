@@ -17,7 +17,7 @@ import uuid
 
 from tradelearn.core.observation_clock import monotonic_ns
 
-from .snapshots import account_evidence, framework_snapshot, public_fields, public_value, native_info_value
+from .snapshots import framework_snapshot, public_fields, public_value, native_info_value
 
 
 
@@ -104,7 +104,7 @@ class MonitorSettings:
         for value in identities:
             if not isinstance(value, str) or not value or value.strip() != value or re.search(r'[\x00-\x1f\x7f]', value):
                 raise ValueError('invalid monitor identity')
-        if self.account_source not in ('framework', 'external', 'framework_and_external'):
+        if self.account_source != 'framework':
             raise ValueError('invalid account observation source')
         if any(type(v) is not int or v <= 0 for v in (self.heartbeat_seconds, self.account_seconds,
                 self.capacity, self.segment_bytes, self.max_disk_bytes, self.max_event_history,
@@ -627,8 +627,6 @@ class TradeLogger:
         return changed
 
     def sample_account(self, cache, *, observed_ts_ns):
-        if self.settings.account_source == 'external':
-            return None
         self._sample_account_events(cache, observed_ts_ns)
         return self._record_account_snapshot(cache, observed_ts_ns=observed_ts_ns)
 
@@ -638,31 +636,6 @@ class TradeLogger:
                                     framework_strategy_id=self.settings.framework_strategy_id,
                                     framework_account_id=self.settings.framework_account_id)
         return self.record('account_observation', fields, source_ts_ns=fields['source_ts_ns'],
-                           observed_ts_ns=observed_ts_ns)
-
-    def record_account_evidence(self, value, *, account_identity, observed_ts_ns):
-        """Push existing account-evidence.v1; never query or calculate an account.
-
-        Call from the owning application's evidence ingestion task. The native
-        identity must come from its trusted configuration, not from the payload.
-        Large originals use the existing collector/source-file v2 path; this
-        single-record API rejects the shared 96KiB line limit without truncation.
-        Acceptance is not durability, financial qualification or delivery proof.
-        """
-        import hashlib
-        if self.settings.account_source not in ('external', 'framework_and_external'):
-            raise ValueError('explicit external account observation mode required')
-        native = account_evidence(value, source=self.settings.source,
-                                  account_identity=account_identity, observed_ts_ns=observed_ts_ns)
-        coverage = native.get('coverage', {})
-        identity = [self.settings.source, self.settings.strategy_id, self.settings.account_id,
-                    account_identity, native['kind'], native['observed_at_ms'],
-                    coverage.get('from_timestamp_ms'), coverage.get('to_timestamp_ms')]
-        event_id = 'account-evidence:' + hashlib.sha256(
-            json.dumps(identity, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
-        return self.record('account_observation', dict(scope='external', account_evidence=native,
-                           event_id=event_id, revision=0),
-                           source_ts_ns=native['observed_at_ms'] * 1_000_000,
                            observed_ts_ns=observed_ts_ns)
 
     @staticmethod

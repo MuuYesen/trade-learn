@@ -15,7 +15,7 @@ def test_qualified_versions_assemble_real_local_logger(version, monkeypatch, tmp
     monkeypatch.setattr(sdk.tradelearn, "__version__", version)
     monkeypatch.setattr(sdk, "OBSERVER_API_VERSION", 1)
     settings = MonitorSettings(
-        "LOCAL", "compat", "fixture-account", str(tmp_path), account_source="external"
+        "LOCAL", "compat", "fixture-account", str(tmp_path), account_source="framework"
     )
     logger = TradeLogger(settings)
     config = sdk.TradeLogConfig(
