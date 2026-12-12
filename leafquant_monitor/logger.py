@@ -205,7 +205,7 @@ class TradeLogger:
         # Keep a bounded recent index; old raw segments remain authoritative.
         from .recovery import RecoveryIndex
         def durable_records():
-            yield from RecoveryIndex(self.settings).records()
+            yield from RecoveryIndex.standard(self.settings).records()
             for path in sorted((Path(self.settings.state_dir) / 'segments').glob('*.log')):
                 with path.open('rb') as stream:
                     yield from stream
