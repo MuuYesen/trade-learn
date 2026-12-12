@@ -102,3 +102,28 @@ def test_cash_flow_rejects_incomplete_and_inconsistent_inputs():
 
 def test_metrics_public_names_are_discoverable():
     assert "cash_flow_return" in dir(metrics)
+
+
+def test_modified_dietz_uses_elapsed_time_across_daylight_saving():
+    from zoneinfo import ZoneInfo
+
+    local = ZoneInfo("America/New_York")
+    start = datetime(2026, 3, 8, 0, tzinfo=local)
+    end = datetime(2026, 3, 9, 0, tzinfo=local)
+    event = datetime(2026, 3, 8, 12, tzinfo=local)
+    expected = 10 / (100 + 50 * 12 / 23)
+    assert metrics.cash_flow_return(
+        100, 160, events=[(event, 50)], start=start, end=end,
+        method="modified_dietz",
+    ) == pytest.approx(expected)
+
+
+def test_repeated_clock_hour_is_a_valid_actual_time_interval():
+    from zoneinfo import ZoneInfo
+
+    local = ZoneInfo("America/New_York")
+    start = datetime(2026, 11, 1, 1, 30, tzinfo=local, fold=0)
+    end = datetime(2026, 11, 1, 1, 30, tzinfo=local, fold=1)
+    assert metrics.cash_flow_return(
+        100, 160, events=[(end, 50)], start=start, end=end,
+    ) == pytest.approx(.1)
