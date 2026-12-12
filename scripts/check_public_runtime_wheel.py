@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as directory:
             subprocess.run(["icacls", directory, *args], capture_output=True, check=True)
         check_private_directory(Path(directory))
     settings = MonitorSettings(
-        "LOCAL", "installed-check", "synthetic", directory, account_source="external"
+        "LOCAL", "installed-check", "synthetic", directory, account_source="framework"
     )
     logger = TradeLogger(settings)
     fact = logger.record("heartbeat", {"expected_running": True})

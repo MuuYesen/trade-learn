@@ -1,6 +1,5 @@
 """Read public framework cache on its owning thread; never query a broker."""
 from decimal import Decimal
-import json
 import math
 
 
@@ -48,51 +47,6 @@ def native_info_value(value):
 
 def public_fields(value, names):
     return {name: public_value(getattr(value, name, None)) for name in names}
-
-
-def account_evidence(value, *, source, account_identity, observed_ts_ns):
-    """Validate/copy existing native evidence, without valuation or broker I/O.
-
-    Partial coverage is retained as partial evidence. Financial qualification and
-    same-observation conflicts belong to the existing manager source journal.
-    """
-    if (not isinstance(account_identity, str) or not account_identity
-            or account_identity.strip() != account_identity
-            or any(ord(c) < 32 or ord(c) == 127 for c in account_identity)
-            or type(observed_ts_ns) is not int or observed_ts_ns <= 0):
-        raise ValueError('explicit native account binding and observation clock required')
-    # Native envelopes are JSON, not arbitrary objects coerced to repr strings.
-    value = json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
-
-    def validate(native):
-        if (not isinstance(native, dict)
-                or native.get('schema_version') != 'leafquant.account-evidence.v1'
-                or native.get('source') != source
-                or native.get('account_identity') != account_identity
-                or native.get('kind') not in ('snapshot', 'history')
-                or type(native.get('observed_at_ms')) is not int
-                or native['observed_at_ms'] <= 0
-                or native['observed_at_ms'] * 1_000_000 > observed_ts_ns + 1_000_000_000
-                or not isinstance(native.get('payload'), dict)):
-            raise ValueError('native account evidence identity/schema/clock mismatch')
-        if native['kind'] == 'history':
-            coverage = native.get('coverage')
-            if (not isinstance(coverage, dict)
-                    or any(type(coverage.get(k)) is not int or coverage[k] < 0
-                           for k in ('from_timestamp_ms', 'to_timestamp_ms'))
-                    or not coverage['from_timestamp_ms'] <= coverage['to_timestamp_ms'] <= native['observed_at_ms']
-                    or any(k in coverage and type(coverage[k]) is not bool
-                           for k in ('complete', 'inclusive'))):
-                raise ValueError('native history coverage mismatch')
-            nested = native['payload'].get('snapshot')
-            if nested is not None:
-                if not isinstance(nested, dict) or nested.get('kind') != 'snapshot':
-                    raise ValueError('native history requires snapshot evidence')
-                validate(nested)
-                if nested['observed_at_ms'] > coverage['to_timestamp_ms']:
-                    raise ValueError('native snapshot exceeds history coverage')
-    validate(value)
-    return value
 
 
 def framework_snapshot(cache, account_id, strategy_id, *, observed_ts_ns, framework_strategy_id=None, framework_account_id=None):

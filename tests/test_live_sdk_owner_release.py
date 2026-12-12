@@ -19,7 +19,7 @@ def test_native_sdk_dispose_releases_bound_clock_owner_without_changing_clock_do
         gc.collect();gc.disable()
         actor=TradeLogStrategy(StrategyConfig(strategy_id=StrategyId('TL-001')),
             monitor=MonitorSettings('LOCAL','owner-fixture','fixture-account',str(tmp_path),
-                                    account_source='external',framework_strategy_id='TL-001'))
+                                    account_source='framework',framework_strategy_id='TL-001'))
         logger=actor.logger
         owner=weakref.ref(actor)
         actor.on_dispose()

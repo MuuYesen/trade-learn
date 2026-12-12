@@ -171,7 +171,7 @@ class TradeLogStrategy(Strategy):
     def _run_monitor_account_query(self):
         self._monitor_account_query_pending = False
         self._monitor_account_query_handle = None
-        if not self._monitor_running or self.logger.settings.account_source == 'external':
+        if not self._monitor_running:
             return
         try:
             from nautilus_trader.model import AccountId
@@ -297,7 +297,7 @@ class TradeLogStrategy(Strategy):
         observed = self._wall_ns()
         self._observe(self.logger.record, 'heartbeat',
                       {'role': 'strategy', 'expected_running': self._monitor_running}, observed_ts_ns=observed)
-        if (self._monitor_running and self.logger.settings.account_source in ('framework', 'framework_and_external')):
+        if self._monitor_running:
             # Observe raw retained events on the framework thread. Full snapshots
             # keep their configured cadence; no financial calculations run here.
             try:
