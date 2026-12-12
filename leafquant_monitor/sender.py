@@ -50,7 +50,7 @@ class SegmentSender:
                         raise ValueError('legacy sender binding changed')
             finally:legacy.close()
         self.receipts=receipt_client or ArchiveReceiptClient(settings.receipt_origin)
-        self.recovery=RecoveryIndex(settings)
+        self.recovery=RecoveryIndex.standard(settings)
         self.outbox=RetryingSourceFileSender(folder/'outbox.sqlite',sqs,queue_url,settings.source,settings.strategy_id,settings.account_id,
                                      'public-jsonl-v1',archive_binding_id=settings.archive_binding_id,mode='log',max_retained_bytes=settings.max_disk_bytes,anchor_reader=self._native_anchor)
 

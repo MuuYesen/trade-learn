@@ -12,18 +12,29 @@ import hashlib
 import zlib
 
 KINDS={'order_context','order_filled','order_fill_voided','account_observation'}
+# The index is a sliding window over the raw-log retention (30 days), not a forever-growing archive: a strategy that
+# trades ~3k orders a day holds ~200k compact facts (~250 MB) in that window, so the byte budget and the identity
+# count leave about 50% headroom. Facts older than the window are dropped by ``_maintain`` before the budget check.
+RETENTION_SECONDS=30*24*3600
+MAX_BYTES=384*1024*1024
+IDENTITY_FACTOR=3
 
 
 class RecoveryIndex:
     def __init__(self,settings,*,retention_seconds=None,max_bytes=None):
         if retention_seconds is not None and (type(retention_seconds) is not int or retention_seconds<=0):raise ValueError('explicit positive recovery retention required')
-        if max_bytes is not None and (type(max_bytes) is not int or not 0<max_bytes<=64*1024*1024):raise ValueError('bounded recovery budget required')
+        if max_bytes is not None and (type(max_bytes) is not int or not 0<max_bytes<=MAX_BYTES):raise ValueError('bounded recovery budget required')
         self.max_bytes=max_bytes
         self.retention_seconds=retention_seconds
         self.settings=settings
         self.path=Path(settings.state_dir)/'recovery.sqlite'
         self.binding=json.dumps([settings.source,settings.strategy_id,settings.account_id,
                                  settings.framework_strategy_id,settings.framework_account_id],separators=(',',':'))
+
+    @classmethod
+    def standard(cls,settings):
+        """The index every sender and replay uses: the 30-day window and the full byte budget."""
+        return cls(settings,retention_seconds=RETENTION_SECONDS,max_bytes=MAX_BYTES)
 
     @staticmethod
     def _account_order(fact):
@@ -95,7 +106,7 @@ class RecoveryIndex:
             with db,Path(path).open('rb') as stream:
                 total=db.execute('SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM facts').fetchone()[0]
                 count=db.execute('SELECT count(*) FROM facts').fetchone()[0]
-                budget=min(self.settings.max_disk_bytes if self.max_bytes is None else self.max_bytes,64*1024*1024)
+                budget=min(self.settings.max_disk_bytes if self.max_bytes is None else self.max_bytes,MAX_BYTES)
                 while raw:=stream.readline(96*1024+1):
                     if not raw.endswith(b'\n'):
                         # Only the final unterminated tail is archive_only. A later
@@ -124,10 +135,10 @@ class RecoveryIndex:
                     if old is not None and self._unpack(old[0])!=fact:raise ValueError('strategy recovery fact conflict')
                     if old is None:
                         total+=len(body.encode('utf-8'));count+=1
-                        if total>budget or count>self.settings.max_event_history*2:
+                        if total>budget or count>self.settings.max_event_history*IDENTITY_FACTOR:
                             raise BufferError('strategy recovery identity/UTF8 budget exhausted; retain raw')
                         db.execute('INSERT INTO facts(record_id,body) VALUES(?,?)',(fact['record_id'],body))
-                if db.execute('SELECT count(*) FROM facts').fetchone()[0]>self.settings.max_event_history*2:
+                if db.execute('SELECT count(*) FROM facts').fetchone()[0]>self.settings.max_event_history*IDENTITY_FACTOR:
                     raise BufferError('strategy recovery identity capacity exhausted')
         finally:db.close()
         from .filesystem import sync_committed_database
