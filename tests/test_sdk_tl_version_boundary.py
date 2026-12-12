@@ -47,7 +47,7 @@ def test_qualified_versions_assemble_real_local_logger(version, monkeypatch, tmp
         ("0.3.6+unknown", 1),
         ("0.3.5", 2),
         ("0.3.5+unknown", 1),
-        ("0.4.5", 1),
+        ("0.4.6", 1),
         ("0.4.4", 2),
         ("0.4.4+unknown", 1),
         ("0.4.3", 2),
