@@ -1,6 +1,7 @@
 """Returns for an explicitly supplied external-flow valuation interval."""
 
 import math
+from datetime import timezone
 
 
 def cash_flow_return(
@@ -44,11 +45,18 @@ def cash_flow_return(
             or end is None
             or start.utcoffset() is None
             or end.utcoffset() is None
-            or end <= start
         ):
             raise ValueError("aware valuation interval required")
+        # Same-zone aware datetimes subtract by wall clock: use actual (UTC) instants so DST
+        # transitions and repeated clock hours keep their elapsed time.
+        start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+        if end <= start:
+            raise ValueError("aware valuation interval required")
         for instant, amount in events:
-            if instant.utcoffset() is None or not start < instant <= end:
+            if instant.utcoffset() is None:
+                raise ValueError("event outside valuation interval")
+            instant = instant.astimezone(timezone.utc)
+            if not start < instant <= end:
                 raise ValueError("event outside valuation interval")
             if method == "end_of_day" and instant != end:
                 raise ValueError("intraday flow requires modified_dietz")
