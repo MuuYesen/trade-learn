@@ -50,8 +50,8 @@ def _validated(document, path, anchor):
 def _prefix_sha256(path, length, expected_inode):
     fd = open_read_fd(path)
     with os.fdopen(fd, 'rb') as stream:
-        opened = verify_private_fd(stream.fileno())
-        if opened.st_ino != expected_inode or opened.st_size < length:
+        opened = verify_private_fd(stream.fileno()) if os.name == 'nt' else file_stat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or opened.st_ino != expected_inode or opened.st_size < length:
             raise ValueError('source differs from durable publication')
         digest = hashlib.sha256()
         remaining = length
