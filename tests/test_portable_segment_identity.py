@@ -108,10 +108,15 @@ def test_source_file_sender_migrates_legacy_device_and_survives_st_dev_change(tm
     import leafquant_monitor.publications as pub_mod
     import leafquant_monitor.source_file_sender as sfs_mod
 
-    def shifted_stat(stat_result):
-        attrs = {k: getattr(stat_result, k) for k in dir(stat_result) if k.startswith('st_')}
-        attrs['st_dev'] = 2112
-        return SimpleNamespace(**attrs)
+    class _ShiftedStat:
+        def __init__(self, inner):
+            self._inner = inner
+            self.st_dev = 2112
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    shifted_stat = _ShiftedStat
 
     orig_path_stat = sfs_mod.path_stat
     orig_file_stat = sfs_mod.file_stat
