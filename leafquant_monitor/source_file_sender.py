@@ -92,7 +92,7 @@ class SourceFileSender:
         self.db.executescript('''
           CREATE TABLE IF NOT EXISTS file_sender_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS source_files(producer TEXT NOT NULL,file_id TEXT NOT NULL,path TEXT NOT NULL,
-            device INTEGER NOT NULL,inode INTEGER NOT NULL,business_start INTEGER NOT NULL,offset INTEGER NOT NULL,
+            inode INTEGER NOT NULL,business_start INTEGER NOT NULL,offset INTEGER NOT NULL,
             prefix_sha TEXT NOT NULL,manifest TEXT,capability BLOB,seal_event_id TEXT,verified INTEGER NOT NULL DEFAULT 0,receipt TEXT,
             PRIMARY KEY(producer,file_id));
           CREATE TABLE IF NOT EXISTS source_chunks(producer TEXT NOT NULL,file_id TEXT NOT NULL,offset INTEGER NOT NULL,
@@ -107,6 +107,34 @@ class SourceFileSender:
         self.db.execute('BEGIN IMMEDIATE')
         try:
             self.db.execute('CREATE INDEX IF NOT EXISTS source_pending_producer_file ON source_pending(producer,file_id)')
+            if 'device' in [row[1] for row in self.db.execute('PRAGMA table_info(source_files)')]:
+                self.db.execute('''
+                  CREATE TABLE source_files_migrating(producer TEXT NOT NULL,file_id TEXT NOT NULL,path TEXT NOT NULL,
+                    inode INTEGER NOT NULL,business_start INTEGER NOT NULL,offset INTEGER NOT NULL,
+                    prefix_sha TEXT NOT NULL,manifest TEXT,capability BLOB,seal_event_id TEXT,verified INTEGER NOT NULL DEFAULT 0,receipt TEXT,
+                    PRIMARY KEY(producer,file_id))
+                ''')
+                self.db.execute('''
+                  INSERT INTO source_files_migrating(producer,file_id,path,inode,business_start,offset,prefix_sha,manifest,capability,seal_event_id,verified,receipt)
+                  SELECT producer,file_id,path,inode,business_start,offset,prefix_sha,manifest,capability,seal_event_id,verified,receipt FROM source_files
+                ''')
+                for pub_producer, pub_file_id, body in self.db.execute('SELECT producer,file_id,body FROM source_publications').fetchall():
+                    doc=json.loads(body)
+                    if 'device' in doc:
+                        doc.pop('device', None)
+                        if 'published_sha256' not in doc:
+                            sf=self.db.execute('SELECT offset,prefix_sha,manifest FROM source_files WHERE producer=? AND file_id=?',(pub_producer,pub_file_id)).fetchone()
+                            if sf:
+                                sf_offset,sf_prefix_sha,sf_manifest=sf
+                                if sf_manifest is not None:
+                                    manifest_doc=json.loads(sf_manifest)
+                                    if manifest_doc.get('length')==doc.get('published_length'):
+                                        doc['published_sha256']=manifest_doc['sha256']
+                                elif sf_offset==doc.get('published_length'):
+                                    doc['published_sha256']=sf_prefix_sha
+                        self.db.execute('UPDATE source_publications SET body=? WHERE producer=? AND file_id=?',(canonical(doc),pub_producer,pub_file_id))
+                self.db.execute('DROP TABLE source_files')
+                self.db.execute('ALTER TABLE source_files_migrating RENAME TO source_files')
             if 'receipt' not in [row[1] for row in self.db.execute('PRAGMA table_info(source_files)')]:
                 self.db.execute('ALTER TABLE source_files ADD COLUMN receipt TEXT')
             columns=[row[1] for row in self.db.execute('PRAGMA table_info(receipt_retries)')]
@@ -176,13 +204,16 @@ class SourceFileSender:
             if not previous and self.db.execute('SELECT 1 FROM source_files WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone():raise ValueError('historical source lacks explicit native anchor migration')
             self.db.execute('INSERT OR IGNORE INTO source_time_anchors VALUES(?,?,?)',(self.producer_id,file_id,anchor))
             if publication is not None:
-                keys={'device','inode','published_length','publication_sequence','sealed','owner_generation'}
+                keys={'inode','published_length','published_sha256','publication_sequence','sealed','owner_generation'}
                 if (not isinstance(publication,dict) or set(publication)!=keys
-                        or any(type(publication[k]) is not int or publication[k]<0 for k in ('device','inode','published_length','publication_sequence'))
+                        or any(type(publication[k]) is not int or publication[k]<0 for k in ('inode','published_length','publication_sequence'))
                         or type(publication['sealed']) is not bool or publication['sealed']!=sealed
                         or not isinstance(publication['owner_generation'],str) or not publication['owner_generation']
-                        or (publication['device'],publication['inode'])!=(info.st_dev,info.st_ino)
-                        or (sealed and publication['published_length']!=info.st_size)):
+                        or not isinstance(publication['published_sha256'],str) or re.fullmatch(r'[a-f0-9]{64}',publication['published_sha256']) is None
+                        or publication['inode']!=info.st_ino
+                        or publication['published_length']>info.st_size
+                        or (sealed and publication['published_length']!=info.st_size)
+                        or data.sha(publication['published_length'])!=publication['published_sha256']):
                     raise ValueError('invalid trusted source publication')
                 encoded=canonical(publication)
                 prior=self.db.execute('SELECT body FROM source_publications WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()
@@ -195,10 +226,10 @@ class SourceFileSender:
                         raise ValueError('native publication regressed or changed')
                 data.pin(publication['published_length'],sealed=sealed)
                 self.db.execute('INSERT OR REPLACE INTO source_publications VALUES(?,?,?)',(self.producer_id,file_id,encoded))
-            row=self.db.execute('SELECT path,device,inode,business_start,offset,prefix_sha,manifest FROM source_files WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()
+            row=self.db.execute('SELECT path,inode,business_start,offset,prefix_sha,manifest FROM source_files WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()
             if row:
-                oldpath,dev,ino,start,offset,prefix,manifest=row
-                if (str(path),info.st_dev,info.st_ino)!=(oldpath,original_identity(dev),original_identity(ino)) or len(data)<offset or data.sha(offset)!=prefix:
+                oldpath,ino,start,offset,prefix,manifest=row
+                if (str(path),info.st_ino)!=(oldpath,original_identity(ino)) or len(data)<offset or data.sha(offset)!=prefix:
                     raise ValueError('source identity or acknowledged prefix changed')
                 if business_start is not None and business_start!=start: raise ValueError('business watermark changed')
                 if manifest:
@@ -210,7 +241,7 @@ class SourceFileSender:
                 if type(start) is not int or not 0<=start<=len(data) or (self.mode=='log' and start and data[start-1:start]!=b'\n'):
                     raise ValueError('invalid business watermark')
                 offset=0
-                self.db.execute('INSERT INTO source_files(producer,file_id,path,device,inode,business_start,offset,prefix_sha) VALUES(?,?,?,?,?,?,?,?)',(self.producer_id,file_id,str(path),database_identity(info.st_dev),database_identity(info.st_ino),start,0,hashlib.sha256(b'').hexdigest()))
+                self.db.execute('INSERT INTO source_files(producer,file_id,path,inode,business_start,offset,prefix_sha) VALUES(?,?,?,?,?,?,?)',(self.producer_id,file_id,str(path),database_identity(info.st_ino),start,0,hashlib.sha256(b'').hexdigest()))
             tail_start=data.rfind(b'\n')+1 if self.mode=='log' else len(data)
             if sealed and tail_start<len(data):
                 self.db.execute('INSERT OR REPLACE INTO source_diagnostics VALUES(?,?,?)',(self.producer_id,file_id,'unterminated_tail'))
@@ -351,16 +382,16 @@ class SourceFileSender:
         return validate_source_receipt(json.loads(receipt),json.loads(manifest),expected_binding_id=self.archive_binding_id)
 
     def collect(self,file_id,proof):
-        row=self.db.execute('SELECT path,device,inode,manifest,verified FROM source_files WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()
-        if not row or row[3] is None: raise ValueError('source is not sealed')
-        manifest=json.loads(row[3]); proof=validate_source_receipt(proof,manifest,expected_binding_id=self.archive_binding_id)
+        row=self.db.execute('SELECT path,inode,manifest,verified FROM source_files WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()
+        if not row or row[2] is None: raise ValueError('source is not sealed')
+        manifest=json.loads(row[2]); proof=validate_source_receipt(proof,manifest,expected_binding_id=self.archive_binding_id)
         path=Path(row[0])
         try: info,data=self._read(path)
         except FileNotFoundError:
-            if row[4] not in (1,2): raise ValueError('unverified source disappeared')
+            if row[3] not in (1,2): raise ValueError('unverified source disappeared')
             self._finish_gc(path,file_id); return
         try:
-            if (info.st_dev,info.st_ino)!=(original_identity(row[1]),original_identity(row[2])) or len(data)!=manifest['length'] or data.sha()!=manifest['sha256']:
+            if info.st_ino!=original_identity(row[1]) or len(data)!=manifest['length'] or data.sha()!=manifest['sha256']:
                 raise ValueError('source changed before collection')
             data.check()
         finally:
@@ -396,14 +427,14 @@ class SourceFileSender:
         from .filesystem import move_write_through, verify_private_fd
         proof=self.verified_proof(file_id)
         if proof is None:raise ValueError('complete persisted proof required before retirement')
-        row=self.db.execute('SELECT device,inode,manifest,verified FROM source_files WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()
-        manifest=json.loads(row[2]);path=Path(path)
+        row=self.db.execute('SELECT inode,manifest,verified FROM source_files WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()
+        manifest=json.loads(row[1]);path=Path(path)
         retired=path.with_name('.'+path.name+'.proof-retired')
         def checked(candidate):
             info,data=self._read(candidate)
             try:
                 verify_private_fd(data.fd)
-                if (info.st_dev,info.st_ino)!=(original_identity(row[0]),original_identity(row[1])) or len(data)!=manifest['length'] or data.sha()!=manifest['sha256']:
+                if info.st_ino!=original_identity(row[0]) or len(data)!=manifest['length'] or data.sha()!=manifest['sha256']:
                     raise ValueError('proof retirement source changed')
                 data.check()
             finally:data.close()

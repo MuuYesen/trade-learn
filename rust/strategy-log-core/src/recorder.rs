@@ -319,7 +319,7 @@ mod tests {
 use std::{
     collections::VecDeque,
     fs::{self, File, OpenOptions},
-    io::{Read,Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, mpsc},
     thread,
@@ -691,15 +691,133 @@ fn native_publication_clock(path: &PathBuf, name: &str) -> std::io::Result<u64> 
     }
 }
 
+#[derive(Clone)]
+struct Sha256 {
+    state: [u32; 8],
+    buffer: [u8; 64],
+    buffer_len: usize,
+    total_len: u64,
+}
+
+impl Sha256 {
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+            ],
+            buffer: [0u8; 64],
+            buffer_len: 0,
+            total_len: 0,
+        }
+    }
+
+    fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+        ];
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([block[4*i], block[4*i+1], block[4*i+2], block[4*i+3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i-15].rotate_right(7) ^ w[i-15].rotate_right(18) ^ (w[i-15] >> 3);
+            let s1 = w[i-2].rotate_right(17) ^ w[i-2].rotate_right(19) ^ (w[i-2] >> 10);
+            w[i] = w[i-16].wrapping_add(s0).wrapping_add(w[i-7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            h = g; g = f; f = e; e = d.wrapping_add(temp1);
+            d = c; c = b; b = a; a = temp1.wrapping_add(temp2);
+        }
+        for (s, v) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+            *s = s.wrapping_add(v);
+        }
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.saturating_add(data.len() as u64);
+        if self.buffer_len > 0 {
+            let take = (64 - self.buffer_len).min(data.len());
+            self.buffer[self.buffer_len..self.buffer_len + take].copy_from_slice(&data[..take]);
+            self.buffer_len += take;
+            data = &data[take..];
+            if self.buffer_len == 64 {
+                let block = self.buffer;
+                Self::compress(&mut self.state, &block);
+                self.buffer_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let block: &[u8; 64] = data[..64].try_into().unwrap();
+            Self::compress(&mut self.state, block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buffer[..data.len()].copy_from_slice(data);
+            self.buffer_len = data.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_len.wrapping_mul(8);
+        self.buffer[self.buffer_len] = 0x80;
+        self.buffer_len += 1;
+        if self.buffer_len > 56 {
+            self.buffer[self.buffer_len..64].fill(0);
+            let block = self.buffer;
+            Self::compress(&mut self.state, &block);
+            self.buffer_len = 0;
+        }
+        self.buffer[self.buffer_len..56].fill(0);
+        self.buffer[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.buffer;
+        Self::compress(&mut self.state, &block);
+        self.state.iter().map(|w| format!("{w:08x}")).collect()
+    }
+}
+
+fn sha256_prefix(file: &mut File, len: u64) -> std::io::Result<String> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut hasher = Sha256::new();
+    let mut remaining = len;
+    let mut buf = [0u8; 16384];
+    while remaining > 0 {
+        let want = remaining.min(buf.len() as u64) as usize;
+        file.read_exact(&mut buf[..want])?;
+        hasher.update(&buf[..want]);
+        remaining -= want as u64;
+    }
+    Ok(hasher.finalize_hex())
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn publish_native(path: &PathBuf, name: &str, generation: &str, native_start: u64) -> std::io::Result<()> {
     {
         let info=fs::symlink_metadata(path.join(name))?;
         if !regular_private(&path.join(name))? {return Err(std::io::Error::other("private native file required"));}
-        let file=platform::open_for_sync(&path.join(name))?;
-        let (device,inode,links)=platform::identity(&file)?;
+        let mut file=platform::open_for_sync(&path.join(name))?;
+        let (_,inode,links)=platform::identity(&file)?;
         if links!=1 {return Err(std::io::Error::other("native source must have one hard link"));}
-        let expected=serde_json::json!({"schema_version":1,"path":name,"owner_generation":generation,
-            "device":device,"inode":inode,"published_length":info.len(),
+        let published_sha256=sha256_prefix(&mut file, info.len())?;
+        let expected=serde_json::json!({"schema_version":2,"path":name,"owner_generation":generation,
+            "inode":inode,"published_length":info.len(),"published_sha256":published_sha256,
             "publication_sequence":1,"sealed":true,"native_time_anchor":{
                 "schema_version":1,"start_ts_ns":native_start,"end_ts_ns":null,"source_schema":"native-log-file.v1"}});
         let sidecar=path.join(format!("{name}.source.json"));
@@ -899,10 +1017,10 @@ fn native_clock_ns()->u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().and_then(|d|u64::try_from(d.as_nanos()).ok()).filter(|n|*n<=i64::MAX as u64).unwrap_or(0)
 }
 
-fn window_publication(path: &PathBuf, name: &str, file: &File, generation: &str, anchor: u64, seq: u64, sealed: bool) -> std::io::Result<()> {
+fn window_publication(path: &PathBuf, name: &str, file: &File, generation: &str, anchor: u64, seq: u64, sealed: bool, published_sha256: &str) -> std::io::Result<()> {
     let info=file.metadata()?;
-    let (device,inode,_)=platform::identity(file)?;
-    let value=serde_json::json!({"schema_version":1,"path":name,"owner_generation":generation,"device":device,"inode":inode,"published_length":info.len(),"publication_sequence":seq,"sealed":sealed,"native_time_anchor":{"schema_version":1,"start_ts_ns":anchor,"end_ts_ns":null,"source_schema":"native-log-file.v1"}});
+    let (_,inode,_)=platform::identity(file)?;
+    let value=serde_json::json!({"schema_version":2,"path":name,"owner_generation":generation,"inode":inode,"published_length":info.len(),"published_sha256":published_sha256,"publication_sequence":seq,"sealed":sealed,"native_time_anchor":{"schema_version":1,"start_ts_ns":anchor,"end_ts_ns":null,"source_schema":"native-log-file.v1"}});
     let tmp=path.join(format!(".{name}.{}.source.tmp",run_id()));
     let mut output=platform::create_new(&tmp)?;
     output.write_all(value.to_string().as_bytes())?;output.sync_all()?;
@@ -921,21 +1039,34 @@ fn recover_windowed(path: &PathBuf) -> std::io::Result<()> {
         let meta=fs::symlink_metadata(&side)?;
         if !regular_private(&side)? || meta.len()>4096 {return Err(std::io::Error::other("invalid window publication file"));}
         let doc:serde_json::Value=serde_json::from_slice(&fs::read(&side)?).map_err(std::io::Error::other)?;
+        let schema_version=doc["schema_version"].as_u64().ok_or_else(||std::io::Error::other("invalid window identity"))?;
         let sealed=doc["sealed"].as_bool().ok_or_else(||std::io::Error::other("invalid window seal"))?;
         let anchor=doc["native_time_anchor"]["start_ts_ns"].as_u64().filter(|n|*n>0 && *n<=i64::MAX as u64).ok_or_else(||std::io::Error::other("invalid window anchor"))?;
         let expected_anchor=serde_json::json!({"schema_version":1,"start_ts_ns":anchor,"end_ts_ns":null,"source_schema":"native-log-file.v1"});
         let seq=doc["publication_sequence"].as_u64().filter(|n|*n>0).ok_or_else(||std::io::Error::other("invalid window sequence"))?;
         let length=doc["published_length"].as_u64().ok_or_else(||std::io::Error::other("invalid window length"))?;
-        if doc.as_object().is_none_or(|o|o.len()!=9) || doc["schema_version"]!=1 || doc["path"]!=name || doc["owner_generation"]!=&stem[..32] || doc["native_time_anchor"]!=expected_anchor {return Err(std::io::Error::other("invalid window identity"));}
+        if doc.as_object().is_none_or(|o|o.len()!=9) || doc["path"]!=name || doc["owner_generation"]!=&stem[..32] || doc["native_time_anchor"]!=expected_anchor {return Err(std::io::Error::other("invalid window identity"));}
+        let expected_sha=match schema_version {
+            2 => Some(doc["published_sha256"].as_str().filter(|s|is_sha256_hex(s)).ok_or_else(||std::io::Error::other("invalid window identity"))?.to_string()),
+            1 => { doc["device"].as_u64().ok_or_else(||std::io::Error::other("invalid window identity"))?; None }
+            _ => return Err(std::io::Error::other("invalid window identity")),
+        };
         let final_path=path.join(name);let pending=path.join(format!("{stem}.pending"));
         if sealed && !final_path.exists() && !pending.exists() {continue} // Source may already have been proof-retired by the sender.
         let actual=if final_path.exists() {if pending.exists(){return Err(std::io::Error::other("duplicate window source"));} final_path.clone()} else {pending.clone()};
         let info=fs::symlink_metadata(&actual)?;
-        let file=platform::open_for_sync(&actual)?;
-        let (device,inode,links)=platform::identity(&file)?;
-        if !regular_private(&actual)? || links!=1 || doc["device"].as_u64()!=Some(device) || doc["inode"].as_u64()!=Some(inode) || length>info.len() || (sealed && length!=info.len()) {return Err(std::io::Error::other("window source identity or length changed"));}
+        let mut file=platform::open_for_sync(&actual)?;
+        let (_,inode,links)=platform::identity(&file)?;
+        if !regular_private(&actual)? || links!=1 || doc["inode"].as_u64()!=Some(inode) || length>info.len() || (sealed && length!=info.len()) {return Err(std::io::Error::other("window source identity or length changed"));}
+        if let Some(expected_sha)=expected_sha {
+            if sha256_prefix(&mut file,length)?!=expected_sha {return Err(std::io::Error::other("window source identity or length changed"));}
+        }
         file.sync_all()?;
-        if !sealed {window_publication(path,name,&file,&stem[..32],anchor,seq.checked_add(1).ok_or_else(||std::io::Error::other("publication sequence overflow"))?,true)?;}
+        if !sealed || schema_version==1 {
+            let full_sha=sha256_prefix(&mut file,info.len())?;
+            let next_seq=if sealed {seq} else {seq.checked_add(1).ok_or_else(||std::io::Error::other("publication sequence overflow"))?};
+            window_publication(path,name,&file,&stem[..32],anchor,next_seq,true,&full_sha)?;
+        }
         if actual==pending {platform::move_file(&pending,&final_path,false)?;#[cfg(unix)] platform::sync_directory(path)?;}
         match fs::remove_file(path.join(format!("{stem}.window"))) {Ok(())=>{#[cfg(unix)] platform::sync_directory(path)?;},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
     }
@@ -949,8 +1080,10 @@ fn recover_windowed(path: &PathBuf) -> std::io::Result<()> {
         if path.join(format!("{name}.source.json")).exists() {return Err(std::io::Error::other("unresolved window publication"));}
         if !regular_private(&entry.path())? || platform::identity(&platform::open_for_sync(&entry.path())?)?.2!=1 {return Err(std::io::Error::other("invalid pending window"));}
         let anchor=read_native_anchor(&path.join(format!("{stem}.native-time.json")))?;
-        let file=platform::open_for_sync(&entry.path())?;file.sync_all()?;
-        window_publication(path,&name,&file,&stem[..32],anchor,1,true)?;
+        let mut file=platform::open_for_sync(&entry.path())?;file.sync_all()?;
+        let file_len=file.metadata()?.len();
+        let sha=sha256_prefix(&mut file,file_len)?;
+        window_publication(path,&name,&file,&stem[..32],anchor,1,true,&sha)?;
         platform::move_file(&entry.path(),&path.join(name),false)?;#[cfg(unix)] platform::sync_directory(path)?;
         fs::remove_file(path.join(format!("{stem}.window")))?;#[cfg(unix)] platform::sync_directory(path)?;
     }
@@ -958,11 +1091,12 @@ fn recover_windowed(path: &PathBuf) -> std::io::Result<()> {
 }
 
 
-struct WindowFile { file: File, name: String, anchor: u64, seq: u64, started: Instant }
+struct WindowFile { file: File, name: String, anchor: u64, seq: u64, started: Instant, hasher: Sha256 }
 fn window_seal(path:&PathBuf, shared:&Shared, active:&mut Option<WindowFile>) -> std::io::Result<()> {
     if let Some(mut a)=active.take() {
         a.file.sync_all()?;a.seq=a.seq.checked_add(1).ok_or_else(||std::io::Error::other("publication sequence overflow"))?;
-        window_publication(path,&a.name,&a.file,&shared.run_id,a.anchor,a.seq,true)?;
+        let sha=a.hasher.finalize_hex();
+        window_publication(path,&a.name,&a.file,&shared.run_id,a.anchor,a.seq,true,&sha)?;
         let stem=a.name.strip_suffix(".log").ok_or_else(||std::io::Error::other("invalid window name"))?;
         fs::remove_file(path.join(format!("{stem}.window")))?;#[cfg(unix)] platform::sync_directory(path)?;
     }
@@ -987,15 +1121,18 @@ fn persist_window_batch(path: &PathBuf, shared: &Shared, active: &mut Option<Win
         anchor_file.write_all(serde_json::json!({"schema_version":1,"start_ts_ns":clock,"end_ts_ns":null,"source_schema":"native-log-file.v1"}).to_string().as_bytes())?;
         anchor_file.sync_all()?;#[cfg(unix)] platform::sync_directory(path)?;
         let temp=path.join(format!("{stem}.pending"));let mut file=platform::create_new(&temp)?;
-        for r in records {file.write_all(r.as_bytes())?;file.write_all(b"\n")?;}file.sync_all()?;
-        window_publication(path,&name,&file,&shared.run_id,clock,1,false)?;
+        let mut hasher=Sha256::new();
+        for r in records {file.write_all(r.as_bytes())?;file.write_all(b"\n")?;hasher.update(r.as_bytes());hasher.update(b"\n");}file.sync_all()?;
+        let sha=hasher.clone().finalize_hex();
+        window_publication(path,&name,&file,&shared.run_id,clock,1,false,&sha)?;
         platform::move_file(&temp,&path.join(&name),false)?;#[cfg(unix)] platform::sync_directory(path)?;
         shared.state.lock().unwrap().segments.push(name.clone());
-        *active=Some(WindowFile{file,name,anchor:clock,seq:1,started:batch_start});
+        *active=Some(WindowFile{file,name,anchor:clock,seq:1,started:batch_start,hasher});
     } else {
-        let a=active.as_mut().unwrap();for r in records {a.file.write_all(r.as_bytes())?;a.file.write_all(b"\n")?;}a.file.sync_all()?;
+        let a=active.as_mut().unwrap();for r in records {a.file.write_all(r.as_bytes())?;a.file.write_all(b"\n")?;a.hasher.update(r.as_bytes());a.hasher.update(b"\n");}a.file.sync_all()?;
         a.seq=a.seq.checked_add(1).ok_or_else(||std::io::Error::other("publication sequence overflow"))?;
-        window_publication(path,&a.name,&a.file,&shared.run_id,a.anchor,a.seq,false)?;
+        let sha=a.hasher.clone().finalize_hex();
+        window_publication(path,&a.name,&a.file,&shared.run_id,a.anchor,a.seq,false,&sha)?;
     }
     if active.as_ref().is_some_and(|a|a.seq>=192 || a.file.metadata().map_or(true,|m|m.len()>=segment_bytes as u64)) {window_seal(path,shared,active)?;}Ok(())
 }
