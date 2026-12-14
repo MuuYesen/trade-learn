@@ -14,7 +14,7 @@ for line in sys.stdin:
   i=int(cmd);expected+=(json.dumps({'n':i,'x':'x'*(40000 if i%10==0 else 3)},separators=(',',':'))+'\n').encode()
  for f in sorted(d.glob('*.log')):
   pub=json.loads(Path(str(f)+'.source.json').read_text())
-  keys=('device','inode','published_length','publication_sequence','sealed','owner_generation')
+  keys=('inode','published_length','published_sha256','publication_sequence','sealed','owner_generation')
   s.capture(f,f.stem,native_time_anchor=pub['native_time_anchor'],sealed=pub['sealed'],business_start=0,publication={k:pub[k] for k in keys})
  s.send_once()
  chunks=[Envelope.from_json(m) for m in q.messages]

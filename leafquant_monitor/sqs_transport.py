@@ -222,7 +222,7 @@ class FileOutbox:
 
     def _file_id(self, path, stat):
         return (_identifier(self.file_identity(path, stat)) if self.file_identity is not None
-                else f"{stat.st_dev}:{stat.st_ino}")
+                else f"{stat.st_ino}")
 
     def cursor(self, path) -> int:
         path = Path(path)

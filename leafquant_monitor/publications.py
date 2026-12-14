@@ -1,4 +1,5 @@
 """Read durable native prefixes and retire only receipt-proved SDK sidecars."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,10 @@ from .source_file_contract import validate_native_time_anchor
 
 
 _NAME = re.compile(r'([a-f0-9]{32})-[0-9]{20}\.log')
-_FIELDS = {'schema_version', 'path', 'owner_generation', 'device', 'inode',
-           'published_length', 'publication_sequence', 'sealed', 'native_time_anchor'}
-_CAPTURE = ('device', 'inode', 'published_length', 'publication_sequence', 'sealed', 'owner_generation')
+_SHA256 = re.compile(r'[a-f0-9]{64}')
+_FIELDS = {'schema_version', 'path', 'owner_generation', 'inode',
+           'published_length', 'published_sha256', 'publication_sequence', 'sealed', 'native_time_anchor'}
+_CAPTURE = ('inode', 'published_length', 'published_sha256', 'publication_sequence', 'sealed', 'owner_generation')
 
 
 def _private_json(path, limit=4096):
@@ -34,14 +36,32 @@ def _private_json(path, limit=4096):
 def _validated(document, path, anchor):
     match = _NAME.fullmatch(path.name)
     if (not match or not isinstance(document, dict) or set(document) != _FIELDS
-            or type(document['schema_version']) is not int or document['schema_version'] != 1
+            or type(document['schema_version']) is not int or document['schema_version'] != 2
             or document['path'] != path.name or document['owner_generation'] != match[1]
             or type(document['sealed']) is not bool
-            or any(type(document[k]) is not int or document[k] < 0 for k in ('device', 'inode', 'published_length'))
+            or any(type(document[k]) is not int or document[k] < 0 for k in ('inode', 'published_length'))
+            or not isinstance(document['published_sha256'], str) or not _SHA256.fullmatch(document['published_sha256'])
             or type(document['publication_sequence']) is not int or document['publication_sequence'] < 1
             or validate_native_time_anchor(document['native_time_anchor']) != validate_native_time_anchor(anchor)):
         raise ValueError('source publication binding differs')
     return {k: document[k] for k in _CAPTURE}
+
+
+def _prefix_sha256(path, length, expected_inode):
+    fd = open_read_fd(path)
+    with os.fdopen(fd, 'rb') as stream:
+        opened = verify_private_fd(stream.fileno()) if os.name == 'nt' else file_stat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or opened.st_ino != expected_inode or opened.st_size < length:
+            raise ValueError('source differs from durable publication')
+        digest = hashlib.sha256()
+        remaining = length
+        while remaining > 0:
+            chunk = stream.read(min(65536, remaining))
+            if not chunk:
+                raise ValueError('source differs from durable publication')
+            digest.update(chunk)
+            remaining -= len(chunk)
+        return digest.hexdigest()
 
 
 def source_publication(path, anchor):
@@ -56,9 +76,10 @@ def source_publication(path, anchor):
     value = _validated(document, path, anchor)
     info = path_stat(path)
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-            or (info.st_dev, info.st_ino) != (value['device'], value['inode'])
+            or info.st_ino != value['inode']
             or info.st_size < value['published_length']
-            or (value['sealed'] and info.st_size != value['published_length'])):
+            or (value['sealed'] and info.st_size != value['published_length'])
+            or _prefix_sha256(path, value['published_length'], value['inode']) != value['published_sha256']):
         raise ValueError('source differs from durable publication')
     return value
 
@@ -71,7 +92,7 @@ def retire_source_sidecars(outbox, directory, *, limit=16, scan=64):
     key = 'sdk-sidecar-gc:' + outbox.producer_id
     found = outbox.db.execute('SELECT value FROM file_sender_meta WHERE key=?', (key,)).fetchone()
     cursor = found[0] if found else ''
-    query = 'SELECT file_id,path,device,inode,verified FROM source_files WHERE producer=? AND file_id>? ORDER BY file_id LIMIT ?'
+    query = 'SELECT file_id,path,inode,verified FROM source_files WHERE producer=? AND file_id>? ORDER BY file_id LIMIT ?'
     rows = outbox.db.execute(query, (outbox.producer_id, cursor, scan)).fetchall()
     if not rows and cursor:
         rows = outbox.db.execute(query, (outbox.producer_id, '', scan)).fetchall()
@@ -79,7 +100,7 @@ def retire_source_sidecars(outbox, directory, *, limit=16, scan=64):
     scanned = 0
     error = False
     advanced = cursor
-    for file_id, stored_path, device, inode, verified in rows:
+    for file_id, stored_path, inode, verified in rows:
         advanced = file_id
         scanned += 1
         try:
@@ -110,7 +131,8 @@ def retire_source_sidecars(outbox, directory, *, limit=16, scan=64):
                     publication = _validated(value, path, anchor)
                     expected = outbox.db.execute('SELECT body FROM source_publications WHERE producer=? AND file_id=?', (outbox.producer_id, file_id)).fetchone()
                     if (not publication['sealed'] or publication['published_length'] != proof['length']
-                            or (publication['device'], publication['inode']) != (original_identity(device), original_identity(inode))
+                            or publication['published_sha256'] != proof['sha256']
+                            or publication['inode'] != original_identity(inode)
                             or expected is None or json.loads(expected[0]) != publication):
                         raise ValueError('retired publication differs from proved source')
                 elif validate_native_time_anchor(value) != anchor:

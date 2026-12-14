@@ -50,11 +50,11 @@ class RetryingSourceFileSender(SourceFileSender):
         try:
             found=self.db.execute('SELECT value FROM file_sender_meta WHERE key=?',(scan_key,)).fetchone()
             cursor=found[0] if found else ''
-            query="SELECT file_id,path,device,inode,business_start,offset,prefix_sha,manifest,capability,seal_event_id FROM source_files WHERE producer=? AND verified=0 AND manifest IS NOT NULL AND file_id>? ORDER BY file_id LIMIT ?"
+            query="SELECT file_id,path,inode,business_start,offset,prefix_sha,manifest,capability,seal_event_id FROM source_files WHERE producer=? AND verified=0 AND manifest IS NOT NULL AND file_id>? ORDER BY file_id LIMIT ?"
             rows=self.db.execute(query,(self.producer_id,cursor,self.MAX_SCAN)).fetchall()
             if not rows and cursor:rows=self.db.execute(query,(self.producer_id,'',self.MAX_SCAN)).fetchall()
             advanced=cursor
-            for file_id,path,dev,ino,start,offset,prefix,encoded,cap,seal_id in rows:
+            for file_id,path,ino,start,offset,prefix,encoded,cap,seal_id in rows:
                 advanced=file_id
                 state_key='source-retry:'+self.producer_id+':'+file_id
                 error_key='source-retry-error:'+self.producer_id+':'+file_id
@@ -70,7 +70,7 @@ class RetryingSourceFileSender(SourceFileSender):
                 manifest=validate_source_manifest(json.loads(encoded))
                 if (manifest['producer_id']!=self.producer_id or manifest['generation']!=self.generation
                         or manifest['file_id']!=file_id or manifest['revision']!=0
-                        or (info.st_dev,info.st_ino)!=(original_identity(dev),original_identity(ino)) or len(data)!=manifest['length']
+                        or info.st_ino!=original_identity(ino) or len(data)!=manifest['length']
                         or offset!=manifest['length'] or prefix!=manifest['sha256'] or data.sha()!=manifest['sha256']):
                     raise ValueError('retained source identity or bytes changed')
                 anchor_row=self.db.execute('SELECT body FROM source_time_anchors WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()

@@ -80,7 +80,7 @@ fn process_crash_recovers_acknowledged_prefix_and_original_identity() {
     let r=Recorder::new_windowed(path.to_str().unwrap().into(),16,4096,65536,Duration::from_secs(300)).unwrap();
     let after:serde_json::Value=serde_json::from_slice(&fs::read(&side).unwrap()).unwrap();
     assert_eq!(after["sealed"],true);
-    for key in ["device","inode","owner_generation","native_time_anchor","path","published_length"] { assert_eq!(before[key],after[key],"{key}"); }
+    for key in ["inode","owner_generation","native_time_anchor","path","published_length","published_sha256"] { if key=="published_sha256" { assert!(after[key].as_str().is_some()); } else { assert_eq!(before[key],after[key],"{key}"); } }
     assert_eq!(fs::read(path.join(after["path"].as_str().unwrap())).unwrap(),b"{\"crash\":\"exact\"}\n");
     r.close();drop(r);
     // The same bytes at a different file identity must not be silently adopted.

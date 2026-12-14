@@ -166,9 +166,38 @@ fn window_recovery_seals_unpublished_tail_without_changing_inode_or_anchor() {
     let dir=std::env::temp_dir().join(format!("lq-window-recover-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let stem=format!("{}-{:020}","a".repeat(32),0);let name=format!("{stem}.log");let pending=dir.join(format!("{stem}.pending"));std::fs::write(&pending,b"{\"n\":1}\npartial").unwrap();std::fs::set_permissions(&pending,std::fs::Permissions::from_mode(0o600)).unwrap();let info=std::fs::metadata(&pending).unwrap();
     let side=dir.join(format!("{name}.source.json"));let anchor=serde_json::json!({"schema_version":1,"start_ts_ns":1793059200000000001u64,"end_ts_ns":null,"source_schema":"native-log-file.v1"});
-    std::fs::write(&side,serde_json::json!({"schema_version":1,"path":name,"owner_generation":"a".repeat(32),"device":info.dev(),"inode":info.ino(),"published_length":8,"publication_sequence":3,"sealed":false,"native_time_anchor":anchor}).to_string()).unwrap();std::fs::set_permissions(&side,std::fs::Permissions::from_mode(0o600)).unwrap();
+    // Simulate a legacy v1 publication created on a different device (e.g. Docker Desktop restart changing st_dev).
+    std::fs::write(&side,serde_json::json!({"schema_version":1,"path":name,"owner_generation":"a".repeat(32),"device":info.dev().wrapping_add(16),"inode":info.ino(),"published_length":8,"publication_sequence":3,"sealed":false,"native_time_anchor":anchor}).to_string()).unwrap();std::fs::set_permissions(&side,std::fs::Permissions::from_mode(0o600)).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),4,1024,65536,std::time::Duration::from_secs(300)).unwrap();
-    let v:serde_json::Value=serde_json::from_slice(&std::fs::read(&side).unwrap()).unwrap();assert_eq!(v["sealed"],true);assert_eq!(v["publication_sequence"],4);assert_eq!(v["native_time_anchor"],anchor);assert_eq!(v["inode"],info.ino());assert_eq!(std::fs::read(dir.join(name)).unwrap(),b"{\"n\":1}\npartial");r.close();drop(r);std::fs::remove_dir_all(dir).unwrap();
+    let v:serde_json::Value=serde_json::from_slice(&std::fs::read(&side).unwrap()).unwrap();assert_eq!(v["schema_version"],2);assert!(v.get("device").is_none());assert!(v["published_sha256"].as_str().is_some_and(|s|s.len()==64));assert_eq!(v["sealed"],true);assert_eq!(v["publication_sequence"],4);assert_eq!(v["native_time_anchor"],anchor);assert_eq!(v["inode"],info.ino());assert_eq!(std::fs::read(dir.join(name)).unwrap(),b"{\"n\":1}\npartial");r.close();drop(r);std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn window_recovery_rejects_tampered_bytes_and_tampered_digest() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir=std::env::temp_dir().join(format!("lq-window-tamper-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
+    let r=Recorder::new_windowed(dir.to_str().unwrap().into(),4,1024,65536,std::time::Duration::from_secs(300)).unwrap();
+    assert!(r.append("{\"n\":1}".into()));r.close();drop(r);
+    let side=std::fs::read_dir(&dir).unwrap().flatten().find(|e|e.file_name().to_string_lossy().ends_with(".log.source.json")).unwrap().path();
+    let doc:serde_json::Value=serde_json::from_slice(&std::fs::read(&side).unwrap()).unwrap();
+    let raw=dir.join(doc["path"].as_str().unwrap());
+    // Same inode and same byte length, but tampered content must be rejected.
+    let original=std::fs::read(&raw).unwrap();
+    let mut tampered=original.clone();
+    tampered[5]=b'2';
+    std::fs::write(&raw,&tampered).unwrap();
+    std::fs::set_permissions(&raw,std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(Recorder::new_windowed(dir.to_str().unwrap().into(),4,1024,65536,std::time::Duration::from_secs(300)).is_err());
+    // Restore original bytes, then tamper with published_sha256 in sidecar -> must also be rejected.
+    std::fs::write(&raw,&original).unwrap();
+    std::fs::set_permissions(&raw,std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut bad_doc=doc.clone();
+    bad_doc["published_sha256"]=serde_json::Value::String("0".repeat(64));
+    std::fs::write(&side,bad_doc.to_string()).unwrap();
+    std::fs::set_permissions(&side,std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(Recorder::new_windowed(dir.to_str().unwrap().into(),4,1024,65536,std::time::Duration::from_secs(300)).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
