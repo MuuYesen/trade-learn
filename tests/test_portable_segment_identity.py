@@ -8,6 +8,7 @@ import pytest
 from leafquant_monitor.publications import retire_source_sidecars, source_publication
 from leafquant_monitor.source_file_sender import SourceFileSender, canonical
 from leafquant_monitor.sqs_transport import Envelope
+from tests.windows_private_directory import make_private_test_directory
 
 
 ANCHOR = {
@@ -53,6 +54,7 @@ def _write_v2_source(folder, stem, content, *, sealed=True, seq=1):
 
 
 def test_source_file_sender_migrates_legacy_device_and_survives_st_dev_change(tmp_path, monkeypatch):
+    make_private_test_directory(tmp_path)
     folder = tmp_path / 'segments'
     folder.mkdir()
     stem = 'a' * 32 + '-00000000000000000000'
@@ -154,6 +156,7 @@ def test_source_file_sender_migrates_legacy_device_and_survives_st_dev_change(tm
 
 
 def test_tampered_bytes_or_replaced_inode_is_rejected(tmp_path):
+    make_private_test_directory(tmp_path)
     folder = tmp_path / 'segments'
     folder.mkdir()
     stem = 'b' * 32 + '-00000000000000000000'
