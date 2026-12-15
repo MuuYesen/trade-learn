@@ -190,3 +190,30 @@ def test_tampered_bytes_or_replaced_inode_is_rejected(tmp_path):
     side.write_text(json.dumps(doc))
     with pytest.raises(ValueError, match='source differs'):
         source_publication(path, ANCHOR)
+
+
+def test_outbox_creates_unverified_partial_indexes(tmp_path):
+    make_private_test_directory(tmp_path)
+    sender = SourceFileSender(
+        tmp_path / 'outbox.sqlite',
+        object(),
+        'queue',
+        'PUBLIC',
+        'strategy',
+        'account',
+        'public-jsonl-v1',
+        archive_binding_id='public-test',
+        mode='log',
+    )
+    try:
+        plan = ' '.join(
+            row[3]
+            for row in sender.db.execute(
+                'EXPLAIN QUERY PLAN SELECT file_id,path,manifest,verified FROM source_files '
+                'WHERE producer=? AND verified!=2 AND manifest IS NOT NULL',
+                ('public-jsonl-v1',),
+            ).fetchall()
+        )
+        assert 'source_files_unverified' in plan
+    finally:
+        sender.close()

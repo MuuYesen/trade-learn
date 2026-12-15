@@ -88,7 +88,7 @@ class SourceFileSender:
             from .filesystem import check_private_path
             check_private_path(database)
         self.db.execute('PRAGMA journal_mode=WAL')
-        self.db.execute('PRAGMA synchronous=FULL')
+        self.db.execute('PRAGMA synchronous=NORMAL')
         self.db.executescript('''
           CREATE TABLE IF NOT EXISTS file_sender_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS source_files(producer TEXT NOT NULL,file_id TEXT NOT NULL,path TEXT NOT NULL,
@@ -137,6 +137,8 @@ class SourceFileSender:
                 self.db.execute('ALTER TABLE source_files_migrating RENAME TO source_files')
             if 'receipt' not in [row[1] for row in self.db.execute('PRAGMA table_info(source_files)')]:
                 self.db.execute('ALTER TABLE source_files ADD COLUMN receipt TEXT')
+            self.db.execute('CREATE INDEX IF NOT EXISTS source_files_unverified ON source_files(producer,verified,file_id) WHERE verified!=2')
+            self.db.execute('CREATE INDEX IF NOT EXISTS source_files_verified_all ON source_files(verified) WHERE verified!=2')
             columns=[row[1] for row in self.db.execute('PRAGMA table_info(receipt_retries)')]
             if columns==['file_id','next_attempt','attempts']:
                 self.db.execute('ALTER TABLE receipt_retries RENAME TO receipt_retries_migrating')
