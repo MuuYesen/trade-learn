@@ -100,3 +100,23 @@
 - 勿再切 dirty Monitor；现行 clean 镜像已替换。
 - 勿动 Batcher / IBKR Collector，直至收盘验收结论。
 - WinPC 构建入口：`assemble_workspace.py monitor` + `unified_monitor/build.py`（禁止 `LEAFQUANT_ALLOW_DIRTY_BUILD`）。
+
+## 2026-12-13 12:18 JST · 管理机发布及周末验证
+
+- Batcher 依最新授权从 main 升级。PR #8 / `cf900c8f` 固定含空 Review 窗口修复及收盘日报的 `0f8cc475`。WinPC 用标准 Dockerfile 和 SHA 锁定 wheel 构建。镜像 `sha256:8327518eaf0577b87bfe9c54fa9abcd27255baf048943a416d811319ae7316d5`，管理机加载前核验归档 SHA，verify-then-switch 后 healthy。旧容器停放为 `lq-batcher-before-ibkr-close-20261213`。
+- Batcher 登记 `self-ibkr-420844a054db5ddf0c7b96fe` generation 1，descriptor version `108d997f64a9f0d603e120e177e5d5118d19c5802680856d975a0bea9d5825d2`，现役 reader SHA `93104b9063abdb4a77e16dab86ff29858bdd1cf6ec6ec5854a09758f0f83ea9e`。使用 main 的 `manage.py source`；`daily.env` 通过 root 0700 的既有 Batcher 保护目录原子安装为 root 0600，复用现役 PG 日结发布身份。只读核验 `daily_guard`、INSERT 权限、XNYS 与 heartbeat 评估。切后 `pending_failures=0`。
+- Monitor 沿用 clean 主干镜像 `7b648057` / `sha256:e9f18ad6…`。main PR #9 / `7c854b08` 生成 IBKR 实例清单，经现役 archive/通知身份预校验，03:15 UTC 协调窗口内替换，IBKR 子进程读回 `MONITOR_SESSION_CLOSE_CALENDAR=XNYS` 和已挂载的 `/run/private/ibkr/registration.json`。清单 SHA `ecd01f738d2cc2d6981112d732d33664d25fd8d37242632a97b410747db18c76`，两边发布协作者已收到 Monitor 恢复通知。旧容器 `lq-monitor-before-ibkr-close-20261213` 停放。
+- 管理机受保护发布证据与回退输入位于 `/opt/leafquant/releases/20261213-ibkr-close-registration`。旧 Batcher 镜像回退前先用新 Batcher 的 `manage.py source` 恢复 `batcher.before.json` 对应登记，防止旧解析器读取新 descriptor。Monitor 回退前恢复 `instances.before.json`。两项都使用全局切换锁。03:17 UTC Sequoia 巡检 Batcher / Monitor / Sequoia 均 OK，漂移 0。
+- 周末策略原文尾部有持续心跳，无收盘观察和调仓上下文。Batcher 和 Monitor 均以 XNYS 策略心跳评估 active。PG 日报最新仍 10-30，无 12-12、12-13 日报。Grafana 日报与批次规则的无数据状态均为 OK。
+- 12-15 06:23 JST 回来后核验自然收盘。策略原文定位 `account_observation.fields.native_info.observation_v2.session_close.day=2026-12-14`。确认账户及完整空/非空持仓证据同批可验，PG `leafquant.daily_batches` 查 `prefix='ibkr/ibkr-paper-sheet-targets' AND day='2026-12-14'`、payload 的源时间和修订；首个新收盘没有上一交易日的合格收盘分母时，日收益率须保持未知。Grafana 管理员「02 策略与账户明细」当前下拉只含 MT5，通用生成器缺 IBKR source capability，已报告协调方，待处理后才能从该看板验证。Sentinel 源码本来显示账户时点。
+- Collector 仍保留。通过门禁后，先备份 WinPC Compose 和原收盘证据，再从 main 生成移除 collector 的 Compose / 私有制备配置并清理仅供旧写入方的运行入口。保留策略共享 `nautilus_ibkr_evidence`、日志发送、只读收盘读取、原始归档及可审计回退。切换前复核无在途调仓。
+
+- Grafana 的管理员看板复用现有生成器，于 lq-ops PR #3 / `594606b` 发布。活体验证 `nautilus-strategy-trading` 的策略变量同时列 IBKR 与 MT5，账户面板能读到「账户快照时点」覆盖。IBKR 妥善保留在管理员既有权限范围，客户分享入口未注册。08:12 UTC Sequoia 漂移仍为 0。
+- WinPC 故障时间线另记 lq-workspace `docs/参考资料/maintenance/2026-12-13-ibkr-winpc-dns.md`。12-13 07:39 UTC 后管理机一度收不到 IBKR 心跳，WinPC 本地照常写。Docker Desktop backend 报向内置 DNS 转发器查询 AWS SSM 超时，Windows 宿主查询正常。后续发端积压验收以本地策略事实的 run_id/record_id 与管理机策略原文逐条比较。
+
+### WinPC DNS 断流已恢复 · 17:31 JST
+
+- 用户授权先做 Compose 规避、确需时再按 WinPC 既有任务重启 Docker Desktop。复核 07:41:10 UTC backend 向内部转发器查询 AWS SSM 超时，08:00:56 dockerd 记录拒绝连接，Windows 宿主解析正常。04:30 桌面启动后三小时持续发送，07:50 后默认 bridge 事件晚于断流，协作者的联调网络在 Colima。无法由此确定虚拟盘压缩是触发因素。
+- 08:30:31 UTC 用 lq-trading main `a708e056` 的 Compose 更新 WinPC 项目源文件并只重建 IBKR 策略容器。SHA `579e426758d7f34979abd733a8ca9811adfa4dceb00a80f62e2a314da9336a2b`；显式使用 WinPC 已配置上游 DNS 顺序，并保留 Docker `host-gateway`。原镜像、命名卷、Collector 容器 ID 均核对。未重启 Docker Desktop，协作者已获知验证完成。
+- 现役容器成功解析 SSM、SQS、TWS 内部名称。管理机 08:30:34 UTC 收到新心跳，停流期间 52 条本地事实全部按原始身份在管理机匹配，最长心跳间隔约 62 秒。08:31 UTC sender 连续错误 0、持久 Pending 0、stalled=false。
+- WinPC 回退 Compose 存在 `C:\ProgramData\LeafQuant\ibkr-sheet-restart\linux\compose.before-dns-20261213.yaml`，当前显式 DNS 已恢复业务通路。lq-workspace main `5b7c38d34e` 保存维护记录。下次自然收盘、PG 日报和新鲜快照仍在已设提醒后验收。
