@@ -68,11 +68,15 @@ class _FileBytes:
 
 
 class SourceFileSender:
-    def __init__(self, database, sqs, queue_url, source, strategy, account_id, producer_id, *, archive_binding_id, mode="log", max_pending_bytes=64*1024*1024, max_retained_bytes=256*1024*1024):
+    def __init__(self, database, sqs, queue_url, source, strategy, account_id, producer_id, *, archive_binding_id, mode="log", max_pending_bytes=64*1024*1024, max_retained_bytes=256*1024*1024, retired_retention_seconds=None):
         if not isinstance(archive_binding_id,str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}",archive_binding_id) is None:raise ValueError("trusted archive binding required")
         self.archive_binding_id=archive_binding_id
         if mode not in ("log","binary"): raise ValueError("explicit source chunking mode required")
         self.mode,self.max_retained_bytes=mode,max_retained_bytes
+        if retired_retention_seconds is not None and (type(retired_retention_seconds) is not int or retired_retention_seconds<=0):
+            raise ValueError('positive retired source retention required')
+        self.retired_retention_seconds=retired_retention_seconds
+        self._next_retired_sweep=0.0
         self.sqs,self.queue_url=sqs,queue_url
         self.identity=(source,strategy,account_id)
         self.producer_id=producer_id
@@ -340,11 +344,56 @@ class SourceFileSender:
             self.db.rollback()
             raise
 
+    RETIRED_SWEEP_SECONDS=600
+    RETIRED_SWEEP_BATCH=256
+    # Per-file bookkeeping that is keyed by (producer,file_id); the receipt manifest alone is ~30 KiB per segment.
+    _FILE_TABLES=('source_chunks','source_time_anchors','source_publications','source_diagnostics','receipt_retries')
+    _FILE_META_PREFIXES=('sqs-handoff-proof:','source-retry:','source-retry-error:')
+
+    def prune_retired_sources(self,*,now_ns=None,force=False):
+        """Forget segments that are fully proven, gone from disk and older than the retention window.
+
+        Only rows with a verified archive receipt (verified=2), no pending message and no file left on disk are
+        eligible; anything unproven keeps all of its rows. Age is the segment's native start time. Returns the
+        number of segments forgotten. The file shrinks through incremental vacuum.
+        """
+        if self.retired_retention_seconds is None:return 0
+        tick=time.monotonic()
+        if not force and tick<self._next_retired_sweep:return 0
+        self._next_retired_sweep=tick+self.RETIRED_SWEEP_SECONDS
+        cutoff=(time.time_ns() if now_ns is None else now_ns)-self.retired_retention_seconds*1_000_000_000
+        total=0
+        while True:
+            self.db.execute('BEGIN IMMEDIATE')
+            try:
+                rows=self.db.execute(
+                    "SELECT f.file_id,f.path FROM source_files f JOIN source_time_anchors a ON a.producer=f.producer AND a.file_id=f.file_id "
+                    "WHERE f.producer=? AND f.verified=2 AND CAST(json_extract(a.body,'$.start_ts_ns') AS INTEGER)<? "
+                    "AND NOT EXISTS (SELECT 1 FROM source_pending p WHERE p.producer=f.producer AND p.file_id=f.file_id) "
+                    "ORDER BY f.rowid LIMIT ?",(self.producer_id,cutoff,self.RETIRED_SWEEP_BATCH)).fetchall()
+                forgotten=[file_id for file_id,path in rows if not os.path.lexists(path)]
+                for file_id in forgotten:
+                    for table in self._FILE_TABLES:
+                        self.db.execute(f'DELETE FROM {table} WHERE producer=? AND file_id=?',(self.producer_id,file_id))
+                    for prefix in self._FILE_META_PREFIXES:
+                        self.db.execute('DELETE FROM file_sender_meta WHERE key=?',(prefix+self.producer_id+':'+file_id,))
+                    self.db.execute('DELETE FROM source_files WHERE producer=? AND file_id=? AND verified=2',(self.producer_id,file_id))
+                self.db.commit()
+            except BaseException:
+                self.db.rollback();raise
+            total+=len(forgotten)
+            if len(forgotten)<self.RETIRED_SWEEP_BATCH:break
+        if total:
+            from tradelearn_runtime.sqlite_space import reclaim
+            reclaim(self.db)
+        return total
+
     def poll_receipts(self,client,*,before_collect=None,limit=16,now=None,prefer_recent=False):
         self._retry_windows_gc()
         now=time.time() if now is None else now
         if type(prefer_recent) is not bool:raise ValueError('explicit receipt scheduling mode required')
         self._prune_retired_once()
+        self.prune_retired_sources()
         if prefer_recent:
             if type(limit) is not int or not 1<=limit<=16:raise ValueError('bounded receipt poll required')
             query='SELECT file_id,path,manifest,verified FROM source_files WHERE producer=? AND verified!=2 AND manifest IS NOT NULL AND file_id NOT IN (SELECT file_id FROM receipt_retries WHERE producer=? AND next_attempt>?)'

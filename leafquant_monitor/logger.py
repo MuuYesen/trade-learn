@@ -90,6 +90,8 @@ class MonitorSettings:
     history_hot_limit: int = 0
     history_spill_batch: int = 32
     history_index_max_bytes: int = 64 * 1024 * 1024
+    # Spilled identities (and recovery facts) older than this are dropped; equals the raw-log retention.
+    history_retention_seconds: int = 30 * 24 * 3600
     archive_window_seconds: int = 300
     # Sender gets a separate private config. A URL alone grants no permission.
     sender_config: str | None = None

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import marshal
 import math
+import time
 import zlib
 from collections import OrderedDict
 from collections.abc import MutableMapping
@@ -52,12 +53,24 @@ class BoundedPackedHistory(MutableMapping):
             f"monitor-index:{settings.source}:{settings.strategy_id}:{settings.account_id}:{namespace}"
         )
         self._index_path = Path(settings.state_dir) / f"monitor-index-{namespace}.sqlite"
+        self._retention_ns = int(getattr(settings, "history_retention_seconds", 0) or 0) * 1_000_000_000
+        self._next_sweep = 0.0
+
+    LEGACY_GRACE_NS = 7 * 86_400 * 1_000_000_000
+
+    def _legacy_written_ns(self):
+        """Identities written before expiry existed have no write time: let them retire within a week of the
+        upgrade instead of keeping a second full window of them."""
+        if not self._retention_ns:
+            return None
+        return time.time_ns() - max(self._retention_ns - self.LEGACY_GRACE_NS, 0)
 
     def _open_store(self):
         if self._store is None:
             from tradelearn_runtime.durable_history import DurableHistory
 
-            self._store = DurableHistory(str(self._index_path), identity=self._identity, max_bytes=self.max_bytes)
+            self._store = DurableHistory(str(self._index_path), identity=self._identity, max_bytes=self.max_bytes,
+                                         legacy_written_ns=self._legacy_written_ns())
         return self._store
 
     def close(self):
@@ -87,7 +100,45 @@ class BoundedPackedHistory(MutableMapping):
         blob, _ = self._hot[key]
         self._hot[key] = (blob, (record_id, accepted))
 
+    SWEEP_INTERVAL_S = 60.0
+    SWEEP_BATCH = 1000
+
+    def expire(self, now_ns=None):
+        """Drop cold identities older than the retention window and give the pages back.
+
+        The window equals the raw-log retention, so an expired identity can no longer be replayed from any
+        durable source; the index stays a sliding window instead of growing for the life of the strategy.
+        """
+        if not self._retention_ns or (self._store is None and not self._index_path.is_file()):
+            return 0
+        self._hydrate_cold_keys()
+        cutoff = (time.time_ns() if now_ns is None else now_ns) - self._retention_ns
+        store = self._open_store()
+        removed = 0
+        while True:
+            keys = store.expire(self.namespace, cutoff, limit=self.SWEEP_BATCH)
+            removed += len(keys)
+            for key in keys:
+                self._shadow.discard(key)
+            self._cold_count -= len(keys)
+            if len(keys) < self.SWEEP_BATCH:
+                break
+        if removed:
+            store.reclaim()
+        return removed
+
+    def _sweep_due(self):
+        if not self._retention_ns:
+            return False
+        now = time.monotonic()
+        if now < self._next_sweep:
+            return False
+        self._next_sweep = now + self.SWEEP_INTERVAL_S
+        return True
+
     def maybe_spill(self, durable=None):
+        if self._sweep_due():
+            self.expire()
         excess = len(self._hot) - self.hot_limit
         if excess < self.batch:
             return

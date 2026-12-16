@@ -2,6 +2,8 @@
 from decimal import Decimal
 import math
 import asyncio
+import hashlib
+from collections import OrderedDict
 from dataclasses import asdict
 
 import sys
@@ -91,6 +93,9 @@ def _unclosed_native_orders(cache,strategy_id):
     return [order for order in cache.orders(strategy_id=strategy_id) if not order.is_closed]
 
 
+# Native redelivery happens within the reconciliation look-back (hours); a day of events is far beyond that.
+POSITION_EVENT_GUARD=50_000
+
 class _RuntimeBridge:
     def __new__(cls, config, **kwargs):
         return super().__new__(cls, config)
@@ -137,7 +142,8 @@ class _RuntimeBridge:
         self._subscriptions=tuple(subscriptions)
         self.frontend=None
         self.frontend_broker=None
-        self._position_events={}
+        # Redelivery guard: event id -> digest of its full signature, newest last, oldest dropped past the cap.
+        self._position_events=OrderedDict()
         self._position_trade_views={}
         self._next_position_trade_ref=1
         self._tasks=set()
@@ -1139,6 +1145,7 @@ class _RuntimeBridge:
         signature=(type(event).__name__,closed,*(str(getattr(event,name,None)) for name in
             ('account_id','strategy_id','instrument_id','position_id','opening_order_id','closing_order_id',
              'signed_qty','avg_px_open','realized_pnl','currency','entry','ts_opened','ts_event','ts_closed')))
+        signature=hashlib.blake2b(repr(signature).encode(),digest_size=16).digest()
         previous=self._position_events.get(key)
         if previous is not None:
             if previous != signature:
@@ -1176,6 +1183,7 @@ class _RuntimeBridge:
                     'native_economics_source':facts['source'],'pnl_currency':facts['currency'],
                     'value_currency':facts['value_currency']}
         self._position_events[key]=signature
+        while len(self._position_events)>POSITION_EVENT_GUARD:del self._position_events[next(iter(self._position_events))]
         if closed:self._position_trade_views.pop(cycle,None)
         # BT updates its Trade view through partial changes, but notify_trade
         # and Analyzer trade notices occur only on opening and closing.
