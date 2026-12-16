@@ -218,3 +218,4 @@ def test_legacy_index_rows_retire_within_a_week_of_the_upgrade(tmp_path):
     assert history.expire(now_ns=time.time_ns() + 8 * DAY_NS) == 1
     assert len(history) == 0
     history.close()
+

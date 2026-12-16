@@ -11,6 +11,7 @@
 
 ### Fixed
 - 本地状态库改为滑动窗口并回收空页：`DurableHistory` 增加写入时间与 `expire`/`reclaim`；`monitor-index-*.sqlite` 与券商历史 `history.sqlite` 按 `history_retention_seconds`（默认 30 天，等于原始日志保留期）清理过期身份，不动仍待恢复的订单；`recovery.sqlite` 在每次清理后归还空页，字节预算 384MiB→640MiB；发送端 `outbox.sqlite` 在回执已验证、原文已回收、超过 7 天后遗忘该分段的全部登记（每段约 30KiB 回执清单）。空页由一次 `VACUUM` 转为 `auto_vacuum=INCREMENTAL` 后增量归还。此前这些库只增不减（MT5 演示约每天 36MB），且 `max_event_history` 一到即硬报错。
+- 实时宿主的原生持仓事件去重表 `_position_events` 改为只存签名摘要并以 5 万条为上限（此前每个事件保留完整签名元组，约 1.8 KiB/事件、无上限）。
 
 ## [0.4.4] - 2026-12-12
 
