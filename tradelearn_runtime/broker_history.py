@@ -6,6 +6,7 @@ preserves acknowledged facts for readback and deduplication within the process.
 """
 
 import math
+import time
 from collections.abc import MutableMapping
 from datetime import date, datetime
 from decimal import Decimal
@@ -163,11 +164,23 @@ def restore_seen(rows):
     return {_restore_key(row[0]): _restore_payload(row[1]) for row in rows}
 
 
+RETENTION_SECONDS = 30 * 24 * 3600
+SWEEP_INTERVAL_S = 600.0
+
+
 class HistorySpill:
-    def __init__(self, path, *, identity, hot_terminal=256, batch=32, max_bytes=64 * 1024 * 1024):
+    def __init__(self, path, *, identity, hot_terminal=256, batch=32, max_bytes=64 * 1024 * 1024,
+                 retention_seconds=RETENTION_SECONDS):
+        if retention_seconds is not None and (type(retention_seconds) is not int or retention_seconds <= 0):
+            raise ValueError("positive broker history retention required")
+        self.retention_seconds = retention_seconds
+        self._next_sweep = 0.0
         if type(hot_terminal) is not int or hot_terminal < 1 or type(batch) is not int or batch < 1:
             raise ValueError("positive hot terminal window and spill batch required")
-        self.store = DurableHistory(path, identity=identity, max_bytes=max_bytes)
+        legacy = None
+        if retention_seconds is not None:
+            legacy = time.time_ns() - max(retention_seconds - 7 * 86_400, 0) * 1_000_000_000
+        self.store = DurableHistory(path, identity=identity, max_bytes=max_bytes, legacy_written_ns=legacy)
         self.hot_terminal, self.batch = hot_terminal, batch
         self.error = None
         self._broker = None
@@ -175,6 +188,26 @@ class HistorySpill:
 
     def bind_broker(self, broker):
         self._broker = broker
+
+    def expire(self, now_ns=None, *, force=False):
+        """Drop spilled orders older than the retention window, never one still pending recovery."""
+        if self.retention_seconds is None:
+            return 0
+        tick = time.monotonic()
+        if not force and tick < self._next_sweep:
+            return 0
+        self._next_sweep = tick + SWEEP_INTERVAL_S
+        cutoff = (time.time_ns() if now_ns is None else now_ns) - self.retention_seconds * 1_000_000_000
+        removed = 0
+        while True:
+            keys = self.store.expire(ORDERS, cutoff, limit=500, except_in=RECOVERY_PENDING)
+            removed += len(keys)
+            if len(keys) < 500:
+                break
+        if removed:
+            self.forget()
+            self.store.reclaim()
+        return removed
 
     def _data_for(self, symbol):
         broker = self._broker
@@ -510,6 +543,7 @@ def spill_terminal(broker):
     spill = broker._history_spill
     if spill is None or spill.error is not None:
         return
+    spill.expire()
     orders = broker._orders
     eligible = [oid for oid, order in orders.hot.items()
                 if not order.alive() and oid not in broker._unresolved and oid not in broker._recovery_blocks
@@ -534,10 +568,12 @@ def spill_terminal(broker):
             broker._seen.hot.pop(key, None)
 
 
-def enable(broker, path, *, identity, hot_terminal=256, batch=32, max_bytes=64 * 1024 * 1024):
+def enable(broker, path, *, identity, hot_terminal=256, batch=32, max_bytes=64 * 1024 * 1024,
+           retention_seconds=RETENTION_SECONDS):
     if broker._orders or broker._seen or broker._owners:
         raise ValueError("history spill must be enabled before the first order")
-    spill = HistorySpill(path, identity=identity, hot_terminal=hot_terminal, batch=batch, max_bytes=max_bytes)
+    spill = HistorySpill(path, identity=identity, hot_terminal=hot_terminal, batch=batch, max_bytes=max_bytes,
+                         retention_seconds=retention_seconds)
     spill.bind_broker(broker)
     broker._history_spill = spill
     broker._orders = SpillOrders(spill)

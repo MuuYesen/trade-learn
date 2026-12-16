@@ -13,10 +13,10 @@ import zlib
 
 KINDS={'order_context','order_filled','order_fill_voided','account_observation'}
 # The index is a sliding window over the raw-log retention (30 days), not a forever-growing archive: a strategy that
-# trades ~3k orders a day holds ~200k compact facts (~250 MB) in that window, so the byte budget and the identity
-# count leave about 50% headroom. Facts older than the window are dropped by ``_maintain`` before the budget check.
+# trades ~3k orders a day holds ~200k compact facts (~350 MB measured on the MT5 demo) in that window, so the byte budget
+# and the identity count leave about 80% headroom; emptied pages are returned to the filesystem after every sweep. Facts older than the window are dropped by ``_maintain`` before the budget check.
 RETENTION_SECONDS=30*24*3600
-MAX_BYTES=384*1024*1024
+MAX_BYTES=640*1024*1024
 IDENTITY_FACTOR=3
 
 
@@ -53,7 +53,7 @@ class RecoveryIndex:
         if len(raw)>96*1024:raise ValueError('recovery fact exceeds source line bound')
         encoded=dict(kind=fact['kind'],observed_ts_ns=fact.get('observed_ts_ns'),record_id=fact['record_id'],
             _recovery_zlib_v1=dict(raw_length=len(raw),sha256=hashlib.sha256(raw).hexdigest(),
-                data=base64.b64encode(zlib.compress(raw,1)).decode()))
+                data=base64.b64encode(zlib.compress(raw,6)).decode()))
         return json.dumps(encoded,sort_keys=True,separators=(',',':'),allow_nan=False)
 
     @staticmethod
@@ -98,6 +98,8 @@ class RecoveryIndex:
             if row is None:db.execute('INSERT INTO binding VALUES(?)',(self.binding,))
             elif row[0]!=self.binding:db.close();raise ValueError('strategy recovery binding changed')
         with db:self._maintain(db)
+        from tradelearn_runtime.sqlite_space import reclaim
+        reclaim(db)
         return db
 
     def preserve(self,path):

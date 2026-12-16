@@ -12,6 +12,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 
@@ -31,7 +32,7 @@ class DurabilityUnavailable(RuntimeError):
 
 
 class DurableHistory:
-    def __init__(self, path, *, identity, max_bytes=64 * 1024 * 1024):
+    def __init__(self, path, *, identity, max_bytes=64 * 1024 * 1024, legacy_written_ns=None):
         if type(identity) is not str or not identity:
             raise ValueError("explicit durable history identity required")
         if type(max_bytes) is not int or max_bytes <= 0:
@@ -67,8 +68,15 @@ class DurableHistory:
                 self._db.execute("INSERT OR IGNORE INTO metadata VALUES('identity',?)", (identity,))
                 self._db.execute(
                     "CREATE TABLE IF NOT EXISTS records(ns TEXT NOT NULL,key TEXT NOT NULL,seq INTEGER NOT NULL,"
-                    "value TEXT NOT NULL,PRIMARY KEY(ns,key))")
+                    "value TEXT NOT NULL,ts INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(ns,key))")
+                if "ts" not in [row[1] for row in self._db.execute("PRAGMA table_info(records)")]:
+                    # Rows written before expiry existed have no write time. The caller states the time they are
+                    # assumed to have been written (default: now, a full fresh window).
+                    self._db.execute("ALTER TABLE records ADD COLUMN ts INTEGER NOT NULL DEFAULT 0")
+                    self._db.execute("UPDATE records SET ts=?",
+                                     (time.time_ns() if legacy_written_ns is None else int(legacy_written_ns),))
                 self._db.execute("CREATE INDEX IF NOT EXISTS records_seq ON records(ns,seq)")
+                self._db.execute("CREATE INDEX IF NOT EXISTS records_ts ON records(ns,ts)")
                 self._db.execute(
                     "CREATE TABLE IF NOT EXISTS aliases(ns TEXT NOT NULL,alias TEXT NOT NULL,key TEXT NOT NULL,"
                     "PRIMARY KEY(ns,alias))")
@@ -85,7 +93,7 @@ class DurableHistory:
             raise
 
     _SCHEMA = {
-        "records": ["ns", "key", "seq", "value"],
+        "records": ["ns", "key", "seq", "value", "ts"],
         "aliases": ["ns", "alias", "key"],
         "metadata": ["key", "value"],
     }
@@ -94,6 +102,8 @@ class DurableHistory:
         """Refuse a file whose tables are not exactly ours instead of misreading it later."""
         for table, columns in self._SCHEMA.items():
             found = [row[1] for row in self._db.execute(f"PRAGMA table_info({table})")]
+            if table == "records" and found == columns[:-1]:
+                continue  # pre-expiry layout; __init__ adds the column
             if found and found != columns:
                 raise ValueError(f"durable history schema mismatch in {table}")
 
@@ -147,13 +157,14 @@ class DurableHistory:
         if rows and self.size_bytes() + sum(len(text) for _, _, text, _ in rows) * 2 > self.max_bytes:
             raise DurabilityUnavailable("durable history byte budget reached")
         seq = self._seq
+        now = time.time_ns()
         try:
             with self._tx():
                 for ns, key in delete:
                     self._db.execute("DELETE FROM records WHERE ns=? AND key=?", (ns, key))
                 for ns, key, text, aliases in rows:
                     seq += 1
-                    self._db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?)", (ns, key, seq, text))
+                    self._db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)", (ns, key, seq, text, now))
                     for alias_ns, alias in aliases:
                         self._db.execute("INSERT OR REPLACE INTO aliases VALUES(?,?,?)", (alias_ns, str(alias), key))
         except sqlite3.Error as error:
@@ -220,6 +231,29 @@ class DurableHistory:
                 self._db.execute("DELETE FROM records WHERE ns=? AND key=?", (ns, str(key)))
                 for alias_ns in alias_namespaces:
                     self._db.execute("DELETE FROM aliases WHERE ns=? AND key=?", (alias_ns, str(key)))
+
+    @_locked
+    def expire(self, ns, older_than_ns, *, limit=1000, alias_namespaces=(), except_in=None):
+        """Delete up to ``limit`` records of ``ns`` last written before ``older_than_ns``; return their keys.
+
+        Keys that also exist in namespace ``except_in`` are kept (for example orders still marked pending).
+        """
+        self._check()
+        guard = "" if except_in is None else " AND key NOT IN (SELECT key FROM records WHERE ns=?)"
+        params = (ns, older_than_ns) + (() if except_in is None else (except_in,)) + (limit,)
+        keys = [k for (k,) in self._db.execute(
+            f"SELECT key FROM records WHERE ns=? AND ts<?{guard} ORDER BY ts LIMIT ?", params)]
+        if keys:
+            self.delete(ns, keys, alias_namespaces=alias_namespaces)
+        return keys
+
+    @_locked
+    def reclaim(self):
+        """Return space freed by ``expire``/``delete`` to the filesystem."""
+        self._check()
+        from .sqlite_space import reclaim
+
+        return reclaim(self._db)
 
     @_locked
     def oldest(self, ns, limit):

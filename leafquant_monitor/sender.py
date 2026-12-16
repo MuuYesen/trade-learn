@@ -30,6 +30,11 @@ from .source_file_contract import validate_source_receipt, validate_native_time_
 
 
 
+# Delivery bookkeeping of a segment is only needed until it is proven archived and its file is gone; a week of
+# history is kept for diagnosis, then the rows (a ~30 KiB receipt manifest per segment) are forgotten.
+OUTBOX_RETENTION_SECONDS=7*24*3600
+
+
 class SegmentSender:
     """Native durable batches, one shared v2 writer; old cursor is migration input."""
     def __init__(self,settings,sqs,queue_url,*,receipt_client=None):
@@ -52,7 +57,7 @@ class SegmentSender:
         self.receipts=receipt_client or ArchiveReceiptClient(settings.receipt_origin)
         self.recovery=RecoveryIndex.standard(settings)
         self.outbox=RetryingSourceFileSender(folder/'outbox.sqlite',sqs,queue_url,settings.source,settings.strategy_id,settings.account_id,
-                                     'public-jsonl-v1',archive_binding_id=settings.archive_binding_id,mode='log',max_retained_bytes=settings.max_disk_bytes,anchor_reader=self._native_anchor)
+                                     'public-jsonl-v1',archive_binding_id=settings.archive_binding_id,mode='log',max_retained_bytes=settings.max_disk_bytes,anchor_reader=self._native_anchor,retired_retention_seconds=OUTBOX_RETENTION_SECONDS)
 
     def _migration_start(self,path):
         db=self.outbox.db
