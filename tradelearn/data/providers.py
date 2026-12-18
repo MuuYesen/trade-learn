@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -15,6 +15,7 @@ import pandas as pd
 from tradelearn.core.logging import get_logger
 from tradelearn.data.bars import Frequency, _utc_timestamp, normalize_bars
 from tradelearn.utils.console import smart_tqdm as tqdm
+
 
 LOGGER = get_logger("data.providers")
 
@@ -74,6 +75,51 @@ class DataProvider(Protocol):
     ) -> pd.DataFrame:
         """Fetch historical OHLCV bars."""
         ...
+
+
+class UnsupportedReferenceMarketError(NotImplementedError):
+    """Reference data is unavailable for the requested market."""
+
+    def __init__(self, market: str):
+        self.market = market
+        super().__init__(f"Market reference data is not supported for {market}")
+
+
+class ReferenceDataProvider(Protocol):
+    """Historical market data. Date ranges include both ends."""
+
+    def index_daily_close(self, index, start, end) -> pd.Series:
+        """Index price closes indexed by session date."""
+        ...
+
+    def index_weights(self, index, start, end) -> pd.DataFrame:
+        """Observed constituent snapshots with date, symbol and fractional weight."""
+        ...
+
+    def security_industry(self, symbol, as_of) -> Mapping[str, str] | None:
+        """Historically effective industry membership, or None when unavailable."""
+        ...
+
+    def security_daily(self, symbol, start, end, *, adjust="none") -> pd.DataFrame:
+        """Daily OHLCV for a security, with adjustment anchored at end."""
+        ...
+
+    def daily_basic(self, symbol, start, end) -> pd.DataFrame:
+        """Daily security valuation and liquidity observations."""
+        ...
+
+
+def reference_data_provider(
+    market: str, *, token=None, transport=None, cache=None
+) -> ReferenceDataProvider:
+    """Select a provider by market without contacting the network."""
+    market = market.strip().upper()
+    if market != "CN":
+        raise UnsupportedReferenceMarketError(market)
+
+    from tradelearn.data.tushare import TushareProvider
+
+    return TushareProvider(token=token, transport=transport, cache=cache)
 
 
 class TdxProvider:

@@ -9,7 +9,6 @@ import pandas as pd
 from tradelearn.backtest.history import window as _window
 from tradelearn.backtest.models import Order
 from tradelearn.backtest.strategy import Strategy as CoreStrategy
-from tradelearn.backtest.targets import TargetWeightSnapshot, build_target_weight_intents
 from tradelearn.lite.data import LiteDataProxy
 from tradelearn.lite.position import PositionProxy
 
@@ -198,7 +197,9 @@ class Strategy(CoreStrategy):
                                           price=price, **kwargs)
 
     def order_target_percent(self, *, ticker=None, target=0.0, **kwargs):
-        return self.order_target_value(ticker=ticker, target=float(target)*self.equity, **kwargs)
+        return self._order_target_percent(
+            target, self.order_target_value, lambda: self.equity, ticker=ticker, **kwargs,
+        )
 
     def buy_bracket(
         self,
@@ -337,17 +338,12 @@ class Strategy(CoreStrategy):
         return {self.data.the_ticker: self._bt_primary_data}
 
     def _target_weight_snapshots(self, data_by_ticker: dict[str, Any]) -> _TargetWeightSnapshots:
-        prices: dict[str, float] = {}
-        sizes: dict[str, float] = {}
-        mults: dict[str, float] = {}
-        pending = self._pending_size
-        comminfo = getattr(self.broker, "_comminfo", None)
-        default_mult = float(getattr(self.broker, "_mult", 1.0))
-        for ticker, data in data_by_ticker.items():
-            prices[ticker] = float(data.close[0])
-            mults[ticker] = self._position_mult(data) if comminfo is not None else default_mult
-            sizes[ticker] = float(self.getposition(data).size + self._target_pending_size(data))
-        return _TargetWeightSnapshots(prices=prices, sizes=sizes, mults=mults)
+        snapshots = self._collect_target_weight_snapshots(data_by_ticker)
+        return _TargetWeightSnapshots(
+            prices={name: item.price for name, item in snapshots.items()},
+            sizes={name: item.size for name, item in snapshots.items()},
+            mults={name: item.mult for name, item in snapshots.items()},
+        )
 
     def close_all(self) -> list[Any]:
         """Close all known Lite data-feed positions."""

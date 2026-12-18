@@ -57,8 +57,9 @@ def test_metrics_public_api_matches_documented_inventory() -> None:
         "deflated_sharpe",
         "minimum_track_record_length",
     }
+    expected_attribution = {"brinson_daily", "carino_coefficient", "carino_link"}
     expected = expected_returns | expected_risk | expected_factor | expected_trade
-    expected |= expected_inference
+    expected |= expected_inference | expected_attribution
 
     assert set(metrics.__all__) == expected
     assert len(metrics.__all__) == len(expected)

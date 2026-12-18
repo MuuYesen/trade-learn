@@ -7,6 +7,9 @@ retain their normal NumPy/pandas requirements when explicitly imported.
 from importlib import import_module
 
 __all__ = [
+    "brinson_daily",
+    "carino_coefficient",
+    "carino_link",
     "cash_flow_return",
     "alpha",
     "annual_return",
@@ -51,6 +54,9 @@ __all__ = [
 ]
 
 _MODULES = {
+    "brinson_daily": "attribution",
+    "carino_coefficient": "attribution",
+    "carino_link": "attribution",
     "cash_flow_return": "cash_flows",
     "autocorrelation": "factor",
     "factor_returns": "factor",

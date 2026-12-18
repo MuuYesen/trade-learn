@@ -6,8 +6,11 @@ from tradelearn.data.duckdb_backend import DuckDBBarsBackend
 from tradelearn.data.explorer import DataExplorer
 from tradelearn.data.providers import (
     DataProvider,
+    ReferenceDataProvider,
     TdxProvider,
     TradingViewProvider,
+    UnsupportedReferenceMarketError,
+    reference_data_provider,
 )
 from tradelearn.data.tushare import TushareProvider
 
@@ -19,6 +22,9 @@ __all__ = [
     "DataExplorer",
     "DataProvider",
     "DuckDBBarsBackend",
+    "ReferenceDataProvider",
+    "UnsupportedReferenceMarketError",
+    "reference_data_provider",
     "TdxProvider",
     "TushareProvider",
     "TradingViewProvider",

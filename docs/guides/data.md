@@ -172,3 +172,21 @@ DataExplorer 的报告表格快照按数据/索引/列类型/来源属性与内�
 ## 0.3.5共同查询边界
 
 Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取复用Dataset。Provider获取、缓存TTL/恢复、本地Dataset查询与策略Feed仍分层，不自动联网补数或修原数据。时间筛选共用UTC转换；Provider保原整日end包含全天，本地查询end为精确包含端点，Feed保自己的BT日期与时区语义。DuckDB先校验完整OHLCV再投影，单选close不能掩盖非法high/low；未知字段与空symbol列表明确拒绝。完整训练/推理链路见[研究指南](research.md)。
+
+<a id="market-reference-data"></a>
+
+## 市场参考数据
+
+`from tradelearn.data import reference_data_provider` 使用现有 Tushare Provider 提供中国市场参考数据。`reference_data_provider("CN")` 从调用方的 `token=` 参数或 `TUSHARE_TOKEN` 环境变量获得凭据。默认 HTTP 传输使用 `[research]`，也可显式传入测试或自定义 `transport`。`US`、`JP` 返回 `UnsupportedReferenceMarketError`，包含 `market` 属性。
+
+| 方法 | 返回值 |
+|---|---|
+| `index_daily_close(index, start, end)` | 价格指数收盘序列，索引为无时区的交易日 |
+| `index_weights(index, start, end)` | 实际公布的月度快照，列为 `date`、`symbol`、`weight`。权重为小数 |
+| `security_industry(symbol, as_of)` | 申万三级行业代码及名称字典（`l1_code`、`l1_name` 等）。按纳入日含、移出日不含选取，缺失返回 `None`，历史冲突抛出 `ValueError` |
+| `security_daily(symbol, start, end, adjust="none")` | 标准 Bars，索引为 `(timestamp, symbol)`。选择 `pre` 时复权锚定到请求结束日 |
+| `daily_basic(symbol, start, end)` | 按交易日索引的估值和流动性表，含 `close`、`turnover_rate`、`pe`、`pe_ttm`、`pb`、`dv_ttm`、`total_mv`、`circ_mv`。换手率和股息率用百分数，市值用万元 |
+
+范围端点均包含。指数须有来源后缀，例如 `000300.SH`。标的日线可用 `reference_data_provider("CN", cache=BarsCache(...))` 复用 Parquet 缓存，缓存键涵盖日期范围和复权方式。其余参考快照按请求读取。消费端核验月度快照覆盖后，可用合格价格将上一快照权重漂移到下一快照之前的日期。没有参考数据的历史区间按缺失处理。
+
+[Tushare 指数权重](https://tushare.pro/document/2?doc_id=96) · [申万历史成分](https://tushare.pro/document/2?doc_id=335) · [每日指标](https://tushare.pro/document/2?doc_id=32)

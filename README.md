@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="PyPI version">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python versions">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/source-0.3.1--candidate-blue?style=flat-square" alt="Source version">
+  <img src="https://img.shields.io/badge/source-0.5.0--candidate-blue?style=flat-square" alt="Source version">
   <a href="https://discord.gg/JbqZ7p33ra"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -50,6 +50,10 @@
 - **Lite 模式 (敏捷验证)**：沿袭 backtesting.py 的极简主义，支持模型权重直连，极其适合在因子挖掘阶段进行高频迭代与原型验证。
 
 在生态层面，**trade-learn** 提供完善的指标支持。框架兼容 TA-Lib、TDX、TradingView/PyneCore 等主流指标库，并支持灵活扩展自定义指标与数据源，满足不同研究场景的需求。
+
+## 调仓意图与归因
+
+目标仓位和组合权重下单会自动写入调仓意图，便于将日志与原生成交关联。研究和复盘可共用中国市场参考数据、Brinson 与 Carino 以及六项风格暴露估计。详见 [订单意图](docs/guides/strategy-observers.md#order-purpose)、[市场参考数据](docs/guides/data.md#market-reference-data) 和 [归因](docs/guides/factor.md#daily-attribution)。
 
 ## 核心亮点
 

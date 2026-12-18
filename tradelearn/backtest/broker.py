@@ -1099,6 +1099,8 @@ class RustBroker:
             trailpercent=kwargs.get("trailpercent"),
             info={**dict(kwargs.get("info", {})), **({"tag": kwargs["tag"]} if "tag" in kwargs else {})},
         )
+        if kwargs.get("client_oid"):
+            order.info["client_oid"] = kwargs["client_oid"]
         if self._terminal_order_suppression:
             self._stage_terminal_order(owner, order)
             return order
