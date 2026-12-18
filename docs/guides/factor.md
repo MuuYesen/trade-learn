@@ -48,7 +48,7 @@ Alpha101/Alpha191 的加权滚动窗口保留 NumPy 参考计算的求和顺序�
 
 ## 单日 Brinson 与区间 Carino
 
-从 `tradelearn.metrics` 导入 `brinson_daily`、`carino_coefficient` 和 `carino_link`。`brinson_daily(wp, wb, rp_group, rb_group, Rp, Rb)` 接收四个对齐的组向量（同索引的 Series 或等长数组）。组合、基准各自权重含现金并合计 1，各组收益加权后分别与当日观察到的 `Rp`、`Rb` 对账。结果键为 `allocation`、`selection`、`interaction`，合计为 `Rp − Rb`。
+从 `tradelearn.metrics` 导入 `brinson_daily`、`brinson_daily_by_group`、`carino_coefficient` 和 `carino_link`。`brinson_daily(wp, wb, rp_group, rb_group, Rp, Rb)` 接收四个对齐的组向量（同索引的 Series 或等长数组）。组合、基准各自权重含现金并合计 1，各组收益加权后分别与当日观察到的 `Rp`、`Rb` 对账。结果键为 `allocation`、`selection`、`interaction`，合计为 `Rp − Rb`。`brinson_daily_by_group` 接收同样的输入，返回按组（含现金组）逐行的 `allocation`、`selection`、`interaction`（DataFrame，索引为组标签），每列之和等于 `brinson_daily` 的对应结果。
 
 `carino_link(effects, rp, rb, start=None, end=None)` 按含起止日的区间重算链接系数。每日效应 DataFrame 与两条日收益 Series 使用相同的唯一递增索引。区间内需要有限数据，收益必须大于 −100%。每日效应对账时，链接后合计等于组合与基准的累计收益之差。`carino_coefficient(rp, rb)` 接收两个标量，收益相等时使用连续极限。
 

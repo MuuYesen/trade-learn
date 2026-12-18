@@ -8,6 +8,7 @@ from importlib import import_module
 
 __all__ = [
     "brinson_daily",
+    "brinson_daily_by_group",
     "carino_coefficient",
     "carino_link",
     "cash_flow_return",
@@ -55,6 +56,7 @@ __all__ = [
 
 _MODULES = {
     "brinson_daily": "attribution",
+    "brinson_daily_by_group": "attribution",
     "carino_coefficient": "attribution",
     "carino_link": "attribution",
     "cash_flow_return": "cash_flows",

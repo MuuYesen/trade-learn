@@ -107,3 +107,21 @@ def test_carino_validates_shape_and_alignment():
         carino_link(frame, rp.iloc[:1], rp)
     with pytest.raises(ValueError, match="nonempty"):
         carino_link(frame, rp, rp, start=2)
+
+
+def test_brinson_by_group_columns_sum_to_the_daily_totals():
+    from tradelearn.metrics import brinson_daily_by_group
+
+    index = ["bank", "tech", "cash"]
+    wp = pd.Series([0.5, 0.4, 0.1], index=index)
+    wb = pd.Series([0.3, 0.3, 0.4], index=index)
+    rp = pd.Series([0.02, -0.01, 0.0], index=index)
+    rb = pd.Series([0.01, 0.0, 0.0], index=index)
+    total_p, total_b = float(wp @ rp), float(wb @ rb)
+    by_group = brinson_daily_by_group(wp, wb, rp, rb, total_p, total_b)
+    totals = brinson_daily(wp, wb, rp, rb, total_p, total_b)
+    assert list(by_group.index) == index
+    for name, value in totals.items():
+        assert by_group[name].sum() == pytest.approx(value)
+    with pytest.raises(ValueError):
+        brinson_daily_by_group(wp, wb * 2, rp, rb, total_p, total_b)
