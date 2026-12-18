@@ -14,7 +14,7 @@ def _brinson_effects(
     portfolio_return,
     benchmark_return,
 ):
-    """Validate aligned group inputs and return per-group Brinson–Fachler effect vectors plus the group index."""
+    """Validate group inputs and return Brinson–Fachler effect vectors and the group index."""
     vectors = (
         portfolio_weights,
         benchmark_weights,
@@ -76,10 +76,11 @@ def brinson_daily_by_group(
     portfolio_return,
     benchmark_return,
 ):
-    """Per-group daily Brinson–Fachler effects; each effect column sums to the :func:`brinson_daily` total.
+    """Compute daily Brinson–Fachler effects for each group.
 
-    Returns a DataFrame with columns ``allocation``, ``selection``, ``interaction``, indexed by the group labels
-    when the inputs are Series (positional otherwise).
+    The allocation, selection, and interaction columns sum to the totals from
+    :func:`brinson_daily`. Series inputs retain their group labels as the index.
+    Other inputs use a positional index.
     """
     effects, index = _brinson_effects(
         portfolio_weights, benchmark_weights, portfolio_group_returns,
