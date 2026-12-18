@@ -43,3 +43,24 @@ fa.report("factor_report.html")
 
 Alpha101/Alpha191 的加权滚动窗口保留 NumPy 参考计算的求和顺序，避免浮点累加差异经后续排名放大。
 加权均值和时间序列排名均要求窗口内观测有限；`NaN` 或无穷值离开窗口后恢复计算。
+
+<a id="daily-attribution"></a>
+
+## 单日 Brinson 与区间 Carino
+
+从 `tradelearn.metrics` 导入 `brinson_daily`、`carino_coefficient` 和 `carino_link`。`brinson_daily(wp, wb, rp_group, rb_group, Rp, Rb)` 接收四个对齐的组向量（同索引的 Series 或等长数组）。组合、基准各自权重含现金并合计 1，各组收益加权后分别与当日观察到的 `Rp`、`Rb` 对账。结果键为 `allocation`、`selection`、`interaction`，合计为 `Rp − Rb`。
+
+`carino_link(effects, rp, rb, start=None, end=None)` 按含起止日的区间重算链接系数。每日效应 DataFrame 与两条日收益 Series 使用相同的唯一递增索引。区间内需要有限数据，收益必须大于 −100%。每日效应对账时，链接后合计等于组合与基准的累计收益之差。`carino_coefficient(rp, rb)` 接收两个标量，收益相等时使用连续极限。
+
+<a id="style-estimation"></a>
+
+## 市场及风格估计
+
+从 `tradelearn.factor` 导入估计函数。输入形成历史日期索引、标的列的复权收盘矩阵。调用方核验复权锚点、历史股票池和数据可用时点。
+
+- `estimate_market_model(adjusted_close, benchmark_close, as_of=..., required_assets=...)` 用同日区间的有效收益拟合每只标的的市场 beta、alpha 及特异方差。返回可用于 `FactorRiskModel` 的日频参数字典及样本元数据。历史标的覆盖不足时抛出 `InsufficientObservations` 并提供 `counts`。
+- `estimate_style_exposures(adjusted_close, benchmark_close, daily_basic, turnover, as_of=..., lookback=60)` 使用截至该日的市值、账面市值比、区间动量、日收益波动、市场 beta 和平均换手率。市值取对数，价值取市净率的负对数，流动性取换手率加一的对数，各列做截面标准化。`daily_basic` 输入为当日以标的为索引的表，`turnover` 为日期 × 标的矩阵。缺失值在相应因子输出保留。
+- `estimate_style_factor_returns(exposures, asset_returns)` 使用期初暴露和当期实得标的收益做带截距的横截面回归，返回六项因子收益。
+- `estimate_style_model(..., as_of=..., return_date=..., lookback=60)` 一次返回标记为收益日的 `(date, symbol)` 暴露和日度因子收益；`as_of` 必须是上一基准交易日。拼接日结果后可交给 `PerformanceAttribution` 计算每日因子与残差贡献。
+
+调用归因前校验所有实际持仓和基准持仓的暴露覆盖。活跃贡献用组合和基准各自的每日贡献相减，再对指定区间调用 `carino_link`。

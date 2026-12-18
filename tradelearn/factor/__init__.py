@@ -9,11 +9,23 @@ from tradelearn.factor.analyzer import (
     MultiFactorAnalyzer,
     MultiPeriodFactorAnalyzer,
 )
+from tradelearn.factor.estimation import (
+    InsufficientObservations,
+    estimate_market_model,
+    estimate_style_exposures,
+    estimate_style_factor_returns,
+    estimate_style_model,
+)
 from tradelearn.factor.risk_model import FactorRiskModel, PerformanceAttribution
 from tradelearn.metrics.factor import clean_factor_and_forward_returns
 
 __all__ = [
     "FactorAnalyzer",
+    "InsufficientObservations",
+    "estimate_market_model",
+    "estimate_style_exposures",
+    "estimate_style_factor_returns",
+    "estimate_style_model",
     "MultiFactorAnalyzer",
     "MultiPeriodFactorAnalyzer",
     "FactorRiskModel",

@@ -130,31 +130,6 @@ class Strategy(_BaseStrategy, LineRoot):
 
     positionsbyname = property(getpositionsbyname)
 
-    def order_target_size(self, data=None, target=0, **kwargs):
-        data = self._resolve_data(data)
-        position = self.getposition(data, self.broker).size
-        if not target and position:
-            return self.close(data=data, size=position, **kwargs)
-        if target > position:
-            return self.buy(data=data, size=target-position, **kwargs)
-        if target < position:
-            return self.sell(data=data, size=position-target, **kwargs)
-        return None
-
-    def order_target_value(self, data=None, target=0.0, price=None, **kwargs):
-        data = self._resolve_data(data)
-        position = self.getposition(data, self.broker).size
-        if not target and position:
-            return self.close(data=data, size=position, price=price, **kwargs)
-        value = self.broker.getvalue(datas=[data])
-        comminfo = self.broker.getcommissioninfo(data)
-        price = data.close[0] if price is None else price
-        if target > value:
-            return self.buy(data=data, size=comminfo.getsize(price,target-value),price=price,**kwargs)
-        if target < value:
-            return self.sell(data=data, size=comminfo.getsize(price,value-target),price=price,**kwargs)
-        return None
-
     def setsizer(self, sizer):
         self._sizer = sizer
         sizer.set(self, self.broker)

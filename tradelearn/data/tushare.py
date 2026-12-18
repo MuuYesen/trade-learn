@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from tradelearn.data.bars import normalize_bars
+from tradelearn.data.cache import BarsCache, CacheExpiredError, CacheMissError
 
 
 class _RequestsUnavailable(ImportError):
@@ -33,11 +34,12 @@ class TushareProvider:
     MAX_BARS = 5000
     ENDPOINT = "https://api.tushare.pro"
 
-    def __init__(self, token=None, transport=None):
+    def __init__(self, token=None, transport=None, *, cache: BarsCache | None = None):
         self._token = token if token is not None else os.environ.get("TUSHARE_TOKEN")
         self._transport = transport or self._request
         self._stocks = None
         self._deadline = None
+        self._cache = cache
 
     @staticmethod
     def _symbol(symbol):
@@ -181,6 +183,139 @@ class TushareProvider:
             return date.normalize()
         except Exception:
             raise ValueError("Invalid Tushare date") from None
+
+    def _reference_dates(self, start, end):
+        """Validate an ordered historical range and start the call deadline."""
+        self._deadline = time.monotonic() + 20.0
+        start_date, end_date = self._date(start), self._date(end)
+        today = pd.Timestamp.now(tz="Asia/Shanghai").tz_localize(None).normalize()
+        if not end_date - pd.DateOffset(years=25) <= start_date <= end_date <= today:
+            raise ValueError("Tushare requires an ordered historical range of at most 25 years")
+        return start_date, end_date
+
+    @staticmethod
+    def _index_symbol(symbol):
+        """Normalize and validate a six-digit index code with source suffix."""
+        value = str(symbol).strip().upper()
+        if not re.fullmatch(r"\d{6}\.[A-Z]{2,8}", value):
+            raise ValueError("Tushare index code requires six digits and a source suffix")
+        return value
+
+    def _reference_daily(self, api, symbol, start, end, fields):
+        """Fetch paged daily reference rows for one validated symbol."""
+        start, end = self._reference_dates(start, end)
+        params = dict(ts_code=symbol, start_date=start.strftime("%Y%m%d"),
+                      end_date=end.strftime("%Y%m%d"))
+        frame = self._pages(api, params, "ts_code,trade_date," + fields)
+        if len(frame) >= self.MAX_BARS:
+            raise ValueError("Tushare daily result may be truncated; request a shorter range")
+        if not frame.ts_code.eq(symbol).all():
+            raise ValueError("Tushare returned an unexpected symbol")
+        dates = pd.DatetimeIndex(pd.to_datetime(frame.pop("trade_date"), format="%Y%m%d"),
+                                 name="date")
+        if dates.hasnans or dates.has_duplicates or ((dates < start) | (dates > end)).any():
+            raise ValueError("Tushare returned duplicate or out-of-range reference dates")
+        frame.index = dates
+        return frame.drop(columns="ts_code").apply(pd.to_numeric).sort_index()
+
+    def index_daily_close(self, index, start, end):
+        """Return observed index price closes with a timezone-free session index."""
+        close = self._reference_daily(
+            "index_daily", self._index_symbol(index), start, end, "close"
+        )["close"]
+        if not np.isfinite(close).all() or (close <= 0).any():
+            raise ValueError("Tushare index closes must be finite and positive")
+        return close
+
+    def index_weights(self, index, start, end):
+        """Fetch actual monthly snapshots. Weight units are fractions of one."""
+        start, end = self._reference_dates(start, end)
+        index = self._index_symbol(index)
+        fields = "index_code,con_code,trade_date,weight"
+        frames = []
+        for month in pd.period_range(start, end, freq="M"):
+            first = max(start, month.start_time)
+            last = min(end, month.end_time.normalize())
+            frame = self._call(
+                "index_weight",
+                dict(index_code=index, start_date=first.strftime("%Y%m%d"),
+                     end_date=last.strftime("%Y%m%d")),
+                fields,
+            )
+            if frame.empty:
+                continue
+            if len(frame) >= 5000 or not frame.index_code.eq(index).all():
+                raise ValueError("Index weight response may be truncated or for a different index")
+            dates = pd.to_datetime(frame.trade_date, format="%Y%m%d")
+            if dates.isna().any() or ((dates < first) | (dates > last)).any():
+                raise ValueError("Index snapshot returned an invalid date")
+            weight = pd.to_numeric(frame.weight) / 100
+            if not np.isfinite(weight).all() or not weight.between(0, 1).all():
+                raise ValueError("Invalid index constituent weight")
+            snapshot = pd.DataFrame(
+                dict(date=dates, symbol=frame.con_code.map(self._symbol), weight=weight)
+            )
+            if snapshot.duplicated(["date", "symbol"]).any():
+                raise ValueError("Duplicate index constituent")
+            frames.append(snapshot)
+        if not frames:
+            return pd.DataFrame(columns=["date", "symbol", "weight"])
+        return pd.concat(frames).sort_values(["date", "symbol"], ignore_index=True)
+
+    def security_industry(self, symbol, as_of):
+        """Return historical Shenwan levels 1–3, with [in_date, out_date) membership."""
+        day, _ = self._reference_dates(as_of, as_of)
+        symbol = self._symbol(symbol)
+        levels = [f"l{level}_{field}" for level in range(1, 4) for field in ("code", "name")]
+        fields = ",".join(["ts_code", *levels, "in_date", "out_date"])
+        matches = []
+        for is_new in ("Y", "N"):
+            frame = self._call("index_member_all", dict(ts_code=symbol, is_new=is_new), fields)
+            if frame.empty:
+                continue
+            if len(frame) >= 2000 or not frame.ts_code.eq(symbol).all():
+                raise ValueError("Industry response may be truncated or for a different security")
+            since = pd.to_datetime(frame.in_date, format="%Y%m%d")
+            until = pd.to_datetime(frame.out_date.replace("", None), format="%Y%m%d")
+            if since.isna().any() or (until <= since).any():
+                raise ValueError("Invalid industry membership interval")
+            matches.append(frame.loc[(since <= day) & (until.isna() | (day < until)), levels])
+        if not matches:
+            return None
+        active = pd.concat(matches).drop_duplicates()
+        if len(active) > 1:
+            raise ValueError("Conflicting historical industry memberships")
+        if active.empty:
+            return None
+        return active.iloc[0].dropna().to_dict() or None
+
+    def security_daily(self, symbol, start, end, *, adjust="none"):
+        """Return daily normalized Bars anchored at end."""
+        start, end = self._reference_dates(start, end)
+        symbol = self._symbol(symbol)
+        if adjust not in ("none", "pre", "post"):
+            raise ValueError("Unsupported Tushare adjustment")
+        # The interval and anchor affect data coverage and pre-adjusted values.
+        key = ("tushare", symbol, f"1d-{adjust}-{start:%Y%m%d}-{end:%Y%m%d}")
+        if self._cache is not None:
+            try:
+                return self._cache.read(*key)
+            except (CacheMissError, CacheExpiredError):
+                if self._cache.offline:
+                    raise
+        bars = self.history_ohlc(symbol, start=start, end=end, adjust=adjust)
+        if bars.attrs["possibly_truncated"]:
+            raise ValueError("Tushare daily result may be truncated; request a shorter range")
+        if self._cache is not None:
+            self._cache.write(*key, bars)
+        return bars
+
+    def daily_basic(self, symbol, start, end):
+        """Return native Tushare valuation units (turnover %, market value in 10,000 CNY)."""
+        return self._reference_daily(
+            "daily_basic", self._symbol(symbol), start, end,
+            "close,turnover_rate,pe,pe_ttm,pb,dv_ttm,total_mv,circ_mv",
+        )
 
     def history_ohlc(self, symbol, start=None, end=None, freq="1d", adjust="none", anchor=None):
         """Fetch finite daily Bars and explicitly apply the requested anchored

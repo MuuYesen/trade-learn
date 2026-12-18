@@ -169,6 +169,7 @@ def test_backtest_runtime_modules_are_flattened() -> None:
         "parameters.py",
         "lines.py",
         "models.py",
+        "order_purpose.py",
         "reporting.py",
         "runtime_config.py",
         "sizer.py",

@@ -80,3 +80,32 @@ run/environment/业务身份由外部显式context绑定；缺失保持缺失，
 Engine批量订单通知按下一Broker周期交付快照，订单ref公开稳定，内部native ID单独映射；观察器不改写该实际顺序。多Feed批量时钟为真实时间并集，各指标只随所属Feed的新Bar推进；nextstart边界以固定BT逐Feed最小周期实测为准，不外推为全局恰一次。自定义nextstart现归入business.next；默认nextstart直接委托next，避免双层dispatch。默认/自定义回调及共同观察回归已验证不双计。
 
 提交计时沿共同单调域，在实际提交外观入口、数据解析及sizing之前捕获；Engine与基础路径保留同一原始点到CID组装及观察事件，观察日志不新增订单事实。测试spy必须使用`tradelearn.core.observation_clock.monotonic_ns`，不能将不同平台的`time.monotonic_ns`数值混作同域。源码修复不代表现役通知已迁移或生产延迟已重测。
+
+<a id="order-purpose"></a>
+
+## 订单用途与目标
+
+Engine、Lite 及组合权重提交共用原有 `intent.submit_order`。日志策略将该事件写入 `order_context`，其中 `context_type="tradelearn_intent"`，字段在 `fields.details`。
+
+| 字段 | 口径 |
+|---|---|
+| `purpose` | `rebalance` 表示目标仓位或组合目标权重，`trade` 表示常规交易。括号单的子单沿用主单用途 |
+| `target` | 调仓目标为 `{"type": "size" | "value" | "percent" | "weight", "value": 数值}`，常规交易为 `null`。比例以 1 表示 100% |
+| `pre_position` | 下单前券商投影提供的有符号实际持仓。不可得时为 `null` |
+| `target_position` | 调仓委托的有效目标数量，即 `pre_position` 加有符号委托数量。反映取整和数量限制，持仓不可得时为 `null` |
+| `order` | 成功提交后的标识，包括可用的 `ref`、`client_oid`、`order_id` |
+| `parent_order`、`replaces` | 存在对应关联时记录原单可用的 `ref`、`client_oid` |
+
+`order_target_percent` 保留原有按账户权益计算目标价值的路径。普通股票按价值差额计算委托数量并向零取整，市值乘数及 Engine 佣金模型按原接口生效。外层百分比留在日志中。组合调仓的 `weight` 为标的请求权重，委托数量沿用既有卖出优先、在途与整手限制。
+
+撤单重下时，原单有保留的意图即可沿用。可用原订单对象或 `client_oid` 显式建立新旧委托关系。
+
+```python
+from tradelearn.strategy_logging import order_replacement
+
+# 调用方已按券商规则确认原单可替换。
+with order_replacement(strategy, original_order_or_client_oid):
+    strategy.buy(size=3, client_oid="replacement-1")
+```
+
+实盘重下使用新 `client_oid`。日志关联只提供提交意图，成交仍以原生回报为准。具备滚动底仓和成交证据的下游可按 `pre_position` 与 `target_position` 计算混合单。`TradeLearn` 不维护第二份成交账本。

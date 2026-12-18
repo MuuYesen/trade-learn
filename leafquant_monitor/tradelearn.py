@@ -74,9 +74,10 @@ def _binding(context, settings):
 def _intent_details(details):
     # Runtime snapshots include the feed and the returned order projection.
     # Neither is another execution fact: keep only the request and correlation
-    # identifiers, never tick OHLC placeholders, fills, fees or position values.
+    # identifiers plus the pre-submit signed quantity, never fills or fees.
     result = {key: _plain(details[key]) for key in
-              ('side', 'size', 'price', 'exectype', 'controls') if key in details}
+              ('side', 'size', 'price', 'exectype', 'controls',
+               'purpose', 'target', 'pre_position', 'target_position', 'parent_order', 'replaces') if key in details}
     order = details.get('order')
     if isinstance(order, Mapping):
         identifiers = {key: _plain(order[key]) for key in
@@ -161,7 +162,7 @@ class _Monitor:
 
 
 def _assemble(strategy):
-    if tradelearn.__version__ not in {'0.2.9', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7rc1', '0.4.0', '0.4.1', '0.4.2', '0.4.3', '0.4.4', '0.4.5', '0.4.6', '0.4.7'} or OBSERVER_API_VERSION != 1:
+    if tradelearn.__version__ not in {'0.2.9', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7rc1', '0.4.0', '0.4.1', '0.4.2', '0.4.3', '0.4.4', '0.4.5', '0.4.6', '0.4.7', '0.5.0'} or OBSERVER_API_VERSION != 1:
         raise RuntimeError('TradeLearn 0.2.9, 0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7rc1, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5, 0.4.6 or 0.4.7 with observer API v1 required')
     config = getattr(strategy, 'monitor_config', None)
     if not isinstance(config, TradeLogConfig):

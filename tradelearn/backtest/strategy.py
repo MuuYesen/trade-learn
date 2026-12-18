@@ -4,6 +4,13 @@ from collections.abc import Mapping
 from typing import Any
 
 from tradelearn.backtest.models import Order, Position
+from tradelearn.backtest.order_purpose import (
+    cancellation_details,
+    retain_order_intent,
+    submission_details,
+    target_order,
+    target_order_scope,
+)
 from tradelearn.backtest.targets import TargetWeightSnapshot, build_target_weight_intents
 from tradelearn.core.strategy_events import (
     add_observer,
@@ -263,13 +270,15 @@ class Strategy:
             raise ValueError("size must be a positive finite order quantity")
         actual_size = float(size)
         pending_delta = actual_size if isbuy else -actual_size
+        intent = submission_details(self, data, kwargs, pending_delta)
         self._pending_size[data] = self._pending_size.get(data, 0.0) + pending_delta
         details = dict(
-            side=side, data=data, size=actual_size, price=price, exectype=exectype, controls=kwargs
+            side=side, data=data, size=actual_size, price=price, exectype=exectype, controls=kwargs, **intent
         )
         emit_domain(self, "intent.submit_order", "before", details, observed_clock=entry_clock)
         try:
             order = self.broker._submit(self, data, side, actual_size, price, exectype, **kwargs)
+            retain_order_intent(order, intent)
             emit_domain(self, "intent.submit_order", "after", dict(details, order=order, entry_clock=entry_clock))
             return order
         except Exception as error:
@@ -333,13 +342,14 @@ class Strategy:
 
     def cancel(self, order: Any):
         assert_observer_allows_mutation()
-        emit_domain(self, "intent.cancel_order", "before", {"order": order})
+        details = cancellation_details(order)
+        emit_domain(self, "intent.cancel_order", "before", details)
         try:
             result = self.broker.cancel(order)
         except BaseException as error:
-            emit_domain(self, "intent.cancel_order", "error", {"order": order}, error=error)
+            emit_domain(self, "intent.cancel_order", "error", details, error=error)
             raise
-        emit_domain(self, "intent.cancel_order", "after", {"order": order})
+        emit_domain(self, "intent.cancel_order", "after", details)
         return result
 
     def _current_price(self, data: Any) -> float:
@@ -363,16 +373,26 @@ class Strategy:
                        for order in orders if order.data is data and order.parent is None)
         return self._pending_size.get(data,0.0)
 
-    def order_target_size(self, data: Any = None, target: float = 0, **kwargs):
-        data = self._resolve_data(data)
-        possize = self.getposition(data).size + self._target_pending_size(data)
-        delta = float(target) - float(possize)
+    def _submit_target_delta(self, data, delta, **kwargs):
         if delta > 0:
             return self._buy_data(data=data, size=delta, **kwargs)
         if delta < 0:
             return self._sell_data(data=data, size=abs(delta), **kwargs)
         return None
 
+    @target_order("size")
+    def order_target_size(self, data: Any = None, target: float = 0, **kwargs):
+        """Move the selected feed to a target signed position."""
+        data = self._resolve_data(data)
+        position = self.getposition(data).size
+        if getattr(self, "_bt_minperiods", False):
+            if not target and position:
+                return self.close(data=data, size=position, **kwargs)
+        else:
+            position += self._target_pending_size(data)
+        return self._submit_target_delta(data, target - position, **kwargs)
+
+    @target_order("value")
     def order_target_value(
         self,
         data: Any = None,
@@ -380,32 +400,59 @@ class Strategy:
         price: float | None = None,
         **kwargs,
     ):
+        """Move the selected feed toward a target account-currency value."""
         data = self._resolve_data(data)
-        possize = self.getposition(data).size + self._target_pending_size(data)
-        if not target and possize:
-            if possize > 0:
-                return self._sell_data(data, size=possize, price=price, **kwargs)
-            return self._buy_data(data, size=abs(possize), price=price, **kwargs)
-        price = float(price if price is not None else self._current_price(data))
-        mult = self._position_mult(data)
-        current_value = float(self.broker.getvalue(datas=[data])) + self._target_pending_size(data) * price * mult
-        delta = float(target) - current_value
+        bt_sizing = getattr(self, "_bt_minperiods", False)
+        pending = 0 if bt_sizing else self._target_pending_size(data)
+        position = self.getposition(data).size + pending
+        if not target and position:
+            if bt_sizing:
+                return self.close(data=data, size=position, price=price, **kwargs)
+            return self._submit_target_delta(data, -position, price=price, **kwargs)
+
+        reference = price if price is not None else self._current_price(data)
+        current = self.broker.getvalue(datas=[data])
+        if bt_sizing:
+            delta = target - current
+            if not delta:
+                return None
+            comminfo = self.broker.getcommissioninfo(data)
+            quantity = comminfo.getsize(reference, abs(delta))
+            submit = self._buy_data if delta > 0 else self._sell_data
+            return submit(data=data, size=quantity, price=reference, **kwargs)
+
+        unit_value = float(reference) * self._position_mult(data)
+        delta = float(target) - float(current) - pending * unit_value
         if abs(delta) < 1e-12:
             return None
-        size = int(abs(delta) / (price * mult))
-        if not size:
-            return None
-        if delta > 0:
-            return self._buy_data(data=data, size=size, **kwargs)
-        return self._sell_data(data=data, size=size, **kwargs)
+        size = int(abs(delta) / unit_value)
+        return self._submit_target_delta(data, size if delta > 0 else -size, **kwargs)
 
     def order_target_percent(self, data: Any = None, target: float = 0.0, **kwargs):
-        data = self._resolve_data(data)
-        return self.order_target_value(
-            data=data,
-            target=float(target) * float(self.broker.getvalue()),
+        """Target an equity fraction using the existing value-order sizing.
+
+        A target of 0.2 means 20% of equity. Standard stock sizing truncates the
+        requested absolute quantity for the value difference to whole shares.
+        Zero target uses the existing close-to-zero behavior.
+        """
+        return self._order_target_percent(
+            target, self.order_target_value, self.broker.getvalue, data=self._resolve_data(data),
             **kwargs,
         )
+
+    def _order_target_percent(self, target, order_target_value, equity, **kwargs):
+        with target_order_scope(self, "percent", target):
+            return order_target_value(target=float(target) * float(equity()), **kwargs)
+
+    def _collect_target_weight_snapshots(self, data_by_name):
+        return {
+            name: TargetWeightSnapshot(
+                price=self._current_price(data),
+                size=float(self.getposition(data).size + self._target_pending_size(data)),
+                mult=self._position_mult(data),
+            )
+            for name, data in data_by_name.items()
+        }
 
     def _target_weights(
         self,
@@ -416,14 +463,7 @@ class Strategy:
     ) -> list[Any]:
         """Move all data feeds toward symbol target weights."""
         data_by_name = self._target_weight_data_map()
-        snapshots = {
-            name: TargetWeightSnapshot(
-                price=self._current_price(data),
-                size=float(self.getposition(data).size + self._target_pending_size(data)),
-                mult=self._position_mult(data),
-            )
-            for name, data in data_by_name.items()
-        }
+        snapshots = self._collect_target_weight_snapshots(data_by_name)
         intents = build_target_weight_intents(
             weights,
             data_by_symbol=data_by_name,
@@ -435,10 +475,11 @@ class Strategy:
         )
         orders: list[Any] = []
         for intent in intents:
-            if intent.side == "buy":
-                order = self._buy_data(data=intent.data, size=intent.qty)
-            else:
-                order = self._sell_data(data=intent.data, size=intent.qty)
+            with target_order_scope(self, "weight", intent.target_weight):
+                if intent.side == "buy":
+                    order = self._buy_data(data=intent.data, size=intent.qty)
+                else:
+                    order = self._sell_data(data=intent.data, size=intent.qty)
             if order is not None:
                 orders.append(order)
         return orders
