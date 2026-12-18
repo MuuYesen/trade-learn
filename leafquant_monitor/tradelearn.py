@@ -144,6 +144,11 @@ class _Monitor:
             self.logger.record('order_context', fields, source_ts_ns=source_ts)
             return
         fields['state'] = event.name.removeprefix('lifecycle.')
+        if event.name == 'lifecycle.start':
+            fields['run_context'].pop('benchmark', None)
+            declared = event.details.get('run_context', {})
+            if 'benchmark' in declared:
+                fields['run_context']['benchmark'] = _plain(declared['benchmark'])
         if event.name != 'lifecycle.closed':
             self.logger.record('lifecycle', fields, source_ts_ns=source_ts)
             return
@@ -162,8 +167,12 @@ class _Monitor:
 
 
 def _assemble(strategy):
-    if tradelearn.__version__ not in {'0.2.9', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7rc1', '0.4.0', '0.4.1', '0.4.2', '0.4.3', '0.4.4', '0.4.5', '0.4.6', '0.4.7', '0.5.0'} or OBSERVER_API_VERSION != 1:
-        raise RuntimeError('TradeLearn 0.2.9, 0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7rc1, 0.4.0, 0.4.1, 0.4.2, 0.4.3, 0.4.4, 0.4.5, 0.4.6 or 0.4.7 with observer API v1 required')
+    supported = (
+        '0.2.9', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7rc1',
+        '0.4.0', '0.4.1', '0.4.2', '0.4.3', '0.4.4', '0.4.5', '0.4.6', '0.4.7', '0.5.0', '0.5.1',
+    )
+    if tradelearn.__version__ not in supported or OBSERVER_API_VERSION != 1:
+        raise RuntimeError(f"TradeLearn {', '.join(supported)} with observer API v1 required")
     config = getattr(strategy, 'monitor_config', None)
     if not isinstance(config, TradeLogConfig):
         raise ValueError('explicit TradeLogConfig required before Runtime assembly')

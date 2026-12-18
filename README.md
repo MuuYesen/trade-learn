@@ -17,9 +17,11 @@
   <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="PyPI version">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python versions">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/source-0.5.0--candidate-blue?style=flat-square" alt="Source version">
+  <img src="https://img.shields.io/badge/source-0.5.1--candidate-blue?style=flat-square" alt="Source version">
   <a href="https://discord.gg/JbqZ7p33ra"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
+
+策略可通过 Engine `params` 或 Lite 类属性声明指数代码或 `buy_hold`。启用策略日志时，基准随既有的成功启动记录写入运行上下文。见[基准声明](docs/guides/strategy-observers.md#benchmark-declaration)。
 
 **trade-learn** 旨在解决量化投研中「研究（Learn）」与「回测（Trade）」长期脱节的问题。它采用「Python 表达策略逻辑 + Rust 原生回测内核」的混合架构，按已登记的 Backtrader 语义逐项对照，在下文固定多资产回测样本中取得 **110x+ 的性能提升**，将大规模策略验证从小时级压缩至秒级，为指数增强与机器学习策略提供真正可迭代的研究效率。
 

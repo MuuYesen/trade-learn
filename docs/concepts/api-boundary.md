@@ -31,6 +31,12 @@ import tradelearn.engine as bt
 commission = bt.CNAStockCommission()
 ```
 
+## 运行元数据
+
+| 公开入口 | 契约 |
+|---|---|
+| `tradelearn.engine.Strategy.params`、`tradelearn.lite.Strategy` 类属性 `benchmark` | [可选基准声明与启动事件](../guides/strategy-observers.md#benchmark-declaration) |
+
 ## 参考数据、归因与订单意图
 
 | 公开入口 | 契约 |

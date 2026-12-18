@@ -59,6 +59,35 @@ class TimingTests(unittest.TestCase):
                 if notify:notify(self,order)
         gateway=NS(lookup_order=lambda cid:None,submit=lambda request,**kw:None)
         broker=NautilusBroker(gateway);r=StrategyRuntime(S,feeds={'BTC':'tick'},broker=broker);r.start();return r,broker
+    def test_start_observation_records_the_bound_benchmark(self):
+        config = self.config
+        missing = object()
+        for default, parameters, expected in (
+            ("000300.SH", {}, "000300.SH"),
+            ("000300.SH", {"benchmark": "buy_hold"}, "buy_hold"),
+            (None, {}, missing),
+            ({"symbol": "SPX"}, {}, missing),
+        ):
+            with self.subTest(default=default, parameters=parameters):
+                class Probe(TradeLogStrategy):
+                    monitor_config = config
+                    params = (("benchmark", default),)
+
+                starts = []
+                runtime = StrategyRuntime(Probe, feeds={"ABC": "bar"}, parameters=parameters)
+                runtime.add_observer(starts.append, events={"lifecycle.start"}, phases=("after",))
+                self.rec.rows.clear()
+                runtime.start()
+                runtime.start()
+                runtime.stop()
+                self.assertEqual(len(starts), 1)
+                declared = starts[0].details.get("run_context", {})
+                self.assertEqual(declared.get("benchmark", missing), expected)
+                [start] = [row for row in self.rec.rows if row["fields"].get("event") == "lifecycle.start"]
+                self.assertEqual(start["kind"], "lifecycle")
+                self.assertEqual(start["fields"]["phase"], "after")
+                self.assertEqual(start["fields"]["run_context"].get("benchmark", missing), expected)
+
     def timing(self,stage=None):
         rows=[r for r in self.rec.rows if r['fields'].get('context_type')=='tradelearn_timing']
         return rows if stage is None else [r for r in rows if r['fields']['stage']==stage]

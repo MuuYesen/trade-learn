@@ -432,6 +432,10 @@ def invoke_callback(strategy, callback_name, *args, **kwargs):
     name = _CALLBACK_NAMES.get(callback_name, "business." + callback_name)
     clock = capture_observation_clock(strategy, name)
     details = {"args": args, "kwargs": kwargs}
+    if callback_name == "start":
+        run_context = getattr(getattr(strategy, "_runtime", None), "_run_context", None)
+        if run_context:
+            details["run_context"] = run_context
     runtime_context = getattr(strategy, "runtime_context", None)
     if runtime_context is not None:
         details["runtime_context"] = runtime_context
