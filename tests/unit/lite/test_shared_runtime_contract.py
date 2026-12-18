@@ -123,3 +123,23 @@ def test_contingent_bracket_exits_do_not_cancel_entry_target_intent():
                 self.entry=self.buy(size=5,sl=8,tp=15)
                 assert self.target_weights({'Asset':.05})==[]
     tl.Backtest(bars(),S,cash=1000).run()
+
+
+def test_lite_benchmark_is_captured_from_bound_parameters_at_start():
+    from tradelearn.backtest.event_runtime import StrategyRuntime
+    from tradelearn.lite import Strategy
+
+    class Probe(Strategy):
+        benchmark = '000300.SH'
+
+        def start(self):
+            self.benchmark = 'SPX'
+
+    runtime = StrategyRuntime(Probe, feeds={'ABC': 'bar'}, parameters={'benchmark': '^GSPC'})
+    observed = []
+    runtime.add_observer(observed.append, events={'lifecycle.start'}, phases=('after',))
+    runtime.start()
+    runtime.stop()
+
+    start, = observed
+    assert start.details['run_context'] == {'benchmark': '^GSPC'}
