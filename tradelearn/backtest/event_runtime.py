@@ -9,6 +9,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Mapping
 import math
+import re
 import warnings
 from dataclasses import dataclass
 from threading import get_ident
@@ -1173,6 +1174,13 @@ class StrategyRuntime:
             component_start = self.__dict__.pop("_component_start_callback", None)
             if callable(component_start):
                 self.invoke_component(component_start)
+            strategy = self.strategy
+            params = inspect.getattr_static(strategy, "p", None)
+            benchmark = inspect.getattr_static(params, "benchmark", inspect.getattr_static(strategy, "benchmark", None))
+            self._run_context = {}
+            if (isinstance(benchmark, str) and len(benchmark) <= 32
+                    and re.fullmatch(r"(?:buy_hold|\^?[A-Z0-9][A-Z0-9._^-]*)", benchmark)):
+                self._run_context["benchmark"] = benchmark
             self._invoke("start")
             after_start=self.__dict__.pop('_component_after_start_callback',None)
             if callable(after_start):self.invoke_component(after_start)

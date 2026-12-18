@@ -57,6 +57,13 @@ run/environment/业务身份由外部显式context绑定；缺失保持缺失，
 
 快照不暴露可写Strategy、Order、原生行情对象。内置提取现有字段及slots/扩展类型的受控只读属性，保留原raw/precision等源值，不猜单位、不换汇、不补零。对象可实现同步`__strategy_snapshot__() -> Mapping`显式提供domain字段，结果仍被递归冻结；不能返回可写原对象。无法完整快照或超过嵌套预算会形成可见诊断，不以半份隐式记录冒充完整证据。外部SDK负责最终wire映射、字段资格与缺失NA语义。
 
+<a id="benchmark-declaration"></a>
+## 基准声明
+
+Engine 策略可声明 `params = (("benchmark", "000300.SH"),)`，调用方可通过 `cerebro.addstrategy(MyStrategy, benchmark="buy_hold")` 覆盖。Lite 策略使用类属性，例如 `benchmark = "000300.SH"`。指数代码最多 32 个字符，可以 `^` 开头，随后以大写字母或数字开始，其余字符可使用大写字母、数字和 `._^-`。也可填写 `buy_hold`，表示买入持有。缺失或格式无效时省略该字段。
+
+Runtime 在调用 `start()` 前捕获已绑定值，观察器从 `lifecycle.start` 的 `details.run_context.benchmark` 读取只读快照。启用 `leafquant_monitor` 时，成功启动事件沿既有 `lifecycle` 记录的 `fields.run_context.benchmark` 持久化。该字段仅声明基准，收益计算仍需合格的价格证据。
+
 ## 只读与错误策略
 
 观察器及error handler必须同步；async函数注册拒绝，返回awaitable也记为错误，不创建事件loop或等待网络。SDK可以同步完成其本地durable接收，再由自己的发送器异步传输；通用observer层不实现这条链；包内可选日志组件负责自己的持久接收与异步发送。
