@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 
-def brinson_daily(
+def _brinson_effects(
     portfolio_weights,
     benchmark_weights,
     portfolio_group_returns,
@@ -14,17 +14,14 @@ def brinson_daily(
     portfolio_return,
     benchmark_return,
 ):
-    """Compute daily Brinson–Fachler effects for aligned groups including cash.
-
-    Group returns must reconcile to the supplied daily total returns. Inputs
-    may be positional vectors or Series with the same unique group index.
-    """
+    """Validate group inputs and return Brinson–Fachler effect vectors and the group index."""
     vectors = (
         portfolio_weights,
         benchmark_weights,
         portfolio_group_returns,
         benchmark_group_returns,
     )
+    index = None
     if any(isinstance(vector, pd.Series) for vector in vectors):
         index = next(vector.index for vector in vectors if isinstance(vector, pd.Series))
         if not index.is_unique or not all(
@@ -43,11 +40,53 @@ def brinson_daily(
         raise ValueError("group weights must include cash and sum to one")
     if not np.allclose([wp @ rp, wb @ rb], [portfolio_return, benchmark_return], rtol=0, atol=1e-6):
         raise ValueError("group returns do not reconcile to portfolio and benchmark")
-    return {
-        "allocation": float((wp - wb) @ (rb - benchmark_return)),
-        "selection": float(wb @ (rp - rb)),
-        "interaction": float((wp - wb) @ (rp - rb)),
+    effects = {
+        "allocation": (wp - wb) * (rb - benchmark_return),
+        "selection": wb * (rp - rb),
+        "interaction": (wp - wb) * (rp - rb),
     }
+    return effects, index
+
+
+def brinson_daily(
+    portfolio_weights,
+    benchmark_weights,
+    portfolio_group_returns,
+    benchmark_group_returns,
+    portfolio_return,
+    benchmark_return,
+):
+    """Compute daily Brinson–Fachler effects for aligned groups including cash.
+
+    Group returns must reconcile to the supplied daily total returns. Inputs
+    may be positional vectors or Series with the same unique group index.
+    """
+    effects, _ = _brinson_effects(
+        portfolio_weights, benchmark_weights, portfolio_group_returns,
+        benchmark_group_returns, portfolio_return, benchmark_return,
+    )
+    return {name: float(values.sum()) for name, values in effects.items()}
+
+
+def brinson_daily_by_group(
+    portfolio_weights,
+    benchmark_weights,
+    portfolio_group_returns,
+    benchmark_group_returns,
+    portfolio_return,
+    benchmark_return,
+):
+    """Compute daily Brinson–Fachler effects for each group.
+
+    The allocation, selection, and interaction columns sum to the totals from
+    :func:`brinson_daily`. Series inputs retain their group labels as the index.
+    Other inputs use a positional index.
+    """
+    effects, index = _brinson_effects(
+        portfolio_weights, benchmark_weights, portfolio_group_returns,
+        benchmark_group_returns, portfolio_return, benchmark_return,
+    )
+    return pd.DataFrame(effects, index=index)
 
 
 def carino_coefficient(portfolio_return, benchmark_return):

@@ -42,7 +42,7 @@ commission = bt.CNAStockCommission()
 | 公开入口 | 契约 |
 |---|---|
 | `tradelearn.data` 的 `ReferenceDataProvider`、`reference_data_provider`、`UnsupportedReferenceMarketError` | [市场参考数据](../guides/data.md#market-reference-data) |
-| `tradelearn.metrics` 的 `brinson_daily`、`carino_coefficient`、`carino_link` | [单日与区间归因](../guides/factor.md#daily-attribution) |
+| `tradelearn.metrics` 的 `brinson_daily`、`brinson_daily_by_group`、`carino_coefficient`、`carino_link` | [单日与区间归因](../guides/factor.md#daily-attribution) |
 | `tradelearn.factor` 的 `estimate_market_model`、`InsufficientObservations`、`estimate_style_exposures`、`estimate_style_factor_returns`、`estimate_style_model` | [市场及风格估计](../guides/factor.md#style-estimation) |
 | `tradelearn.strategy_logging.order_replacement` | [已有订单的意图关联上下文](../guides/strategy-observers.md#order-purpose) |
 
