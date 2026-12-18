@@ -16,7 +16,6 @@ from tradelearn.core.logging import get_logger
 from tradelearn.data.bars import Frequency, _utc_timestamp, normalize_bars
 from tradelearn.utils.console import smart_tqdm as tqdm
 
-
 LOGGER = get_logger("data.providers")
 
 TDX_PERIOD: dict[str, str] = {
