@@ -185,6 +185,7 @@ class TushareProvider:
             raise ValueError("Invalid Tushare date") from None
 
     def _reference_dates(self, start, end):
+        """Validate an ordered historical range and start the call deadline."""
         self._deadline = time.monotonic() + 20.0
         start_date, end_date = self._date(start), self._date(end)
         today = pd.Timestamp.now(tz="Asia/Shanghai").tz_localize(None).normalize()
@@ -194,12 +195,14 @@ class TushareProvider:
 
     @staticmethod
     def _index_symbol(symbol):
+        """Normalize and validate a six-digit index code with source suffix."""
         value = str(symbol).strip().upper()
         if not re.fullmatch(r"\d{6}\.[A-Z]{2,8}", value):
             raise ValueError("Tushare index code requires six digits and a source suffix")
         return value
 
     def _reference_daily(self, api, symbol, start, end, fields):
+        """Fetch paged daily reference rows for one validated symbol."""
         start, end = self._reference_dates(start, end)
         params = dict(ts_code=symbol, start_date=start.strftime("%Y%m%d"),
                       end_date=end.strftime("%Y%m%d"))

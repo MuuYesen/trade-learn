@@ -8,12 +8,15 @@ import pandas as pd
 
 
 class InsufficientObservations(ValueError):
+    """Raised when too few observations exist for a requested estimate."""
+
     def __init__(self, counts):
         self.counts = counts
         super().__init__("insufficient asset observations: " + json.dumps(counts, sort_keys=True))
 
 
 def _series_dates(value, name):
+    """Return a copy of ``value`` indexed by validated datetimes."""
     result = value.copy()
     dates = pd.to_datetime(result.index, errors="raise")
     if dates.hasnans or dates.tz is not None:
