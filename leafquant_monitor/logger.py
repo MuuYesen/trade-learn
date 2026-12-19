@@ -146,6 +146,23 @@ EVENT_FIELDS = ('client_order_id', 'venue_order_id', 'trade_id', 'instrument_id'
                 'voided_qty', 'commission_voided', 'correction_id', 'is_reopened', 'info')
 
 
+# Record kinds whose readers treat a missing key like a null value (audited 2026-12-19). Absent == unknown,
+# so these kinds do not write null-valued keys. Kinds with exact key sets or hashes (order_context,
+# account_observation native_info) are deliberately not listed.
+OMIT_NULL_KINDS = frozenset({
+    'order_initialized', 'order_submitted', 'order_accepted', 'order_updated', 'order_filled', 'order_canceled',
+    'order_rejected', 'order_denied', 'order_fill_voided', 'position_opened', 'position_changed',
+    'position_closed', 'bar_observation'})
+
+
+def _without_nulls(value):
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_without_nulls(v) for v in value]
+    return value
+
+
 class TradeLogger:
     def __init__(self, settings, *, recorder=None, sender_factory=None):
         if sender_factory is not None and (not callable(sender_factory) or settings.sender_config is None):
@@ -305,6 +322,8 @@ class TradeLogger:
         source_fields = dict(fields)
         info_present = (kind == 'account_observation' and source_fields.get('scope') in ('framework_account_event','framework_cache') and 'native_info' in source_fields)
         native_info = source_fields.pop('native_info') if info_present else None
+        if kind in OMIT_NULL_KINDS:
+            source_fields = _without_nulls(source_fields)
         encoded_fields = public_value(source_fields)
         if info_present:encoded_fields['native_info'] = native_info_value(native_info)
         fact = dict(schema_version=1, source=self.settings.source, strategy_id=self.settings.strategy_id,
@@ -405,7 +424,7 @@ class TradeLogger:
                     # second fill. Carry its immutable public execution fields.
                     for name in ('quantity', 'price', 'side', 'currency', 'client_order_id',
                                  'venue_order_id', 'instrument_id'):
-                        original = previous['fields'][name]
+                        original = previous['fields'].get(name)
                         if fields.get(name) is not None and fields[name] != original:
                             raise ValueError('fill void identity conflicts with original execution')
                         fields[name] = original
@@ -416,7 +435,7 @@ class TradeLogger:
                     old_venue, new_venue = previous['fields'].get('venue_order_id'), fields.get('venue_order_id')
                     if old_venue is not None and new_venue is not None and old_venue != new_venue:
                         raise ValueError('execution venue order identity changed')
-                    fields['correction_kind'] = ('price_restatement' if fields['price'] != previous['fields']['price']
+                    fields['correction_kind'] = ('price_restatement' if fields.get('price') != previous['fields'].get('price')
                                                  else 'fee_revision')
             elif replay is None and previous:
                 for name in ('revision', 'correction_of', 'correction_kind'):

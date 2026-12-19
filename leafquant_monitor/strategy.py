@@ -410,6 +410,15 @@ class TradeLogStrategy(Strategy):
             raise ValueError('bar source cannot be rebound during a run')
         self._monitor_bar_sources[key]=profile
 
+    def _bar_metadata_once(self, *, fields_key, metadata):
+        """Instrument metadata is a per-run fact: written with the first bar of an instrument (and when it
+        changes); later bars omit it. Readers resolve it as "the latest metadata of the same run"."""
+        sent = self.__dict__.setdefault('_bar_metadata_sent', {})
+        if sent.get(fields_key) == metadata:
+            return None
+        sent[fields_key] = metadata
+        return metadata
+
     def _cache_bar(self, bar):
         from types import SimpleNamespace
         self._cache_market('bar', SimpleNamespace(instrument_id=bar.bar_type.instrument_id,ts_event=bar.ts_event))
@@ -436,7 +445,7 @@ class TradeLogStrategy(Strategy):
             instrument_id=str(bar.bar_type.instrument_id),bar_type=str(bar.bar_type),
             aggregation_source=public_value(bar.bar_type.aggregation_source),closed=closed,
             closure_status=status,closure_source=source,close_ts_ns=close_ns,interval_complete=None,
-            source_revision=None,revision_source=None,instrument_metadata=metadata,
+            source_revision=None,revision_source=None,instrument_metadata=self._bar_metadata_once(fields_key=str(bar.bar_type.instrument_id),metadata=metadata),
             price_currency=profile['price_currency'] if profile else (metadata or {}).get('quote_currency'),
             quantity_unit=profile['quantity_unit'] if profile else None)
         self.logger.record('bar_observation',fields,source_ts_ns=bar.ts_event)
