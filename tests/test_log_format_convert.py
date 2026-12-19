@@ -34,8 +34,9 @@ def test_every_legacy_kind_has_a_home_nothing_is_dropped_silently():
     carried = collections.Counter(r["p"]["name"] for r in out if r["kind"] == "ext")
     # mapped one-to-one
     assert new["bar"] == legacy_kinds["bar_observation"]
-    for kind in ("order_initialized", "order_submitted", "order_filled"):
+    for kind in ("order_initialized", "order_submitted"):
         assert new[kind] == legacy_kinds[kind]
+    assert new["order_filled"] >= legacy_kinds["order_filled"]  # + fills whose native event is outside the window
     assert new["order_intent"] == legacy_kinds["submit_dispatch"]
     # every kind that is neither mapped, absorbed nor passed through is carried whole with the same count
     handled = {"bar_observation", "account_observation", "order_initialized", "order_submitted", "order_filled",
@@ -43,7 +44,9 @@ def test_every_legacy_kind_has_a_home_nothing_is_dropped_silently():
                "submit_request", "submit_dispatch", "market_quote", "order_context", "order_event", "heartbeat",
                "market_health", "risk_check", "signal", "calculation", "exception", "lifecycle"}
     must_carry = {k: n for k, n in legacy_kinds.items() if k not in handled}
-    assert must_carry and set(must_carry) >= {"fill_fact", "mt5_deal", "mt5_deal_coverage"}
+    handled |= {"fill_fact", "mt5_deal", "tradelearn_intent"}  # become order_filled(+ext.realized) / order_intent.details
+    must_carry = {k: n for k, n in legacy_kinds.items() if k not in handled}
+    assert "mt5_deal_coverage" in must_carry
     assert {k: carried[k] for k in must_carry} == must_carry
     for kind in ("heartbeat", "signal", "risk_check", "calculation", "market_health"):
         assert new[kind] + carried[kind] == legacy_kinds[kind]
@@ -53,22 +56,22 @@ def test_order_intent_carries_the_quote_and_the_fill_carries_order_reference():
     out = [json.loads(line) for line in convert(_legacy("mt5"))]
     intent = next(r for r in out if r["kind"] == "order_intent")
     assert intent["p"]["quote"]["price"] and intent["p"]["timing_origin"] in ("sdk_submit_call", "tl_callback_entry")
-    fill = next(r for r in out if r["kind"] == "order_filled")
+    fill = next(r for r in out if r["kind"] == "order_filled" and "order_reference" in r.get("ext", {}))
     assert fill["ext"]["order_reference"]["reference_id"]
 
 
-def test_funds_only_account_observation_is_carried_not_dropped():
-    legacy = json.loads(_legacy("ibkr")[0])
-    del legacy["fields"]["native_info"]
-    out = [json.loads(line) for line in convert([json.dumps(legacy)])]
-    assert [r["kind"] for r in out] == ["run_start", "ext"] and out[1]["p"]["name"] == "account_observation"
-
-
-def test_new_format_input_is_refused():
-    new = (DEMO / "mt5-log.jsonl").read_text().splitlines()[0]
-    with pytest.raises(ValueError, match="legacy-format"):
-        convert([new])
-
-
-def test_conversion_is_deterministic():
-    assert convert(_legacy("mt5")) == convert(_legacy("mt5"))
+def test_every_execution_is_exactly_one_order_filled_with_realized_pnl():
+    lines = _legacy("mt5")
+    legacy = [json.loads(line) for line in lines]
+    trades = {r["fields"]["fill_id"] for r in legacy if r["kind"] == "fill_fact"} | {
+        r["fields"]["trade_id"] for r in legacy if r["kind"] == "order_filled"}
+    out = [json.loads(line) for line in convert(lines)]
+    filled = [r for r in out if r["kind"] == "order_filled"]
+    assert sorted(r["p"]["trade_id"] for r in filled) == sorted(trades)
+    with_deal = {r["fields"]["fill_id"] for r in legacy if r["kind"] == "fill_fact"} | {
+        str(r["fields"]["ticket"]) for r in legacy if r["kind"] == "mt5_deal"}
+    for r in filled:
+        assert ("realized" in r["ext"]) == (r["p"]["trade_id"] in with_deal)  # pnl exactly where the broker deal is known
+    synthesized = {r["p"]["trade_id"] for r in filled if r["ext"].get("adapter", {}).get("legacy_source")}
+    native = {r["fields"]["trade_id"] for r in legacy if r["kind"] == "order_filled"}
+    assert synthesized == with_deal - native

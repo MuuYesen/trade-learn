@@ -57,7 +57,7 @@ def order_event_payload(event_dict, extra=None):
     return payload
 
 
-def order_intent_payload(request, dispatch, *, decision=None, reference=None, intent=None):
+def order_intent_payload(request, dispatch, *, decision=None, reference=None, intent=None, details=None):
     """One record per order: the strategy's decision/submit clocks, the quote it consumed and its purpose."""
     cid = request['client_order_id']
     # ``decision`` is the strategy decision entry clock (legacy tl_submit_entry); without one (SDK-origin sources) the
@@ -80,6 +80,8 @@ def order_intent_payload(request, dispatch, *, decision=None, reference=None, in
         out['reference_id'] = reference.get('reference_id')
     if request.get('causal_market') is not None and 'causal_market' not in out:
         out['causal_market'] = request['causal_market']
+    if details:
+        out['details'] = details
     if intent:
         for key in ('purpose', 'target', 'pre_position'):
             if intent.get(key) is not None:

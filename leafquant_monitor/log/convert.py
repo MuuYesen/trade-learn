@@ -59,12 +59,71 @@ def _event_body(kind, f):
     return body
 
 
+def _plain(value):
+    return format(value, 'f') if not isinstance(value, str) else value
+
+
+def _realized_from_fill_fact(f):
+    out = {'status': f.get('pnl_status') or 'unknown', 'position_effect': f.get('position_effect') or 'OPEN'}
+    if f.get('realized_pnl') is not None:
+        out.update(amount=f['realized_pnl'], ccy=f.get('pnl_ccy') or f.get('quote_ccy'))
+    for key in ('fee_gross_paid', 'fee_gross_rebate'):
+        if f.get(key) is not None:
+            out[key] = f[key]
+    if out['status'] == 'complete' and 'amount' not in out:
+        out['status'] = 'unknown'
+    return out
+
+
+def _realized_from_deal(f):
+    """Native MT5 deal: net = profit + swap + commission + fee (native sign: negative = charged)."""
+    from decimal import Decimal, localcontext
+    with localcontext() as context:
+        context.prec = 1200
+        commission, fee = Decimal(f['commission']), Decimal(f['fee'])
+        paid = max(Decimal(0), -commission) + max(Decimal(0), -fee)
+        rebate = max(Decimal(0), commission) + max(Decimal(0), fee)
+        close = f['entry'] == 1
+        out = {'status': 'complete' if close else 'not_applicable', 'position_effect': 'CLOSE' if close else 'OPEN',
+               'fee_gross_paid': format(paid, 'f'), 'fee_gross_rebate': format(rebate, 'f')}
+        if close:
+            net = Decimal(f['profit']) + Decimal(f['swap']) + commission + fee
+            out.update(amount=format(net, 'f'), ccy=f.get('currency') or 'USD', gross_profit=format(Decimal(f['profit']), 'f'),
+                       swap=format(Decimal(f['swap']), 'f'))
+    return out
+
+
 class _Run:
     def __init__(self, record):
         self.run = record['run_id']
         self.seq = 0
         self.record = record
         self.requests, self.references, self.decisions, self.quotes, self.started = {}, {}, {}, {}, False
+        self.reference_records, self.used_references = {}, set()
+        self.details, self.detail_records, self.used_details = {}, {}, set()
+
+
+def _synthesize_fill(state, record, kind, f, trade, extra, attempt):
+    """A native execution without a native order_filled that day: a standard order_filled (Nautilus shape); the source
+    legacy record is named in ext.adapter.legacy_source for audit only."""
+    obs, ts = record['observed_ts_ns'], record.get('source_ts_ns')
+    if kind == 'fill_fact':
+        body = {'type': 'OrderFilled', 'instrument_id': f['instrument'], 'client_order_id': f['client_order_id'],
+                'venue_order_id': f.get('venue_order_id'), 'account_id': f['account_id'], 'trade_id': trade,
+                'order_side': f['side'], 'last_qty': f['qty'], 'last_px': f['price'], 'currency': f['quote_ccy'],
+                'ts_event': f['event_ts_ns'], 'ts_init': f['recorded_ns'], 'event_id': 'legacy:' + record['record_id']}
+        if f.get('fee') is not None:
+            body['commission'] = f"{f['fee']} {f.get('fee_ccy') or f['quote_ccy']}"
+    else:
+        body = {'type': 'OrderFilled', 'instrument_id': f['symbol'] + '.MT5', 'venue_order_id': str(f['order']),
+                'client_order_id': 'unknown:' + str(f['order']), 'account_id': record['account_id'], 'trade_id': trade,
+                'order_side': 'BUY' if f['type'] == 0 else 'SELL', 'last_qty': f['volume'], 'last_px': f['price'],
+                'currency': f.get('currency') or 'USD', 'position_id': str(f['position_id']),
+                'ts_event': ts, 'ts_init': obs, 'event_id': 'legacy:' + record['record_id']}
+    ext = {'adapter': {'legacy_source': kind}}
+    if extra:
+        ext['realized'] = extra
+    attempt(state, record, 'order_filled', obs, body, ts=ts, mono=record.get('observed_mono_ns'), ext=ext)
 
 
 def convert(lines):
@@ -73,6 +132,18 @@ def convert(lines):
         if not _is_legacy(record):
             raise ValueError('convert() takes legacy-format records only')
     native = {(r['fields'].get('client_order_id'), r['kind']) for r in records if r['kind'] in NAUTILUS}
+    native_trades = {r['fields'].get('trade_id') for r in records if r['kind'] == 'order_filled' and r['fields'].get('trade_id')}
+    realized = {}   # trade id -> ext.realized, from the legacy fill_fact (preferred) or native mt5_deal
+    deals = {}
+    for r in records:
+        f = r.get('fields', {})
+        if r['kind'] == 'fill_fact':
+            realized[f['fill_id']] = _realized_from_fill_fact(f)
+        elif r['kind'] == 'mt5_deal':
+            deals[str(f['ticket'])] = f
+    for ticket, f in deals.items():
+        realized.setdefault(ticket, _realized_from_deal(f))
+    fill_fact_trades = {r['fields']['fill_id'] for r in records if r['kind'] == 'fill_fact'}
     out, runs = [], {}
 
     def emit(state, kind, obs, payload, **kw):
@@ -98,8 +169,14 @@ def convert(lines):
         if slot is None:
             return
         reference = state.references.get(cid)
+        details = state.details.get(cid)
+        if details is not None:
+            state.used_details.add(cid)
+        if reference is not None:
+            state.used_references.add(cid)
         quote = state.quotes.get(cid)
-        payload = order_intent_payload(slot, dispatch, decision=state.decisions.pop(cid, None), reference=reference)
+        payload = order_intent_payload(slot, dispatch, decision=state.decisions.pop(cid, None), reference=reference,
+                                       details=details)
         if quote and 'quote' in payload:
             payload['quote'].update({k: quote[k] for k in ('bid_price', 'ask_price') if quote.get(k) is not None})
         elif quote:
@@ -107,11 +184,30 @@ def convert(lines):
         mono = dispatch.get('__mono') or slot.get('submit_mono_ns')
         emit(state, 'order_intent', dispatch.get('__obs') or slot.get('__obs'), payload, mono=mono)
 
+    contexts = {}   # run -> _Run-like holder of order contexts, collected up front (their order vs submit is not fixed)
+    for record in records:
+        kind, f = record['kind'], record.get('fields', {})
+        holder = contexts.setdefault(record['run_id'], _Run(record))
+        if kind == 'order_context' and f.get('context_type') == 'submit_reference':
+            holder.references[f['client_order_id']] = dict(f['reference'], reference_id=f.get('reference_id'))
+            holder.reference_records[f['client_order_id']] = record
+        elif kind == 'order_context' and f.get('stage') == 'tl_submit_entry':
+            holder.decisions[f['client_order_id']] = dict(
+                observed_mono_ns=record.get('observed_mono_ns'), observed_ts_ns=record['observed_ts_ns'],
+                market_callback_entry=f.get('market_callback_entry'), instrument_id=f.get('instrument_id'))
+        elif kind == 'order_context' and f.get('context_type') == 'tradelearn_intent':
+            details = f.get('details') or {}
+            cid = (details.get('order') or {}).get('client_oid') or (details.get('controls') or {}).get('client_oid')
+            if cid:
+                holder.details[cid] = details
+                holder.detail_records[cid] = record
+        elif kind == 'market_quote':
+            holder.quotes[f.get('client_order_id')] = f
     for record in records:
         kind, f = record['kind'], record.get('fields', {})
         state = runs.get(record['run_id'])
         if state is None:
-            state = runs[record['run_id']] = _Run(record)
+            state = runs[record['run_id']] = contexts[record['run_id']]
             emit(state, 'run_start', record['observed_ts_ns'], {
                 'source': record['source'], 'strategy_id': record['strategy_id'], 'account_id': record['account_id'],
                 'trade_learn': 'legacy-converted', 'nautilus': 'unknown', 'clock_domain': 'unknown',
@@ -128,6 +224,8 @@ def convert(lines):
             ext = {}
             if kind == 'order_filled' and f.get('order_reference'):
                 ext['order_reference'] = f['order_reference']
+            if kind == 'order_filled' and f.get('trade_id') in realized:
+                ext['realized'] = realized[f['trade_id']]
             legacy = {k: v for k, v in f.items() if k not in _EVENT_MAPPED and v is not None}
             if legacy:
                 ext['adapter'] = {'legacy_fields': legacy}
@@ -148,28 +246,45 @@ def convert(lines):
             # a generic event whose native counterpart exists is the same fact: not written twice
         elif kind == 'submit_request':
             state.requests[f['client_order_id']] = dict(f, submit_mono_ns=f.get('submit_mono_ns', mono), __obs=obs)
-        elif kind == 'order_context' and f.get('context_type') == 'submit_reference':
-            state.references[f['client_order_id']] = dict(f['reference'], reference_id=f.get('reference_id'))
-        elif kind == 'order_context' and f.get('stage') == 'tl_submit_entry':
-            state.decisions[f['client_order_id']] = dict(observed_mono_ns=mono, observed_ts_ns=obs,
-                                                         market_callback_entry=f.get('market_callback_entry'))
+        elif kind == 'order_context' and (f.get('context_type') == 'submit_reference' or f.get('stage') == 'tl_submit_entry'):
+            pass  # collected up front into the order_intent
         elif kind == 'order_context' and f.get('stage') == 'tl_order_notification_entry':
             ev = f.get('native_evidence') or {}
             attempt(state, record, 'order_notify', obs, {
                 'client_order_id': f['client_order_id'], 'instrument_id': f.get('instrument_id'),
                 'status': str(f['tl_status']) if f.get('tl_status') is not None else None,
                 'cumulative_filled_qty': f.get('tl_cumulative_filled_qty'), 'trade_ids': ev.get('trade_ids')}, mono=mono)
+        elif kind == 'order_context' and f.get('context_type') == 'tradelearn_intent':
+            details = f.get('details') or {}
+            if not ((details.get('order') or {}).get('client_oid') or (details.get('controls') or {}).get('client_oid')):
+                carry(state, record)
+        elif kind == 'order_context' and f.get('context_type') == 'opening_margin_estimate':
+            est = dict(f['estimate'])
+            est.pop('account_id', None)
+            body = {'client_order_id': est.pop('client_order_id'), 'fill_id': est.pop('fill_id'),
+                    'instrument_id': est.pop('instrument'), 'margin': est.pop('margin'), 'margin_ccy': est.pop('margin_ccy'),
+                    'method': est.pop('method'), 'calculated_at_ns': est.pop('calculated_at_ns')}
+            body.update({k: v for k, v in est.items() if k in ('venue_order_id', 'side', 'qty', 'qty_unit', 'price', 'quote_ccy', 'event_ts_ns')})
+            attempt(state, record, 'order_margin', obs, body, ts=ts, mono=mono)
         elif kind == 'order_context':
-            carry(state, record)  # tradelearn_intent and other contexts: carried whole
+            carry(state, record)  # other contexts: carried whole
         elif kind == 'market_quote':
-            state.quotes[f.get('client_order_id')] = f
+            pass  # collected up front into the order_intent quote
         elif kind == 'submit_dispatch':
             if f.get('client_order_id') in state.requests:
                 intent(state, f['client_order_id'], dict(f, __obs=obs, __mono=mono))
             else:
                 carry(state, record)
         elif kind == 'account_observation':
-            info = (f.get('native_info') or {}).get('observation_v2')
+            native_info = f.get('native_info') or {}
+            info = native_info.get('observation_v2')
+            if not info and isinstance(native_info.get('mt5_funds'), dict) and f.get('balances'):
+                # funds-only observation (before the account block existed): equity/margin/free map onto the
+                # account_snapshot rules; positions are unknown, so the snapshot is marked incomplete.
+                funds, balance = native_info['mt5_funds'], f['balances'][0]
+                info = {'account': {'currency': balance['currency'], 'equity': funds['equity'],
+                                    'margin_used': funds['margin'], 'available_margin': funds['margin_free']},
+                        'positions': [], 'positions_complete': False}
             if not info:
                 carry(state, record)
                 continue
@@ -214,10 +329,35 @@ def convert(lines):
             if kind == 'heartbeat':
                 payload = {}
             elif kind == 'lifecycle':
-                payload = {'phase': payload.get('state', 'unknown')}
+                payload = {k: v for k, v in dict(phase=payload.get('state', 'unknown'), event=payload.get('event'),
+                                                 symbol=payload.get('symbol')).items() if v is not None}
             attempt(state, record, kind, obs, payload, ts=ts, mono=mono)
+        elif kind in ('fill_fact', 'mt5_deal'):
+            trade = f['fill_id'] if kind == 'fill_fact' else str(f['ticket'])
+            if trade in native_trades or (kind == 'mt5_deal' and trade in fill_fact_trades):
+                continue  # the same execution is already a native order_filled (or a fill_fact synthesized below)
+            _synthesize_fill(state, record, kind, f, trade, realized.get(trade), attempt)
         else:
-            carry(state, record)  # fill_fact, mt5_deal, mt5_deal_coverage, account_flow_coverage, position_*, clock_calibration, ...
+            carry(state, record)  # mt5_deal_coverage, account_flow_coverage, position_*, clock_calibration, instrument_status
+    for state in runs.values():
+        # A TL decision entry (+ its submit reference) whose submit request/dispatch were not retained (daily input
+        # snapshots keep only the order contexts): still one order_intent; the Nautilus submit entry clock is then the
+        # decision clock itself (nothing later is known).
+        for cid, decision in list(state.decisions.items()):
+            reference = state.references.get(cid) or {}
+            instrument = decision.get('instrument_id') or reference.get('instrument_id')
+            if not instrument or not reference.get('side'):
+                continue
+            slot = {'client_order_id': cid, 'instrument_id': instrument, 'side': reference['side'],
+                    'submit_mono_ns': decision['observed_mono_ns'], '__obs': decision['observed_ts_ns']}
+            state.requests[cid] = slot
+            intent(state, cid, {'__obs': decision['observed_ts_ns'], '__mono': decision['observed_mono_ns']})
+        for cid, record in state.detail_records.items():
+            if cid not in state.used_details:
+                carry(state, record)  # intent details of an order that has no decision clock: kept whole
+        for cid, record in state.reference_records.items():
+            if cid not in state.used_references:
+                carry(state, record)  # a submit reference whose order has no decision clock: kept whole
     for state in runs.values():  # a request that never dispatched keeps its decision/submit clocks
         for cid, slot in list(state.requests.items()):
             intent(state, cid, {'__obs': slot.get('__obs'), '__mono': slot.get('submit_mono_ns')})

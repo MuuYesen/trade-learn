@@ -82,6 +82,10 @@ def _validate_payload(kind, payload):
             raise InvalidRecord(f"{kind}.{key}: must be one of {allowed}")
     if kind == "session_close" and "account" in payload:
         _check_type(payload["account"].get("ccy"), "str", "session_close.account.ccy")
+    if kind == "lifecycle" and payload["phase"] not in FORMAT["lifecycle_phases"]:
+        raise InvalidRecord(f"lifecycle.phase: must be one of {FORMAT['lifecycle_phases']}")
+    if kind == "lifecycle" and payload.get("state") not in (None, "engaged", "released"):
+        raise InvalidRecord("lifecycle.state: engaged or released")
     if kind == "broker_daily":
         for key in ("fills", "positions", "flows"):
             if type(payload["complete"].get(key)) is not bool:
@@ -128,6 +132,23 @@ def _parse(line):
         allowed = set(FORMAT["ext_keys"].get(obj["kind"], [])) | set(FORMAT["ext_keys"]["*"])
         if set(ext) - allowed:
             raise InvalidRecord(f"{obj['kind']}: ext keys {sorted(set(ext) - allowed)} not allowed")
+    realized = (ext or {}).get("realized")
+    if realized is not None:
+        spec = FORMAT["realized"]
+        if not isinstance(realized, dict):
+            raise InvalidRecord("ext.realized: expected obj")
+        for key, typ in spec["required"].items():
+            if key not in realized:
+                raise InvalidRecord(f"ext.realized.{key}: required")
+        for key, value in realized.items():
+            typ = spec["required"].get(key) or spec["optional"].get(key)
+            if typ is None:
+                raise InvalidRecord(f"ext.realized.{key}: unknown key")
+            _check_type(value, typ, f"ext.realized.{key}")
+            if key in spec["enum"] and value not in spec["enum"][key]:
+                raise InvalidRecord(f"ext.realized.{key}: must be one of {spec['enum'][key]}")
+        if realized["status"] == "complete" and ("amount" not in realized or "ccy" not in realized):
+            raise InvalidRecord("ext.realized: complete needs amount and ccy")
     if obj["kind"] == "broker_daily":
         for flow in (ext or {}).get("broker_flows", []):
             if (not isinstance(flow, dict) or flow.get("kind") not in FORMAT["broker_flow_kinds"]

@@ -203,10 +203,11 @@
         "price": "dec",
         "causal_market": "obj",
         "decision_ts_ns": "ns",
-        "nautilus_api_entry_utc_ns": "ns"
+        "nautilus_api_entry_utc_ns": "ns",
+        "details": "obj"
       },
       "extra": "deny",
-      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：旧格式 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns；decision_mono_ns/decision_ts_ns 必须取策略决策入口观测时钟（旧格式 tl_submit_entry；无 TL 入口的 SDK 来源取 SDK 提交入口并写 timing_origin=sdk_submit_call），submit_mono_ns/nautilus_api_entry_utc_ns 取 Nautilus 公开提交入口；tl_status 属 order_notify；quote=提交时消费的报价（提交时参考价指标读它）；timing_origin 必填",
+      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：旧格式 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns；decision_mono_ns/decision_ts_ns 必须取策略决策入口观测时钟（旧格式 tl_submit_entry；无 TL 入口的 SDK 来源取 SDK 提交入口并写 timing_origin=sdk_submit_call），submit_mono_ns/nautilus_api_entry_utc_ns 取 Nautilus 公开提交入口；tl_status 属 order_notify；quote=提交时消费的报价（提交时参考价指标读它）；timing_origin 必填；details=策略/TL 下单意图事件的原始细节（purpose、target_position、controls 等），逐字保留，读方按需取（旧格式 order_context tradelearn_intent.details）",
       "enum": {
         "timing_origin": [
           "tl_callback_entry",
@@ -298,7 +299,12 @@
       "required": {
         "phase": "str"
       },
-      "extra": "allow"
+      "extra": "allow",
+      "optional": {
+        "state": "str",
+        "reason": "str"
+      },
+      "doc": "phase 取值见 lifecycle_phases：started|resumed|stopped|reset|disposed（策略日志层）、start|stop|closed（TradeLearn 生命周期事件，可带 event/symbol）、startup_flatten（运行时执行启动清仓）、fatal_stop（安全闩；state=engaged|released，reason 可选）；startup_flatten/fatal_stop 写入端随 0.5.3（B1 权益跳变事件需要）"
     },
     "ext": {
       "required": {
@@ -338,6 +344,28 @@
       },
       "extra": "deny",
       "doc": "券商日结（规范 #broker-daily-20261219）：window{from_ns,to_ns}；fills=FillReport.to_dict 列表；positions=PositionStatusReport.to_dict 列表；account=AccountState.to_dict；complete{fills,positions,flows}；资金流水放 ext.broker_flows[{id,at_ns,kind,amount,ccy,native_type}]，kind 封闭集合见 broker_flow_kinds。写入端随 0.5.3，格式文件先行预留。"
+    },
+    "order_margin": {
+      "required": {
+        "client_order_id": "str",
+        "fill_id": "str",
+        "instrument_id": "str",
+        "margin": "dec",
+        "margin_ccy": "str",
+        "method": "str",
+        "calculated_at_ns": "ns"
+      },
+      "optional": {
+        "venue_order_id": "str",
+        "side": "str",
+        "qty": "dec",
+        "qty_unit": "str",
+        "price": "dec",
+        "quote_ccy": "str",
+        "event_ts_ns": "ns"
+      },
+      "extra": "deny",
+      "doc": "开仓保证金估计（旧格式 order_context opening_margin_estimate.estimate，去掉身份键 account_id）：按成交 fill_id 关联；估计在成交之后产生"
     }
   },
   "ext_keys": {
@@ -348,7 +376,8 @@
     ],
     "order_filled": [
       "adapter",
-      "order_reference"
+      "order_reference",
+      "realized"
     ],
     "*": [
       "adapter"
@@ -374,5 +403,43 @@
     "correction",
     "bonus",
     "unclassified"
+  ],
+  "realized": {
+    "doc": "order_filled.ext.realized：成交的已实现盈亏与费用拆分（券商中立）。status=complete|not_applicable|unknown；position_effect=OPEN|CLOSE；amount/ccy=净已实现盈亏（status=complete 时必有）；gross_profit、swap 可选；fee_gross_paid/fee_gross_rebate 为非负的支付/返还拆分，commission=fee_gross_paid−fee_gross_rebate。适配器无此事实时不写。",
+    "required": {
+      "status": "str",
+      "position_effect": "str"
+    },
+    "optional": {
+      "amount": "dec",
+      "ccy": "str",
+      "gross_profit": "dec",
+      "swap": "dec",
+      "fee_gross_paid": "dec",
+      "fee_gross_rebate": "dec"
+    },
+    "enum": {
+      "status": [
+        "complete",
+        "not_applicable",
+        "unknown"
+      ],
+      "position_effect": [
+        "OPEN",
+        "CLOSE"
+      ]
+    }
+  },
+  "lifecycle_phases": [
+    "started",
+    "resumed",
+    "stopped",
+    "reset",
+    "disposed",
+    "start",
+    "stop",
+    "closed",
+    "startup_flatten",
+    "fatal_stop"
   ]
 }
