@@ -61,7 +61,8 @@
         "benchmark": "obj",
         "instruments": "list",
         "tenant": "str",
-        "segment": "int"
+        "segment": "int",
+        "volume_available": "bool"
       },
       "extra": "deny",
       "doc": "每个轮转段开头及进程重启后的首段重写；同一 run 内身份键必须与首次一致；解码器取段内最近的 run_start"
@@ -206,10 +207,11 @@
         "price": "dec",
         "causal_market": "obj",
         "decision_ts_ns": "ns",
-        "timing_origin": "str"
+        "timing_origin": "str",
+        "nautilus_api_entry_utc_ns": "ns"
       },
       "extra": "deny",
-      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：v1 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns"
+      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：v1 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns；decision_mono_ns/decision_ts_ns 必须取策略决策入口观测时钟（v1 tl_submit_entry；无 TL 入口的 SDK 来源取 SDK 提交入口并写 timing_origin=sdk_submit_call），submit_mono_ns/nautilus_api_entry_utc_ns 取 Nautilus 公开提交入口；tl_status 属 order_notify；quote=提交时消费的报价（提交时参考价指标读它）"
     },
     "account_state": {
       "nautilus": "AccountState",
@@ -261,14 +263,15 @@
         "o": "dec",
         "h": "dec",
         "l": "dec",
-        "c": "dec"
+        "c": "dec",
+        "v": "dec"
       },
       "optional": {
-        "v": "dec",
         "closed": "bool",
         "c_ts": "ns"
       },
-      "extra": "deny"
+      "extra": "deny",
+      "doc": "v 恒写；无成交量数据源写 \"0\" 并在 run_start.volume_available=false 声明"
     },
     "heartbeat": {
       "required": {},
@@ -351,10 +354,12 @@
       "positions"
     ],
     "order_filled": [
-      "adapter"
+      "adapter",
+      "order_reference"
     ],
     "*": [
       "adapter"
-    ]
+    ],
+    "doc": "order_filled.ext.order_reference={instrument_id,side,price,price_currency,quantity_unit,source_ts_ns,source_reference,reference_id,reference_revision}：成交时刻的下单参考价，滑点/参考价读方使用（v1 order_filled.order_reference）；position_report.ext.positions 每品种含 avg_price；订单事件的 trace_id、phase、clock_domain、instrument_metadata 在 v2 不写（读方 12-19 核对：均被语义哈希排除、无人使用）"
   }
 }

@@ -32,7 +32,8 @@ def _event_body(kind, f):
 
 def convert(lines):
     out, seq, run, started = [], 0, None, False
-    pending = {}   # cid -> dict(request, dispatch, reference)
+    pending = {}
+    decisions = {}   # cid -> dict(request, dispatch, reference)
     def emit(kind, obs, payload, **kw):
         nonlocal seq
         seq += 1
@@ -46,18 +47,25 @@ def convert(lines):
             started = True
             emit('run_start', r['observed_ts_ns'], {
                 'source': r['source'], 'strategy_id': r['strategy_id'], 'account_id': r['account_id'],
-                'trade_learn': '0.5.2', 'nautilus': '2.0.0rc7', 'clock_domain': 'POSIX_MONOTONIC'})
+                'trade_learn': '0.5.2', 'nautilus': '2.0.0rc7', 'clock_domain': 'POSIX_MONOTONIC',
+                'framework_strategy_id': f.get('framework_strategy_id'), 'framework_account_id': f.get('framework_account_id'),
+                'volume_available': True})
         obs, ts, mono = r['observed_ts_ns'], r.get('source_ts_ns'), r.get('observed_mono_ns')
         if kind in DROP:
             continue
         if kind == 'bar_observation':
             emit('bar', obs, bar_payload(f), ts=ts)
         elif kind in NAUTILUS:
-            emit(kind, obs, order_event_payload(_event_body(kind, f), f), ts=ts, mono=mono)
+            ref = f.get('order_reference')
+            emit(kind, obs, order_event_payload(_event_body(kind, f), f), ts=ts, mono=mono,
+                 ext={'order_reference': ref} if kind == 'order_filled' and ref else None)
         elif kind == 'submit_request':
             pending.setdefault(f['client_order_id'], {})['request'] = dict(f, submit_mono_ns=f.get('submit_mono_ns', mono))
         elif kind == 'order_context' and f.get('context_type') == 'submit_reference':
             pending.setdefault(f['client_order_id'], {})['reference'] = dict(f['reference'], reference_id=f.get('reference_id'))
+        elif kind == 'order_context' and f.get('stage') == 'tl_submit_entry':
+            decisions[f['client_order_id']] = dict(observed_mono_ns=mono, observed_ts_ns=obs,
+                                                   market_callback_entry=f.get('market_callback_entry'))
         elif kind == 'order_context' and f.get('stage') == 'tl_order_notification_entry':
             ev = f.get('native_evidence') or {}
             emit('order_notify', obs, {'client_order_id': f['client_order_id'], 'instrument_id': f.get('instrument_id'),
@@ -67,8 +75,8 @@ def convert(lines):
         elif kind == 'submit_dispatch':
             slot = pending.pop(f['client_order_id'], {})
             if 'request' in slot:
-                payload = order_intent_payload(slot['request'], f, reference=slot.get('reference'))
-                payload['decision_ts_ns'] = slot['request'].get('submit_utc_ns')
+                payload = order_intent_payload(slot['request'], f, decision=decisions.pop(f['client_order_id'], None),
+                                               reference=slot.get('reference'))
                 emit('order_intent', obs, payload, mono=mono)
         elif kind == 'account_observation':
             info = (f.get('native_info') or {}).get('observation_v2')
@@ -86,7 +94,7 @@ def convert(lines):
                 value = sum(float(p['market_value']) for p in info['positions'])
                 exposure = {'value': acct.get('gross_exposure') or format(value, 'f'),
                             'method': info.get('positions_method'), 'ccy': ccy, 'ts': info.get('positions_ts_ns')}
-            emit('account_state', obs, state, ts=ts,
+            emit('account_state', obs, state, ts=ts, mono=mono,
                  ext={'account': {k: acct.get(k) for k in ('equity', 'balance', 'available_margin', 'margin_used',
                                                            'unrealized_pnl', 'margin_position_initial')},
                       'gross_exposure': exposure})
@@ -98,7 +106,7 @@ def convert(lines):
                                 for p in info['positions']]},
                      ts=info.get('positions_ts_ns'),
                      ext={'positions': {p['instrument']: {'market_value': p['market_value'], 'valuation': p['valuation'],
-                                                          'mark_price': p.get('mark_price'), 'position_id': p.get('position_id'),
+                                                          'avg_price': p.get('avg_price'), 'qty_unit': p.get('qty_unit'), 'mark_price': p.get('mark_price'), 'position_id': p.get('position_id'),
                                                           'unrealized_pnl': p.get('unrealized_pnl')} for p in info['positions']}})
             close = info.get('session_close')
             if close:

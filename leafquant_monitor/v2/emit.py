@@ -42,9 +42,7 @@ def dumps(line):
 def bar_payload(fields):
     """Compact bar: no metadata, no repeated declarations (``bar_type`` and the price currency live in run_start)."""
     out = {'i': fields['instrument_id'], 'o': fields['open'], 'h': fields['high'], 'l': fields['low'],
-           'c': fields['close']}
-    if fields.get('volume') not in (None, '0', '0.0', '0.000'):
-        out['v'] = fields['volume']
+           'c': fields['close'], 'v': fields.get('volume') or '0'}
     if fields.get('closed') is not None:
         out['closed'] = fields['closed']
     if fields.get('close_ts_ns') is not None:
@@ -61,12 +59,20 @@ def order_event_payload(event_dict, extra=None):
     return payload
 
 
-def order_intent_payload(request, dispatch, *, reference=None, intent=None):
+def order_intent_payload(request, dispatch, *, decision=None, reference=None, intent=None):
     """One record per order: the strategy's decision/submit clocks, the quote it consumed and its purpose."""
     cid = request['client_order_id']
+    # ``decision`` is the strategy decision entry clock (v1 tl_submit_entry); without one (SDK-origin sources) the
+    # SDK submit entry of the request is the decision clock.
+    d_mono = decision['observed_mono_ns'] if decision else request['submit_mono_ns']
+    d_ts = decision['observed_ts_ns'] if decision else request.get('submit_utc_ns')
     out = {'client_order_id': cid, 'instrument_id': request['instrument_id'], 'side': request['side'],
-           'decision_mono_ns': request['submit_mono_ns'], 'submit_mono_ns': dispatch.get(
-               'nautilus_api_entry_mono_ns', request['submit_mono_ns'])}
+           'decision_mono_ns': d_mono, 'decision_ts_ns': d_ts,
+           'timing_origin': 'tl_callback_entry' if decision else 'sdk_submit_call',
+           'submit_mono_ns': dispatch.get('nautilus_api_entry_mono_ns', request['submit_mono_ns']),
+           'nautilus_api_entry_utc_ns': dispatch.get('nautilus_api_entry_utc_ns')}
+    if decision and decision.get('market_callback_entry') is not None:
+        out['causal_market'] = decision['market_callback_entry']
     for src, dst in (('quantity', 'quantity'), ('price', 'price'), ('trace_id', 'trace_id')):
         if request.get(src) is not None:
             out[dst] = request[src]
@@ -74,7 +80,7 @@ def order_intent_payload(request, dispatch, *, reference=None, intent=None):
         out['quote'] = {k: reference[k] for k in ('price', 'price_currency', 'quantity_unit', 'source_ts_ns',
                                                    'source_reference') if k in reference}
         out['reference_id'] = reference.get('reference_id')
-    if request.get('causal_market') is not None:
+    if request.get('causal_market') is not None and 'causal_market' not in out:
         out['causal_market'] = request['causal_market']
     if intent:
         for key in ('purpose', 'target', 'pre_position'):
