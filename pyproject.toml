@@ -66,6 +66,7 @@ research = [
 nautilus = [
     "urllib3>=2.8.0,<3",
     "nautilus_trader==2.0.0rc7; python_version >= '3.13' and python_version < '3.15'",
+    "exchange_calendars>=4.5",
     "boto3==1.41.2",
     "botocore==1.41.6",
 ]
