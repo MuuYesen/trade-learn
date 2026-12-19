@@ -121,9 +121,10 @@ class CNAStockCommission:
 class MeasuredCosts:
     """Backtest cost parameters measured from live execution, replayable by version.
 
-    ``slippage_ratio`` and ``commission_ratio`` are per-side fractions of the fill price/notional (1 bp = 0.0001).
-    ``version`` identifies the measurement (for example its as-of day) so a historical backtest can be replayed with
-    exactly the costs that were current then; ``samples`` is the number of fills behind the measurement.
+    ``slippage_ratio`` and ``commission_ratio`` are per-side fractions of the fill
+    price/notional (1 bp = 0.0001). ``version`` identifies the measurement (for example
+    its as-of day) so a historical backtest can be replayed with exactly the costs that
+    were current then; ``samples`` is the number of fills behind the measurement.
     """
     version: str
     slippage_ratio: float = 0.0
@@ -131,7 +132,7 @@ class MeasuredCosts:
     samples: int = 0
 
     def __post_init__(self) -> None:
-        """Reject non-finite, negative or implausible (>= 100%) ratios and an empty version."""
+        """Reject non-finite, negative or implausible ratios and an empty version."""
         if not isinstance(self.version, str) or not self.version:
             raise ValueError("measured costs need a version")
         for name in ("slippage_ratio", "commission_ratio"):
@@ -142,8 +143,8 @@ class MeasuredCosts:
             raise ValueError("samples must not be negative")
 
     @classmethod
-    def from_params(cls, params: dict[str, Any]) -> "MeasuredCosts":
-        """Build from a plain mapping with ``version``, ``slippage_bps``, ``commission_bps`` and ``samples``."""
+    def from_params(cls, params: dict[str, Any]) -> MeasuredCosts:
+        """Build from a mapping: ``version``, ``slippage_bps``, ``commission_bps``, ``samples``."""
         return cls(
             version=str(params["version"]),
             slippage_ratio=float(params.get("slippage_bps", 0.0)) / 10000.0,
@@ -153,7 +154,7 @@ class MeasuredCosts:
 
     @property
     def round_trip_bps(self) -> float:
-        """Total cost of one entry plus one exit in basis points (slippage and commission on both sides)."""
+        """Cost of one entry plus one exit in basis points (slippage and commission)."""
         return 2.0 * (self.slippage_ratio + self.commission_ratio) * 10000.0
 
     def slippage(self) -> PercentSlippage:
