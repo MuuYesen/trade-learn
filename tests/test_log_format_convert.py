@@ -93,3 +93,19 @@ def test_converted_run_declares_clock_domain_identity_and_instruments_and_keeps_
     close = dict(deal, entry=1, commission="-0.35", profit="1.20", swap="-0.10")
     realized = _realized_from_deal(close)
     assert realized["fee_gross_paid"] == "0.35" and realized["gross_profit"] == "1.20" and realized["swap"] == "-0.10"
+
+
+def test_account_snapshot_carries_open_orders_from_strategy_cache_or_marks_incomplete():
+    out = [json.loads(line) for line in convert(_legacy("mt5"))]
+    snaps = [r for r in out if r["kind"] == "account_snapshot"]
+    # an account event does not observe the strategy cache (incomplete); a framework_cache snapshot with an empty
+    # strategy cache is a complete "no open orders"
+    assert [r["p"]["open_orders"]["complete"] for r in snaps] == [False, True]
+    assert all(r["p"]["open_orders"]["reports"] == [] for r in snaps)
+    legacy = json.loads(_legacy("ibkr")[0])
+    legacy["fields"].update(open_orders=[{"client_order_id": "C1", "instrument_id": "AAPL.IBKR", "side": "BUY",
+                                           "quantity": "1", "status": "ACCEPTED", "ts_last": 1}],
+                            open_orders_scope="strategy_cache")
+    mapped = [json.loads(line) for line in convert([json.dumps(legacy)])]
+    orders = next(r for r in mapped if r["kind"] == "account_snapshot")["p"]["open_orders"]
+    assert orders["complete"] is True and orders["reports"][0]["order_side"] == "BUY"

@@ -62,6 +62,14 @@ def _event_body(kind, f):
     return body
 
 
+def _order_report(o):
+    """Legacy strategy-cache open order -> OrderStatusReport-shaped dict (names of the Nautilus report)."""
+    return without_nulls({'account_id': o.get('account_id'), 'instrument_id': o.get('instrument_id'),
+                          'client_order_id': o.get('client_order_id'), 'venue_order_id': o.get('venue_order_id'),
+                          'order_side': o.get('side'), 'quantity': o.get('quantity'), 'price': o.get('price'),
+                          'filled_qty': o.get('filled_qty'), 'order_status': o.get('status'), 'ts_last': o.get('ts_last')})
+
+
 def _plain(value):
     return format(value, 'f') if not isinstance(value, str) else value
 
@@ -336,9 +344,13 @@ def convert(lines):
             reports = [{'account_id': account_id, 'instrument_id': p['instrument'], 'position_side': p['side'],
                         'quantity': p['qty'], 'venue_position_id': p.get('position_id'),
                         'ts_last': info.get('positions_ts_ns')} for p in info.get('positions', [])]
+            orders = f.get('open_orders')
+            open_orders = {'complete': isinstance(orders, list) and f.get('open_orders_scope') == 'strategy_cache',
+                           'reports': [_order_report(o) for o in orders] if isinstance(orders, list) else []}
             snapshot_seq = state.seq + 1
             attempt(state, record, 'account_snapshot', obs,
-                    {'state': state_body, 'positions': {'complete': bool(info.get('positions_complete')), 'reports': reports}},
+                    {'state': state_body, 'positions': {'complete': bool(info.get('positions_complete')), 'reports': reports},
+                     'open_orders': open_orders},
                     ts=ts, mono=mono,
                     ext={'account': {k: acct.get(k) for k in ('equity', 'balance', 'available_margin', 'margin_used',
                                                               'unrealized_pnl', 'margin_position_initial')},

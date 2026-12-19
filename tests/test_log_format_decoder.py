@@ -117,9 +117,15 @@ def test_account_snapshot_is_one_atomic_record():
     decoder = Decoder()
     decoder.feed(_lines()[0])
     snap = json.loads(_lines()[4])
-    bad = dict(snap, seq=80, p={"state": snap["p"]["state"], "positions": {"reports": []}})
+    bad = dict(snap, seq=80, p={"state": snap["p"]["state"], "positions": {"reports": []},
+                                "open_orders": {"complete": True, "reports": []}})
     with pytest.raises(InvalidRecord, match="complete and reports"):
         decoder.feed(json.dumps(bad))
+    no_orders = dict(snap, seq=81, p={k: v for k, v in snap["p"].items() if k != "open_orders"})
+    with pytest.raises(InvalidRecord, match="open_orders"):
+        decoder.feed(json.dumps(no_orders))
+    incomplete = dict(snap, seq=82, p=dict(snap["p"], open_orders={"complete": False, "reports": []}))
+    assert decoder.feed(json.dumps(incomplete)).payload["open_orders"]["complete"] is False
 
 
 def test_legacy_lines_are_recognised_by_structure():

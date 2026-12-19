@@ -102,6 +102,10 @@ def _validate_payload(kind, payload):
         if "complete" not in positions or not isinstance(positions.get("reports"), list):
             raise InvalidRecord("account_snapshot.positions: complete and reports required")
         _check_type(positions["complete"], "bool", "account_snapshot.positions.complete")
+        orders = payload["open_orders"]
+        if "complete" not in orders or not isinstance(orders.get("reports"), list):
+            raise InvalidRecord("account_snapshot.open_orders: complete and reports required")
+        _check_type(orders["complete"], "bool", "account_snapshot.open_orders.complete")
 
 
 def _parse(line):

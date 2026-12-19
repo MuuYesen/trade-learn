@@ -328,10 +328,11 @@
     "account_snapshot": {
       "required": {
         "state": "obj",
-        "positions": "obj"
+        "positions": "obj",
+        "open_orders": "obj"
       },
       "extra": "deny",
-      "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、is_reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}"
+      "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、is_reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}；open_orders={complete:bool,reports:[OrderStatusReport.to_dict 去空值]}，取自 Nautilus cache.orders_open()（与 positions 同模式）；complete=false 表示未取得，读方不得发布挂单序列，空列表=无挂单；必填"
     },
     "broker_daily": {
       "required": {
