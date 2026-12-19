@@ -204,10 +204,12 @@
         "reference_id": "str",
         "quantity": "dec",
         "price": "dec",
-        "causal_market": "obj"
+        "causal_market": "obj",
+        "decision_ts_ns": "ns",
+        "timing_origin": "str"
       },
       "extra": "deny",
-      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓"
+      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：v1 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns"
     },
     "account_state": {
       "nautilus": "AccountState",
@@ -239,14 +241,16 @@
     "session_close": {
       "required": {
         "calendar": "str",
-        "session": "str",
         "close_ts_ns": "ns",
         "trade_date": "str"
       },
       "optional": {
         "benchmark": "obj",
         "late_sample": "bool",
-        "account": "obj"
+        "account": "obj",
+        "pnl": "obj",
+        "previous_day": "str",
+        "valid_until_ts_ns": "ns"
       },
       "extra": "deny",
       "doc": "trade_date=交易所日历下的收盘日归属(YYYY-MM-DD)；benchmark={instrument_id,close,source}；account=收盘时账户标量(同 account_state.ext.account)"
@@ -323,6 +327,19 @@
         "name": "str"
       },
       "extra": "allow"
+    },
+    "order_notify": {
+      "required": {
+        "client_order_id": "str",
+        "instrument_id": "str"
+      },
+      "optional": {
+        "status": "str",
+        "cumulative_filled_qty": "dec",
+        "trade_ids": "list"
+      },
+      "extra": "deny",
+      "doc": "取代 v1 order_context(tl_order_notification_entry)：信封 mono/obs=TL 订单通知回调入口的单调/UTC 时钟；status=tl_status；cumulative_filled_qty=tl_cumulative_filled_qty；trade_ids=native_evidence.trade_ids；native_evidence 的 instrument/account/strategy 身份由 run_start 承载不再重复；应答/成交接收时钟取对应 Nautilus 订单事件信封的 mono"
     }
   },
   "ext_keys": {
