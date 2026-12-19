@@ -77,6 +77,11 @@ def _validate_payload(kind, payload):
     nautilus = spec.get("nautilus")
     if nautilus is not None and "type" in required and payload.get("type") != nautilus:
         raise InvalidRecord(f"{kind}: payload type {payload.get('type')!r} is not {nautilus}")
+    for key, allowed in spec.get("enum", {}).items():
+        if key in payload and payload[key] not in allowed:
+            raise InvalidRecord(f"{kind}.{key}: must be one of {allowed}")
+    if kind == "session_close" and "account" in payload:
+        _check_type(payload["account"].get("ccy"), "str", "session_close.account.ccy")
     if kind == "account_snapshot":
         state, positions = payload["state"], payload["positions"]
         for key, typ in (("account_id", "str"), ("account_type", "str"), ("balances", "list"),

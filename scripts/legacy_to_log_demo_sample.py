@@ -113,7 +113,7 @@ def convert(lines):
                 emit('session_close', obs, {'calendar': close['calendar'], 'close_ts_ns': close['close_ts_ns'],
                                             'trade_date': close['day'], 'previous_day': close.get('previous_day'),
                                             'pnl': close.get('pnl'), 'valid_until_ts_ns': close.get('valid_until_ts_ns'),
-                                            'account': {k: v for k, v in acct.items() if k in ('equity', 'balance', 'available_margin', 'margin_used', 'unrealized_pnl') and v is not None},
+                                            'account': dict({k: v for k, v in acct.items() if k in ('equity', 'balance', 'available_margin', 'margin_used', 'unrealized_pnl') and v is not None}, ccy=ccy),
                                             'snapshot_seq': seq,
                                             'benchmark': close.get('benchmark'), 'late_sample': close.get('late_sample')})
         elif kind in ('heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception', 'lifecycle'):
