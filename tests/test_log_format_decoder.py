@@ -127,3 +127,19 @@ def test_legacy_lines_are_recognised_by_structure():
     with pytest.raises(LegacyRecord):
         Decoder().feed(legacy.read_text().splitlines()[0])
     assert issubclass(LegacyRecord, InvalidRecord)
+
+
+def test_broker_daily_is_reserved_with_closed_flow_kinds():
+    decoder = Decoder()
+    decoder.feed(_lines()[0])
+    day = {"run": "run0001", "seq": 30, "kind": "broker_daily", "obs": 1797670160000000000,
+           "p": {"trade_date": "2026-12-19", "window": {"from_ns": 1797600000000000000, "to_ns": 1797670000000000000},
+                 "fills": [], "positions": [], "account": {"account_id": "x"},
+                 "complete": {"fills": True, "positions": True, "flows": True}},
+           "ext": {"broker_flows": [{"id": "1", "at_ns": 1797650000000000000, "kind": "deposit", "amount": "10",
+                                     "ccy": "USD", "native_type": "DEPOSIT"}]}}
+    assert decoder.feed(json.dumps(day)).kind == "broker_daily"
+    day["seq"] = 31
+    day["ext"]["broker_flows"][0]["kind"] = "gift"
+    with pytest.raises(InvalidRecord, match="closed kind"):
+        decoder.feed(json.dumps(day))

@@ -82,6 +82,12 @@ def _validate_payload(kind, payload):
             raise InvalidRecord(f"{kind}.{key}: must be one of {allowed}")
     if kind == "session_close" and "account" in payload:
         _check_type(payload["account"].get("ccy"), "str", "session_close.account.ccy")
+    if kind == "broker_daily":
+        for key in ("fills", "positions", "flows"):
+            if type(payload["complete"].get(key)) is not bool:
+                raise InvalidRecord(f"broker_daily.complete.{key}: expected bool")
+        for key in ("from_ns", "to_ns"):
+            _check_type(payload["window"].get(key), "ns", f"broker_daily.window.{key}")
     if kind == "account_snapshot":
         state, positions = payload["state"], payload["positions"]
         for key, typ in (("account_id", "str"), ("account_type", "str"), ("balances", "list"),
@@ -122,6 +128,11 @@ def _parse(line):
         allowed = set(FORMAT["ext_keys"].get(obj["kind"], [])) | set(FORMAT["ext_keys"]["*"])
         if set(ext) - allowed:
             raise InvalidRecord(f"{obj['kind']}: ext keys {sorted(set(ext) - allowed)} not allowed")
+    if obj["kind"] == "broker_daily":
+        for flow in (ext or {}).get("broker_flows", []):
+            if (not isinstance(flow, dict) or flow.get("kind") not in FORMAT["broker_flow_kinds"]
+                    or not isinstance(flow.get("id"), str) or not isinstance(flow.get("amount"), str)):
+                raise InvalidRecord("broker_daily.ext.broker_flows: id, amount and a closed kind required")
     return obj
 
 
