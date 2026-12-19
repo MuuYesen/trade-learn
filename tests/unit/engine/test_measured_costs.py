@@ -27,7 +27,8 @@ def _run(costs):
 
 
 def test_measured_costs_drive_fill_price_and_fee():
-    costs = MeasuredCosts.from_params(dict(version="20261219", slippage_bps=100, commission_bps=10, samples=40))
+    costs = MeasuredCosts.from_params(
+        dict(version="20261219", slippage_bps=100, commission_bps=10, samples=40))
     fills = _run(costs)
     assert fills["price"].tolist() == pytest.approx([101.0, 108.9])
     assert fills["commission"].tolist() == pytest.approx([101.0 * 0.001, 108.9 * 0.001])
@@ -39,7 +40,8 @@ def test_zero_costs_equal_unconfigured_run():
     assert zero["price"].tolist() == pytest.approx(_run(None)["price"].tolist())
 
 
-@pytest.mark.parametrize("bad", [dict(version=""), dict(version="v", slippage_ratio=-0.1),
+@pytest.mark.parametrize("bad", [
+                         dict(version=""), dict(version="v", slippage_ratio=-0.1),
                                  dict(version="v", commission_ratio=float("nan")),
                                  dict(version="v", slippage_ratio=1.0), dict(version="v", samples=-1)])
 def test_invalid_measurements_are_rejected(bad):
