@@ -7,6 +7,12 @@ retain their normal NumPy/pandas requirements when explicitly imported.
 from importlib import import_module
 
 __all__ = [
+    "annual_risk",
+    "pnl_totals",
+    "win_rate_from_counts",
+    "payoff_ratio_from_totals",
+    "profit_factor_from_totals",
+    "quantile_exact",
     "brinson_daily",
     "brinson_daily_by_group",
     "carino_coefficient",
@@ -55,6 +61,12 @@ __all__ = [
 ]
 
 _MODULES = {
+    "annual_risk": "annualized",
+    "pnl_totals": "exact",
+    "win_rate_from_counts": "exact",
+    "payoff_ratio_from_totals": "exact",
+    "profit_factor_from_totals": "exact",
+    "quantile_exact": "exact",
     "brinson_daily": "attribution",
     "brinson_daily_by_group": "attribution",
     "carino_coefficient": "attribution",
