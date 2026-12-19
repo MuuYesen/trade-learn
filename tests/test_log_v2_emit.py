@@ -1,0 +1,46 @@
+import json
+
+from leafquant_monitor.v2 import Decoder
+from leafquant_monitor.v2.emit import bar_payload, dumps, envelope, order_event_payload, order_intent_payload, without_nulls
+
+
+def _start():
+    return dumps(envelope('r1', 1, 'run_start', 1797670100000000000, {
+        'source': 'MT5', 'strategy_id': 's', 'account_id': 'a', 'trade_learn': '0.5.2', 'nautilus': '2.0.0rc7',
+        'clock_domain': 'POSIX_MONOTONIC'}))
+
+
+def test_emitted_lines_decode_and_carry_no_nulls():
+    decoder = Decoder()
+    decoder.feed(_start())
+    bar = bar_payload({'instrument_id': 'BTCUSD.MT5', 'open': '1.0', 'high': '2.0', 'low': '0.5', 'close': '1.5',
+                       'volume': '0.000', 'closed': True, 'close_ts_ns': None, 'instrument_metadata': {'id': 'x'}})
+    assert bar == {'i': 'BTCUSD.MT5', 'o': '1.0', 'h': '2.0', 'l': '0.5', 'c': '1.5', 'closed': True}
+    record = decoder.feed(dumps(envelope('r1', 2, 'bar', 1797670148001158943, bar, ts=1797670148000000000)))
+    assert record.identity['strategy_id'] == 's' and record.ts == 1797670148000000000
+
+
+def test_order_event_payload_is_nautilus_body_plus_corrections_without_nulls():
+    body = {'type': 'OrderFilled', 'info': None, 'last_px': '1', 'commission': None}
+    assert order_event_payload(body, {'revision': 1, 'correction_of': 'e0', 'correction_kind': None}) == {
+        'type': 'OrderFilled', 'last_px': '1', 'revision': 1, 'correction_of': 'e0'}
+
+
+def test_order_intent_merges_request_dispatch_reference_and_intent():
+    out = order_intent_payload(
+        {'client_order_id': 'C1', 'instrument_id': 'X.Y', 'side': 'BUY', 'quantity': '1', 'price': None,
+         'submit_mono_ns': 10, 'trace_id': 't'},
+        {'nautilus_api_entry_mono_ns': 12},
+        reference={'price': '5', 'price_currency': 'USD', 'quantity_unit': 'BTC', 'source_ts_ns': 99,
+                   'source_reference': 'q', 'reference_id': 'rid'},
+        intent={'purpose': 'entry', 'target': None})
+    assert out['decision_mono_ns'] == 10 and out['submit_mono_ns'] == 12
+    assert out['quote']['price'] == '5' and out['purpose'] == 'entry' and 'target' not in out and 'price' not in out
+    decoder = Decoder()
+    decoder.feed(_start())
+    decoder.feed(dumps(envelope('r1', 2, 'order_intent', 1797670154001000000, out)))
+    assert json.loads(dumps(envelope('r1', 3, 'bar', 1797670148001158943, {}))) is not None
+
+
+def test_without_nulls_recursion():
+    assert without_nulls({'a': None, 'b': [{'c': None, 'd': 0}]}) == {'b': [{'d': 0}]}

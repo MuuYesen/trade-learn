@@ -3,40 +3,341 @@
   "version": 2,
   "doc": "通用交易日志规范#log-v2-20261219；唯一来源。类型：str/int/bool/obj/list/ns(UNIX ns 整数)/dec(十进制字符串)。nautilus 类事件 payload=Nautilus to_dict 去空值，extra=allow。",
   "envelope": {
-    "v": {"type": "int", "const": 2, "required": true},
-    "run": {"type": "str", "required": true},
-    "seq": {"type": "int", "min": 1, "required": true},
-    "kind": {"type": "str", "required": true},
-    "obs": {"type": "ns", "required": true},
-    "ts": {"type": "ns", "required": false},
-    "mono": {"type": "int", "min": 0, "required": false},
-    "p": {"type": "obj", "required": true}
+    "v": {
+      "type": "int",
+      "const": 2,
+      "required": true
+    },
+    "run": {
+      "type": "str",
+      "required": true
+    },
+    "seq": {
+      "type": "int",
+      "min": 1,
+      "required": true
+    },
+    "kind": {
+      "type": "str",
+      "required": true
+    },
+    "obs": {
+      "type": "ns",
+      "required": true
+    },
+    "ts": {
+      "type": "ns",
+      "required": false
+    },
+    "mono": {
+      "type": "int",
+      "min": 0,
+      "required": false
+    },
+    "p": {
+      "type": "obj",
+      "required": true
+    },
+    "ext": {
+      "type": "obj",
+      "required": false
+    }
   },
   "kinds": {
-    "run_start": {"required": {"source": "str", "strategy_id": "str", "account_id": "str", "trade_learn": "str", "nautilus": "str", "clock_domain": "str"},
-      "optional": {"framework_strategy_id": "str", "framework_account_id": "str", "adapter": "str", "calendar": "str", "benchmark": "obj", "instruments": "list", "tenant": "str"}, "extra": "deny"},
-    "order_initialized": {"nautilus": "OrderInitialized", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "extra": "allow"},
-    "order_denied": {"nautilus": "OrderDenied", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "extra": "allow"},
-    "order_submitted": {"nautilus": "OrderSubmitted", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "extra": "allow"},
-    "order_accepted": {"nautilus": "OrderAccepted", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "venue_order_id": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "extra": "allow"},
-    "order_rejected": {"nautilus": "OrderRejected", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "extra": "allow"},
-    "order_canceled": {"nautilus": "OrderCanceled", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "extra": "allow"},
-    "order_expired": {"nautilus": "OrderExpired", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "extra": "allow"},
-    "order_updated": {"nautilus": "OrderUpdated", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "extra": "allow"},
-    "order_filled": {"nautilus": "OrderFilled", "required": {"type": "str", "instrument_id": "str", "client_order_id": "str", "venue_order_id": "str", "trade_id": "str", "order_side": "str", "last_qty": "dec", "last_px": "dec", "currency": "str", "event_id": "str", "ts_event": "ns", "ts_init": "ns"}, "optional": {"commission": "str", "position_id": "str", "liquidity_side": "str", "reconciliation": "bool"}, "extra": "allow"},
-    "order_intent": {"required": {"client_order_id": "str", "instrument_id": "str", "side": "str", "decision_mono_ns": "int", "submit_mono_ns": "int"},
-      "optional": {"purpose": "str", "target": "obj", "pre_position": "obj", "quote": "obj", "trace_id": "str", "reference_id": "str"}, "extra": "deny"},
-    "account_state": {"nautilus": "AccountState", "required": {"account_id": "str", "account_type": "str", "balances": "list", "is_reported": "bool", "ts_event": "ns", "ts_init": "ns"}, "optional": {"margins": "list", "base_currency": "str"}, "extra": "allow"},
-    "position_report": {"nautilus": "PositionStatusReport", "required": {"account_id": "str", "instrument_id": "str", "ts_last": "ns"}, "extra": "allow"},
-    "session_close": {"required": {"calendar": "str", "session": "str", "close_ts_ns": "ns"}, "optional": {"benchmark": "obj", "late_sample": "bool", "account": "obj"}, "extra": "deny"},
-    "bar": {"required": {"i": "int", "o": "dec", "h": "dec", "l": "dec", "c": "dec"}, "optional": {"v": "dec", "closed": "bool", "c_ts": "ns"}, "extra": "deny"},
-    "heartbeat": {"required": {}, "optional": {"state": "str"}, "extra": "allow"},
-    "market_health": {"required": {"session_active": "bool"}, "optional": {"subscription_expected": "bool", "last_callback_ts_ns": "ns"}, "extra": "allow"},
-    "risk_check": {"required": {"risk_check_id": "str", "passed": "bool"}, "optional": {"reason": "str", "trace_id": "str"}, "extra": "allow"},
-    "signal": {"required": {"trace_id": "str"}, "extra": "allow"},
-    "calculation": {"required": {"calculation_id": "str"}, "extra": "allow"},
-    "exception": {"required": {"exception_id": "str"}, "extra": "allow"},
-    "lifecycle": {"required": {"phase": "str"}, "extra": "allow"},
-    "ext": {"required": {"name": "str"}, "extra": "allow"}
+    "run_start": {
+      "required": {
+        "source": "str",
+        "strategy_id": "str",
+        "account_id": "str",
+        "trade_learn": "str",
+        "nautilus": "str",
+        "clock_domain": "str"
+      },
+      "optional": {
+        "framework_strategy_id": "str",
+        "framework_account_id": "str",
+        "adapter": "str",
+        "calendar": "str",
+        "benchmark": "obj",
+        "instruments": "list",
+        "tenant": "str",
+        "segment": "int"
+      },
+      "extra": "deny",
+      "doc": "每个轮转段开头及进程重启后的首段重写；同一 run 内身份键必须与首次一致；解码器取段内最近的 run_start"
+    },
+    "order_initialized": {
+      "nautilus": "OrderInitialized",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_denied": {
+      "nautilus": "OrderDenied",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_submitted": {
+      "nautilus": "OrderSubmitted",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_accepted": {
+      "nautilus": "OrderAccepted",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "venue_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_rejected": {
+      "nautilus": "OrderRejected",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_canceled": {
+      "nautilus": "OrderCanceled",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_expired": {
+      "nautilus": "OrderExpired",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_updated": {
+      "nautilus": "OrderUpdated",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_filled": {
+      "nautilus": "OrderFilled",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "venue_order_id": "str",
+        "trade_id": "str",
+        "order_side": "str",
+        "last_qty": "dec",
+        "last_px": "dec",
+        "currency": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "optional": {
+        "commission": "str",
+        "position_id": "str",
+        "liquidity_side": "str",
+        "reconciliation": "bool"
+      },
+      "extra": "allow"
+    },
+    "order_intent": {
+      "required": {
+        "client_order_id": "str",
+        "instrument_id": "str",
+        "side": "str",
+        "decision_mono_ns": "int",
+        "submit_mono_ns": "int"
+      },
+      "optional": {
+        "purpose": "str",
+        "target": "obj",
+        "pre_position": "obj",
+        "quote": "obj",
+        "trace_id": "str",
+        "reference_id": "str",
+        "quantity": "dec",
+        "price": "dec",
+        "causal_market": "obj"
+      },
+      "extra": "deny",
+      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓"
+    },
+    "account_state": {
+      "nautilus": "AccountState",
+      "required": {
+        "account_id": "str",
+        "account_type": "str",
+        "balances": "list",
+        "is_reported": "bool",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "optional": {
+        "margins": "list",
+        "base_currency": "str"
+      },
+      "extra": "allow",
+      "doc": "正文=AccountState.to_dict；业务补充放信封 ext：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}"
+    },
+    "position_report": {
+      "nautilus": "PositionStatusReport",
+      "required": {
+        "account_id": "str",
+        "complete": "bool",
+        "reports": "list"
+      },
+      "extra": "deny",
+      "doc": "账户全部持仓快照：reports=PositionStatusReport.to_dict 列表（去空值）；complete=false 表示不完整，读方不得发布曝险；信封 ext.positions={instrument_id:{market_value,valuation{method,ccy,ts},mark_price,qty_unit,unrealized_pnl,position_id}}"
+    },
+    "session_close": {
+      "required": {
+        "calendar": "str",
+        "session": "str",
+        "close_ts_ns": "ns",
+        "trade_date": "str"
+      },
+      "optional": {
+        "benchmark": "obj",
+        "late_sample": "bool",
+        "account": "obj"
+      },
+      "extra": "deny",
+      "doc": "trade_date=交易所日历下的收盘日归属(YYYY-MM-DD)；benchmark={instrument_id,close,source}；account=收盘时账户标量(同 account_state.ext.account)"
+    },
+    "bar": {
+      "required": {
+        "i": "str",
+        "o": "dec",
+        "h": "dec",
+        "l": "dec",
+        "c": "dec"
+      },
+      "optional": {
+        "v": "dec",
+        "closed": "bool",
+        "c_ts": "ns"
+      },
+      "extra": "deny"
+    },
+    "heartbeat": {
+      "required": {},
+      "optional": {
+        "state": "str"
+      },
+      "extra": "allow"
+    },
+    "market_health": {
+      "required": {
+        "session_active": "bool"
+      },
+      "optional": {
+        "subscription_expected": "bool",
+        "last_callback_ts_ns": "ns"
+      },
+      "extra": "allow"
+    },
+    "risk_check": {
+      "required": {
+        "risk_check_id": "str",
+        "passed": "bool"
+      },
+      "optional": {
+        "reason": "str",
+        "trace_id": "str"
+      },
+      "extra": "allow"
+    },
+    "signal": {
+      "required": {
+        "trace_id": "str"
+      },
+      "extra": "allow"
+    },
+    "calculation": {
+      "required": {
+        "calculation_id": "str"
+      },
+      "extra": "allow"
+    },
+    "exception": {
+      "required": {
+        "exception_id": "str"
+      },
+      "extra": "allow"
+    },
+    "lifecycle": {
+      "required": {
+        "phase": "str"
+      },
+      "extra": "allow"
+    },
+    "ext": {
+      "required": {
+        "name": "str"
+      },
+      "extra": "allow"
+    }
+  },
+  "ext_keys": {
+    "account_state": [
+      "account",
+      "gross_exposure"
+    ],
+    "position_report": [
+      "positions"
+    ],
+    "order_filled": [
+      "adapter"
+    ],
+    "*": [
+      "adapter"
+    ]
   }
 }

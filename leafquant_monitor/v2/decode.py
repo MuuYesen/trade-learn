@@ -13,6 +13,7 @@ import re
 
 FORMAT = json.loads((Path(__file__).with_name("format.json")).read_text(encoding="utf-8"))
 _EPOCH_NS = 946684800_000000000  # 2000-01-01: a UNIX ns clock below this is a unit or domain mistake
+_IDENTITY = ("source", "strategy_id", "account_id", "framework_strategy_id", "framework_account_id")
 _DEC = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
@@ -29,6 +30,7 @@ class Record:
     ts: int | None
     mono: int | None
     payload: dict
+    ext: dict
     identity: dict  # run_start payload of this run (source, strategy_id, account_id, ...); {} for run_start itself
 
 
@@ -94,9 +96,15 @@ def decode_line(line, run_starts: dict | None = None) -> Record:
         raise InvalidRecord(f"envelope: unknown keys {sorted(extra)}")
     kind, run, payload = obj["kind"], obj["run"], obj["p"]
     _validate_payload(kind, payload)
+    ext = obj.get("ext")
+    if ext is not None:
+        allowed = set(FORMAT["ext_keys"].get(kind, [])) | set(FORMAT["ext_keys"]["*"])
+        if set(ext) - allowed:
+            raise InvalidRecord(f"{kind}: ext keys {sorted(set(ext) - allowed)} not allowed")
     if kind == "run_start":
-        if obj["seq"] != 1:
-            raise InvalidRecord("run_start must be seq 1")
+        previous = run_starts.get(run)
+        if previous is not None and any(previous.get(k) != payload.get(k) for k in _IDENTITY):
+            raise InvalidRecord(f"run {run!r}: run_start identity changed")
         run_starts[run] = payload
         identity = {}
     else:
@@ -104,7 +112,7 @@ def decode_line(line, run_starts: dict | None = None) -> Record:
         if identity is None:
             raise InvalidRecord(f"run {run!r} has no run_start")
     return Record(kind=kind, run=run, seq=obj["seq"], obs=obj["obs"], ts=obj.get("ts"), mono=obj.get("mono"),
-                  payload=payload, identity=identity)
+                  payload=payload, ext=ext or {}, identity=identity)
 
 
 class Decoder:

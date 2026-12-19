@@ -58,3 +58,25 @@ def test_seq_must_increase_and_nautilus_type_must_match():
     fill["p"]["type"] = "OrderSubmitted"
     with pytest.raises(InvalidRecord, match="is not OrderFilled"):
         decoder.feed(json.dumps(fill))
+
+
+def test_run_start_repeats_per_segment_and_identity_must_not_change():
+    decoder = Decoder()
+    start = json.loads(_lines()[0])
+    decoder.feed(json.dumps(start))
+    again = dict(start, seq=7, p=dict(start["p"], segment=2))
+    decoder.feed(json.dumps(again))
+    changed = dict(start, seq=9, p=dict(start["p"], account_id="other"))
+    with pytest.raises(InvalidRecord, match="identity changed"):
+        decoder.feed(json.dumps(changed))
+
+
+def test_ext_keys_are_closed_per_kind():
+    decoder = Decoder()
+    decoder.feed(_lines()[0])
+    state = json.loads(_lines()[4])
+    state["ext"] = {"account": {"equity": "1"}}
+    assert decoder.feed(json.dumps(state)).ext == {"account": {"equity": "1"}}
+    state2 = dict(state, seq=50, ext={"mystery": 1})
+    with pytest.raises(InvalidRecord, match="ext keys"):
+        decoder.feed(json.dumps(state2))
