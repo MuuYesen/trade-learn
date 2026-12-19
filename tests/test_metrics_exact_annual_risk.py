@@ -41,3 +41,8 @@ def test_annual_risk_rules():
     assert flat["sharpe"] == (None, "volatility_too_small") and flat["volatility"][1] is None
     assert annual_risk([0.02, 0.03, 0.04], 252)["sortino"] == (None, "no_downside_returns")
     assert list(annual_risk(noisy, 252, ratios=("sharpe",))) == ["volatility", "sharpe"]
+
+
+def test_empty_loss_total_is_plain_zero_not_negative_zero():
+    assert str(pnl_totals([D(5)])["negative_pnl"]) == "0"
+    assert str(pnl_totals([2.0])["negative_pnl"]) == "0.0"

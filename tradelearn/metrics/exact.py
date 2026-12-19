@@ -40,7 +40,7 @@ def pnl_totals(pnls):
     wins = [v for v in values if v > 0]
     losses = [v for v in values if v < 0]
     return dict(closed=len(values), wins=len(wins), losses=len(losses), flat=len(values) - len(wins) - len(losses),
-                positive_pnl=sum(wins, zero), negative_pnl=-sum(losses, zero))
+                positive_pnl=sum(wins, zero), negative_pnl=zero - sum(losses, zero))
 
 
 def win_rate_from_counts(wins, total, *, as_decimal=False):
