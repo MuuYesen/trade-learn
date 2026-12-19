@@ -10,6 +10,7 @@ def test_documented_trade_example_keeps_decimal():
     totals = pnl_totals([D(100), D(-50), D(0), D(25)])
     assert totals == dict(closed=4, wins=2, losses=1, flat=1, positive_pnl=D(125), negative_pnl=D(50))
     assert win_rate_from_counts(totals["wins"], totals["closed"]) == D("0.5")
+    assert win_rate_from_counts(1, 3, as_decimal=True) == D(1) / D(3)
     assert isinstance(win_rate_from_counts(2, 4), float) and win_rate_from_counts(2, 4) == 0.5
     assert payoff_ratio_from_totals(D(125), 2, D(50), 1) == D("1.25")
     assert profit_factor_from_totals(D(125), D(50)) == D("2.5")

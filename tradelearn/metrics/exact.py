@@ -43,9 +43,11 @@ def pnl_totals(pnls):
                 positive_pnl=sum(wins, zero), negative_pnl=-sum(losses, zero))
 
 
-def win_rate_from_counts(wins, total):
-    """Winning count over all counted trades (zero-PnL trades stay in ``total``)."""
-    return _divide(wins, total) if total else None
+def win_rate_from_counts(wins, total, *, as_decimal=False):
+    """Winning count over all counted trades (zero-PnL trades stay in ``total``); ``Decimal`` when asked."""
+    if not total:
+        return None
+    return Decimal(wins) / Decimal(total) if as_decimal else _divide(wins, total)
 
 
 def payoff_ratio_from_totals(positive_pnl, wins, negative_pnl, losses):
