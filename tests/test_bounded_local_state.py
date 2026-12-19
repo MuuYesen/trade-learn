@@ -108,15 +108,15 @@ def test_recovery_index_shrinks_after_window_expiry(tmp_path):
     index = RecoveryIndex.standard(st)
     now = time.time_ns()
     old = now - (RETENTION_SECONDS + 3600) * 1_000_000_000
-    rows = [dict(source="s", strategy_id="st", account_id="ac", kind="order_filled", record_id=f"run:{i}",
-                 observed_ts_ns=now, fields=dict(note=os.urandom(900).hex())) for i in range(6000)]
+    rows = [dict(run="run", seq=i, kind="order_filled", obs=now, p=dict(note=os.urandom(900).hex()))
+            for i in range(6000)]
     src = tmp_path / "a.log"
     src.write_text("".join(json.dumps(r) + "\n" for r in rows))
     index.preserve(src)
     full = os.path.getsize(index.path)
     assert full > 8 * 1024 * 1024
     with sqlite3.connect(index.path) as db:
-        db.execute("UPDATE facts SET body=json_set(body,'$.observed_ts_ns',?) WHERE ordinal<=5000", (old,))
+        db.execute("UPDATE facts SET body=json_set(body,'$.obs',?) WHERE ordinal<=5000", (old,))
     assert len(list(index.records())) == 1000
     assert os.path.getsize(index.path) < full * 0.4
 

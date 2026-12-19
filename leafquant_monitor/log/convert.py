@@ -332,7 +332,7 @@ def convert(lines):
             acct, ccy = info['account'], info['account']['currency']
             account_id = f.get('framework_account_id') or f.get('account_id')
             state_body = {'type': 'AccountState', 'account_id': account_id, 'account_type': f.get('account_type') or 'MARGIN',
-                          'is_reported': True,
+                          'reported': True,
                           'balances': [{'currency': ccy, 'total': acct['equity'], 'locked': acct.get('margin_used'),
                                         'free': acct.get('available_margin')}],
                           'ts_event': f.get('source_ts_ns'), 'ts_init': f.get('source_init_ts_ns') or f.get('source_ts_ns')}

@@ -35,34 +35,18 @@ class _NoopSender:
         return {"sent": 0, "checked_at": 0, "running": True}
 
 
-def _write_order_event_segment(state_dir: Path, *, field_account_id: str) -> None:
+def _write_segment(state_dir: Path, *, account_id: str) -> None:
     segments = state_dir / "segments"
     segments.mkdir(parents=True, exist_ok=True)
-    record = {
-        "schema_version": 1,
-        "source": "MT5",
-        "strategy_id": "synthetic-mt5-1s-99000001",
-        "account_id": "99000001",
-        "run_id": "run-synthetic-1",
-        "record_id": "rec-order-event-1",
-        "kind": "order_event",
-        "source_ts_ns": 1796700000000000000,
-        "observed_ts_ns": 1796700000000000000,
-        "observed_mono_ns": 1000000,
-        "fields": {
-            "account_id": field_account_id,
-            "client_order_id": "M179670000000000000001",
-            "clock_domain": "POSIX_MONOTONIC",
-            "instrument": "BTCUSD.MT5",
-            "kind": "accepted",
-            "recorded_ns": 1796700000000000000,
-            "response_ns": 1796700000005000000,
-            "side": "BUY",
-            "source_ts_ns": 1796700000000000000,
-            "venue_order_id": "100000001",
-        },
-    }
-    (segments / ("a" * 32 + "-00000000000000000001.log")).write_text(json.dumps(record) + "\n")
+    start = {"run": "run-synthetic-1", "seq": 1, "kind": "run_start", "obs": 1796700000000000000,
+             "p": {"source": "MT5", "strategy_id": "synthetic-mt5-1s-99000001", "account_id": account_id,
+                   "trade_learn": "0.5.2", "nautilus": "2.0.0rc7", "clock_domain": "POSIX_MONOTONIC"}}
+    accepted = {"run": "run-synthetic-1", "seq": 2, "kind": "order_accepted", "obs": 1796700000000000000,
+                "mono": 1000000, "p": {"type": "OrderAccepted", "instrument_id": "BTCUSD.MT5",
+                                       "client_order_id": "M179670000000000000001", "venue_order_id": "100000001",
+                                       "event_id": "e1", "ts_event": 1796700000000000000, "ts_init": 1796700000000000000}}
+    (segments / ("a" * 32 + "-00000000000000000001.log")).write_text(
+        json.dumps(start) + "\n" + json.dumps(accepted) + "\n")
 
 
 def _settings(state_dir: Path) -> MonitorSettings:
@@ -76,15 +60,15 @@ def _settings(state_dir: Path) -> MonitorSettings:
     )
 
 
-def test_restore_fill_revisions_accepts_connector_account_on_order_event(tmp_path):
+def test_restore_accepts_a_segment_of_the_same_binding(tmp_path):
     make_private_test_directory(tmp_path)
-    _write_order_event_segment(tmp_path, field_account_id="99000001")
+    _write_segment(tmp_path, account_id="99000001")
     logger = TradeLogger(_settings(tmp_path), recorder=_NoopRecorder())
     logger.close()
 
 
-def test_restore_fill_revisions_rejects_foreign_account_on_order_event(tmp_path):
+def test_restore_rejects_a_segment_run_start_of_a_foreign_account(tmp_path):
     make_private_test_directory(tmp_path)
-    _write_order_event_segment(tmp_path, field_account_id="99000002")
-    with pytest.raises(ValueError, match="generic order account differs"):
+    _write_segment(tmp_path, account_id="99000002")
+    with pytest.raises(ValueError, match="identity differs"):
         TradeLogger(_settings(tmp_path), recorder=_NoopRecorder())

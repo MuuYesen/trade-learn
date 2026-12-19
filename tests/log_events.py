@@ -1,0 +1,19 @@
+"""Real Nautilus events for logger tests (the trading log format records the official serialisation)."""
+import itertools
+
+from nautilus_trader.core import UUID4
+from nautilus_trader.model import (AccountId, ClientOrderId, Currency, InstrumentId, LiquiditySide, Money, OrderFilled,
+                                   OrderSide, OrderType, PositionId, Price, Quantity, StrategyId, TradeId, TraderId,
+                                   VenueOrderId)
+
+_ids = itertools.count(1)
+
+
+def order_filled(client_order_id, trade_id, *, strategy="IC-001", account="CTRADER-123", instrument="BTCUSD.CTRADER",
+                 qty="0.01", px="100.25", ts_event=1_797_000_000_000_000_000, event_uuid=None):
+    usd = Currency.from_str("USD")
+    return OrderFilled(TraderId("T-001"), StrategyId(strategy), InstrumentId.from_str(instrument),
+                       ClientOrderId(client_order_id), VenueOrderId(f"V{next(_ids)}"), AccountId(account),
+                       TradeId(trade_id), OrderSide.BUY, OrderType.MARKET, Quantity.from_str(qty), Price.from_str(px),
+                       usd, LiquiditySide.TAKER, event_uuid or UUID4(), ts_event, ts_event + 1, False,
+                       PositionId("P1"), Money(0, usd))

@@ -60,7 +60,7 @@
         "format_rev": "int"
       },
       "extra": "deny",
-      "doc": "进程启动/重连后首行写，并由写入端每小时或每 5 万行（先到者）周期重写；不保证每个轮转段开头都有。读方不得依赖段首 run_start：统一用 run_start_of(run, lines) 并按 run 从 VL 查询（run_start 为流字段）+ 持久缓存；同一 run 内身份键必须与首次一致"
+      "doc": "进程启动/重连后首行写，并由写入端每小时或每 5 万行（先到者）周期重写；不保证每个轮转段开头都有。读方不得依赖段首 run_start：统一用 run_start_of(run, lines) 并按 run 从 VL 查询（run_start 为流字段）+ 持久缓存；同一 run 内身份键必须与首次一致；benchmark={\"name\":<用户声明的基准标识>}（策略 lifecycle.start 声明；非字符串声明不记）"
     },
     "order_initialized": {
       "nautilus": "OrderInitialized",
@@ -374,7 +374,7 @@
         "open_orders": "obj"
       },
       "extra": "deny",
-      "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、is_reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}；open_orders={complete:bool,reports:[OrderStatusReport.to_dict 去空值]}，取自 Nautilus cache.orders_open()（与 positions 同模式）；complete=false 表示未取得，读方不得发布挂单序列，空列表=无挂单；必填"
+      "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}；open_orders={complete:bool,reports:[OrderStatusReport.to_dict 去空值]}，取自 Nautilus cache.orders_open()（与 positions 同模式）；complete=false 表示未取得，读方不得发布挂单序列，空列表=无挂单；必填"
     },
     "broker_daily": {
       "required": {
@@ -409,6 +409,102 @@
       },
       "extra": "deny",
       "doc": "开仓保证金估计（旧格式 order_context opening_margin_estimate.estimate，去掉身份键 account_id）：按成交 fill_id 关联；估计在成交之后产生"
+    },
+    "order_pending_update": {
+      "nautilus": "OrderPendingUpdate",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_pending_cancel": {
+      "nautilus": "OrderPendingCancel",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_modify_rejected": {
+      "nautilus": "OrderModifyRejected",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_cancel_rejected": {
+      "nautilus": "OrderCancelRejected",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_triggered": {
+      "nautilus": "OrderTriggered",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_emulated": {
+      "nautilus": "OrderEmulated",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_released": {
+      "nautilus": "OrderReleased",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_fill_voided": {
+      "nautilus": "OrderFilledVoided",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
     }
   },
   "ext_keys": {

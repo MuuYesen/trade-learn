@@ -17,7 +17,9 @@ import uuid
 
 from tradelearn.core.observation_clock import monotonic_ns
 
-from .snapshots import framework_snapshot, public_fields, public_value, native_info_value
+from .snapshots import public_fields, public_value, native_info_value
+from .log.emit import bar_payload, order_event_payload, order_intent_payload, without_nulls
+from .log.writer import LogWriter
 
 
 
@@ -50,28 +52,6 @@ class _PackedHistory(MutableMapping):
     def popitem(self, last=True):
         k, data = self._rows.popitem(last=last)
         return k, marshal.loads(zlib.decompress(data))
-
-
-class _AccountEventScan:
-    """Single-owner resumable fact validation, with a synchronous drain at shutdown."""
-    def __init__(self, steps):
-        self.steps=steps;self.done=False;self.result=None
-
-    def step(self):
-        if self.done:return False
-        try:
-            next(self.steps)
-            return True
-        except StopIteration as end:
-            self.result=end.value;self.done=True;self.steps=None
-            return False
-        except BaseException:
-            self.done=True;self.steps.close();self.steps=None
-            raise
-
-    def finish(self):
-        while self.step():pass
-        return self.result
 
 
 @dataclass(frozen=True)
@@ -146,6 +126,9 @@ EVENT_FIELDS = ('client_order_id', 'venue_order_id', 'trade_id', 'instrument_id'
                 'voided_qty', 'commission_voided', 'correction_id', 'is_reopened', 'info')
 
 
+ACCOUNT_HEARTBEAT_NS = 60 * 1_000_000_000
+
+
 class TradeLogger:
     def __init__(self, settings, *, recorder=None, sender_factory=None):
         if sender_factory is not None and (not callable(sender_factory) or settings.sender_config is None):
@@ -181,12 +164,10 @@ class TradeLogger:
         self._pending_submits = {}
         self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
-        self._account_events = OrderedDict()
-        self._account_info_carriers = {}
-        self._pending_account_scan = None
-        self._account_last_event = None
-        self._account_gap_reason = None
-        self._account_recovery_ambiguous = False
+        self._last_snapshot = None   # (fingerprint, observed_ns) of the last written account_snapshot
+        self._pending_tl_entry = None  # TradeLearn decision entry of the order being submitted (set by TL observer)
+        self._instruments = {}
+        self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted)
         self._restore_fill_revisions()
         self.sender = None
         if settings.sender_config is not None:
@@ -211,70 +192,47 @@ class TradeLogger:
             for path in sorted((Path(self.settings.state_dir) / 'segments').glob('*.log')):
                 with path.open('rb') as stream:
                     yield from stream
-        account_cursor = None
+        identity = {k: getattr(self.settings, k) for k in ('source', 'strategy_id', 'account_id')}
         for raw in durable_records():
             if not raw.endswith(b'\n'):
                 continue  # Interrupted tail is archive-only, never a recovered business fact.
             if len(raw) > 96 * 1024:
                 raise ValueError('corrupt durable source segment')
-            fact = json.loads(raw)
-            from leafquant_monitor.codec import decode_fact
-            fact = decode_fact(fact)
-            if any(fact.get(k) != getattr(self.settings, k)
-                   for k in ('source', 'strategy_id', 'account_id')):
-                raise ValueError('source segment identity differs from connector binding')
-            fields = fact['fields']
-            kind = fact.get('kind', '')
-            if kind == 'order_event' and fields.get('account_id') != self.settings.account_id:
-                raise ValueError('source segment generic order account differs from connector binding')
-            expected_native = {
-                'strategy_id': self.settings.framework_strategy_id or self.settings.strategy_id,
-                'account_id': self.settings.framework_account_id or self.settings.account_id,
-            }
-            for name, expected in expected_native.items():
-                mapped = fields.get('framework_' + name)
-                # Generic order events carry the connector account above, not a framework account.
-                original = fields.get(name) if kind.startswith(('order_', 'position_')) else None
-                if kind == 'order_event' and name == 'account_id':
-                    original = None
-                if any(value is not None and value != expected for value in (mapped, original)):
-                    raise ValueError('source segment native identity differs from connector binding')
-            if fact.get('kind') == 'order_context' and fields.get('context_type') == 'submit_reference':
-                reference=self._validate_reference(fields['reference'])
-                cid=fields['client_order_id']
-                if (fields['origin_run_id']!=fact['run_id'] or fields['reference_revision']!=0
-                        or fields['reference_id']!=self._reference_id(cid, reference, fields['origin_run_id'])):
-                    raise ValueError('durable order reference digest or origin conflict')
-                bound=dict(reference,reference_id=fields['reference_id'],reference_revision=fields['reference_revision'],
-                           origin_run_id=fields['origin_run_id'])
-                if cid in self._order_references and self._order_references[cid]!=bound:
-                    raise ValueError('durable order reference identity conflict')
-                self._order_references[cid]=bound
-                if hasattr(self._order_references, 'acknowledge'):
-                    self._order_references.acknowledge(cid, fact['record_id'])
-                    self._order_references.maybe_spill()
-                if len(self._order_references)>self.settings.max_event_history:
-                    raise ValueError('durable order reference history exceeds configured budget')
-                self._order_traces[cid]=fields.get('trace_id')
-            if fact.get('kind') == 'account_observation' and fields.get('scope') == 'framework_account_event':
-                self._remember_account_event(fields)
-                try:
-                    seq=int(fact['record_id'].rsplit(':',1)[1])
-                    order=(fact['observed_ts_ns'],seq)
-                except (KeyError,ValueError,TypeError,IndexError):
-                    raise ValueError('invalid durable account event cursor')
-                if account_cursor is not None and order[0]==account_cursor[0][0] and fact['run_id']!=account_cursor[1]:
-                    self._account_recovery_ambiguous=True
-                if account_cursor is None or order>account_cursor[0]:
-                    account_cursor=(order,fact['run_id'],fields['native_event_id'])
-            if fact.get('kind') not in ('order_filled', 'order_fill_voided'):
+            line = json.loads(raw)
+            if 'schema_version' in line:
+                continue  # a legacy-format line left in the state directory is not a restart fact of this format
+            kind, p = line.get('kind', ''), line.get('p', {})
+            if kind == 'run_start':
+                if any(p.get(k) != v for k, v in identity.items()):
+                    raise ValueError('source segment identity differs from connector binding')
                 continue
-            trade = fields.get('trade_id')
-            if not trade or not fields.get('event_id'):
+            record_id = f"{line['run']}:{line['seq']}"
+            if kind == 'order_intent' and p.get('reference_id'):
+                cid = p['client_order_id']
+                reference = self._validate_reference(dict(
+                    instrument_id=p['instrument_id'], side=p['side'], **{k: p['quote'][k] for k in (
+                        'price', 'price_currency', 'quantity_unit', 'source_ts_ns', 'source_reference')}))
+                if p['reference_id'] != self._reference_id(cid, reference, line['run']):
+                    raise ValueError('durable order reference digest or origin conflict')
+                bound = dict(reference, reference_id=p['reference_id'], reference_revision=0, origin_run_id=line['run'])
+                if cid in self._order_references and self._order_references[cid] != bound:
+                    raise ValueError('durable order reference identity conflict')
+                self._order_references[cid] = bound
+                if hasattr(self._order_references, 'acknowledge'):
+                    self._order_references.acknowledge(cid, record_id)
+                    self._order_references.maybe_spill()
+                if len(self._order_references) > self.settings.max_event_history:
+                    raise ValueError('durable order reference history exceeds configured budget')
+                self._order_traces[cid] = p.get('trace_id')
+                continue
+            if kind not in ('order_filled', 'order_fill_voided'):
+                continue
+            fields = self._fill_fields_of(p)
+            if not fields.get('trade_id') or not fields.get('event_id'):
                 continue
             self._fill_events[fields['event_id']] = dict(fields)
             if hasattr(self._fill_events, 'acknowledge'):
-                self._fill_events.acknowledge(fields['event_id'], fact['record_id'])
+                self._fill_events.acknowledge(fields['event_id'], record_id)
                 self._fill_events.maybe_spill()
             if len(self._fill_events) > self.settings.max_event_history:
                 raise ValueError('durable native event history exceeds configured identity budget')
@@ -287,50 +245,113 @@ class TradeLogger:
             while len(self._fills) > self.settings.capacity:
                 self._fills.popitem(last=False)
 
-        if account_cursor is not None:
-            self._account_last_event=account_cursor[2]
+    @staticmethod
+    def _fill_fields_of(p):
+        """The bookkeeping view (quantity/price/commission...) of a recorded order_filled payload."""
+        fields = dict(client_order_id=p.get('client_order_id'), venue_order_id=p.get('venue_order_id'),
+                      trade_id=p.get('trade_id'), instrument_id=p.get('instrument_id'), side=p.get('order_side'),
+                      quantity=p.get('last_qty'), price=p.get('last_px'), currency=p.get('currency'),
+                      event_id=p.get('event_id'), voided_qty=p.get('voided_qty'))
+        commission = p.get('commission')
+        if commission:
+            amount, _, currency = commission.partition(' ')
+            fields.update(commission=amount, commission_currency=currency or None)
+        for name in ('revision', 'correction_of', 'correction_kind', 'execution_source_ts_ns'):
+            if p.get(name) is not None:
+                fields[name] = p[name]
+        return {k: v for k, v in fields.items() if v is not None}
 
-    def record(self, kind, fields, *, source_ts_ns=None, observed_ts_ns=None, observed_mono_ns=None):
-        self._sequence += 1
+    def _run_identity(self):
+        import tradelearn
+        from tradelearn.core.observation_clock import CLOCK_DOMAIN
+        try:
+            import nautilus_trader
+            nautilus = nautilus_trader.__version__
+        except Exception:
+            nautilus = 'unknown'
+        settings = self.settings
+        return dict(source=settings.source, strategy_id=settings.strategy_id, account_id=settings.account_id,
+                    trade_learn=tradelearn.__version__, nautilus=nautilus, clock_domain=CLOCK_DOMAIN,
+                    framework_strategy_id=settings.framework_strategy_id,
+                    framework_account_id=settings.framework_account_id, volume_available=True)
+
+    def _append_counted(self, line):
+        """Every accepted line (run_start rewrites included) advances the acceptance ordinal the history spill
+        compares with the recorder's durable count."""
+        accepted = self.recorder.append(line)
+        if accepted and type(self._history_accepted) is int:
+            self._history_accepted += 1
+        return accepted
+
+    def _emit(self, kind, payload, *, observed_ts_ns=None, source_ts_ns=None, observed_mono_ns=None, ext=None):
+        """Write one record of the trading log format; returns its record id (``<run>:<seq>``)."""
         observed_ts_ns = time.time_ns() if observed_ts_ns is None else observed_ts_ns
         observed_mono_ns = self._monotonic_ns() if observed_mono_ns is None else observed_mono_ns
         if any(type(v) is not int or v < 0 for v in (observed_ts_ns, observed_mono_ns)):
             raise ValueError('invalid observation clock')
         if source_ts_ns is not None and (type(source_ts_ns) is not int or source_ts_ns < 0):
             raise ValueError('invalid source clock')
-        if kind in {'risk_check','exception'}:
-            field='risk_check_id' if kind=='risk_check' else 'exception_id'
-            fields=dict(fields)
-            fields.setdefault(field,f'{self.run_id}:{kind}:{uuid.uuid4().hex}')
-        source_fields = dict(fields)
-        info_present = (kind == 'account_observation' and source_fields.get('scope') in ('framework_account_event','framework_cache') and 'native_info' in source_fields)
-        native_info = source_fields.pop('native_info') if info_present else None
-        encoded_fields = public_value(source_fields)
-        if info_present:encoded_fields['native_info'] = native_info_value(native_info)
-        fact = dict(schema_version=1, source=self.settings.source, strategy_id=self.settings.strategy_id,
-                    account_id=self.settings.account_id, run_id=self.run_id,
-                    record_id=f'{self.run_id}:{self._sequence}', kind=kind, source_ts_ns=source_ts_ns,
-                    observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns, fields=encoded_fields)
-        from leafquant_monitor.codec import _encode_fact_and_json
-        fact, raw = _encode_fact_and_json(fact)
-        if len(raw.encode()) + 1 > 96 * 1024:
-            self._error = 'RecordExceedsTransportLineLimit'
-            raise ValueError('fact exceeds shared complete log-line transport limit')
         rejection_code = None
         try:
-            if not self.recorder.append(raw):
-                rejection_code = self._report_recorder_rejection()
-                raise RuntimeError('monitor record was not accepted')
-        except Exception as exc:
+            line = self.writer.emit(kind, payload, obs=observed_ts_ns, ts=source_ts_ns, mono=observed_mono_ns, ext=ext)
+            if len(line.encode()) + 1 > 96 * 1024:
+                self._error = 'RecordExceedsTransportLineLimit'
+                raise ValueError('record exceeds shared complete log-line transport limit')
+        except RuntimeError:
+            rejection_code = self._report_recorder_rejection()
             self._error = ('storage: recorder disk limit exceeded'
-                           if rejection_code == 'RECORDER_DISK_BUDGET_EXHAUSTED'
-                           else type(exc).__name__)
+                           if rejection_code == 'RECORDER_DISK_BUDGET_EXHAUSTED' else 'RuntimeError')
             raise
-        if type(self._history_accepted) is int:
-            self._history_accepted += 1
-        return fact
+        return f'{self.run_id}:{self.writer.seq}'
+
+    # Kinds written as they are (non-null fields); the others are mapped by ``record`` below.
+    _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception'})
+
+    def record(self, kind, fields, *, source_ts_ns=None, observed_ts_ns=None, observed_mono_ns=None):
+        """Single entry for facts the strategy layer observes; maps each onto the trading log format."""
+        clocks = dict(observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns)
+        if kind in {'risk_check', 'exception'}:
+            field = 'risk_check_id' if kind == 'risk_check' else 'exception_id'
+            fields = dict(fields)
+            fields.setdefault(field, f'{self.run_id}:{kind}:{uuid.uuid4().hex}')
+        if kind in self._PASS_THROUGH:
+            return self._emit(kind, public_value(dict(fields)), source_ts_ns=source_ts_ns, **clocks)
+        if kind == 'lifecycle':
+            payload = dict(phase=fields.get('state', 'unknown'), event=fields.get('event'), symbol=fields.get('symbol'))
+            return self._emit('lifecycle', payload, source_ts_ns=source_ts_ns, **clocks)
+        if kind == 'bar_observation':
+            metadata = fields.get('instrument_metadata')
+            if isinstance(metadata, dict) and metadata.get('id') and metadata['id'] not in self._instruments:
+                self._instruments[metadata['id']] = without_nulls(metadata)
+                self.writer.update_identity(instruments=list(self._instruments.values()))
+            return self._emit('bar', bar_payload(public_value(fields)), source_ts_ns=source_ts_ns, **clocks)
+        if kind == 'order_notify':
+            return self._emit('order_notify', public_value(dict(fields)), source_ts_ns=source_ts_ns, **clocks)
+        if kind == 'order_margin':
+            return self._emit('order_margin', public_value(dict(fields)), source_ts_ns=source_ts_ns, **clocks)
+        raise ValueError(f'no trading-log mapping for fact kind {kind!r}')
+
+    def take_tl_entry(self):
+        """The TradeLearn decision entry of the order now being submitted (once), or None for SDK-origin orders."""
+        entry, self._pending_tl_entry = self._pending_tl_entry, None
+        return entry
+
+    def log_order_intent(self, request, *, dispatch, decision=None, details=None, observed_ts_ns=None, observed_mono_ns=None):
+        """One ``order_intent`` per order, written BEFORE the order reaches Nautilus. ``decision`` is the TL entry
+        (clocks + market callback), absent for SDK-origin submissions; the quote comes from the bound reference."""
+        cid = request['client_order_id']
+        reference = self._order_references.get(cid)
+        payload = order_intent_payload(request, dispatch, decision=decision, reference=reference, details=details)
+        if reference is not None:
+            payload['reference_id'] = reference.get('reference_id')
+        trace = self._order_traces.get(cid)
+        if trace and 'trace_id' not in payload:
+            payload['trace_id'] = trace
+        return self._emit('order_intent', payload, observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns)
 
     def record_event(self, kind, event, *, observed_ts_ns=None, observed_mono_ns=None, extra=None):
+        if not hasattr(type(event), 'to_dict'):
+            return None  # no official serialisation (PositionOpened/Changed/Closed): derived from fills + account_snapshot
         if self.settings.framework_strategy_id is not None and getattr(event, 'strategy_id', None) is None:
             raise ValueError('event identity missing explicit native actor binding')
         bindings = {'strategy_id': self.settings.framework_strategy_id or self.settings.strategy_id,
@@ -430,8 +451,20 @@ class TradeLogger:
                     fields['correction_kind'] = 'fill_voided'
         if extra:
             fields.update(public_value(extra))
-        fact = self.record(kind, fields, source_ts_ns=getattr(event, 'ts_event', None),
-                           observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns)
+        body = type(event).to_dict(event) if hasattr(type(event), 'to_dict') else None
+        if body is None:
+            raise ValueError(f'{type(event).__name__} has no official serialisation; it is not a loggable order event')
+        ext = {}
+        if kind == 'order_filled' and fields.get('order_reference'):
+            ext['order_reference'] = fields['order_reference']
+        realized = fields.get('realized')
+        if realized:
+            ext['realized'] = realized
+        payload = order_event_payload(public_value(body), {k: fields.get(k) for k in (
+            'revision', 'correction_of', 'correction_kind', 'execution_source_ts_ns')})
+        record_id = self._emit(kind, payload, source_ts_ns=getattr(event, 'ts_event', None),
+                               observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns, ext=ext or None)
+        fact = dict(record_id=record_id, run_id=self.run_id)
         # Advance only after queue admission. A rejected append must be safe to
         # retry against the last accepted correction parent, including voids.
         if kind in ('order_filled', 'order_fill_voided') and trade and event_id:
@@ -500,145 +533,45 @@ class TradeLogger:
                     raise RuntimeError('exact order reference history budget exhausted; retain source and increase budget')
                 reference_id=self._reference_id(cid,reference,self.run_id)
                 prepared=dict(reference,reference_id=reference_id,reference_revision=0,origin_run_id=self.run_id)
-                # Persistence comes before exposure; logging failure cannot pretend
-                # a reference was captured for subsequent executions.
-                ref_fact = self.record('order_context',dict(context_type='submit_reference',client_order_id=cid,trace_id=trace_id,
-                    strategy_id=self.settings.framework_strategy_id or self.settings.strategy_id,
-                    account_id=self.settings.framework_account_id or self.settings.account_id,
-                    reference_id=reference_id,reference_revision=0,origin_run_id=self.run_id,reference=reference),
-                    source_ts_ns=reference['source_ts_ns'])
+                # Persisted with the order_intent that is written before the order reaches Nautilus.
         self._order_traces[cid] = trace_id
         if prepared is not None:
             self._order_references[cid]=prepared
-            if hasattr(self._order_references, 'acknowledge'):
-                self._order_references.acknowledge(cid, ref_fact['record_id'], accepted=self._history_accepted)
             if hasattr(self._order_references, 'maybe_spill'):
                 self._order_references.maybe_spill(self._history_durable_watermark)
 
-    @staticmethod
-    def _logical_account_info(info):
-        from leafquant_monitor.codec import decoded_info
-        return decoded_info(info)
-
-    def _remember_account_event(self, fields, digest=None):
-        event_id=fields['native_event_id']
-        if digest is None: digest=hashlib.sha256(json.dumps([fields['framework_account_id'],fields['source_ts_ns'],
-            fields['source_init_ts_ns'],fields['is_reported'],self._logical_account_info(fields['native_info'])],sort_keys=True,
-            separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
-        old=self._account_events.get(event_id)
-        if old is not None and old!=digest:raise ValueError('native account event identity conflict')
-        if old is None:
-            if len(self._account_events)>=self.settings.max_event_history:raise BufferError('account event identity budget exhausted')
-            self._account_events[event_id]=digest
-        self._account_last_event=event_id
-        return digest
-
-    def _account_event_gap(self, reason, observed_ts_ns):
-        if reason!=self._account_gap_reason:
-            self.record('account_observation',dict(scope='framework_account_event_gap',account_id=self.settings.account_id,
-                framework_account_id=self.settings.framework_account_id or self.settings.account_id,
-                reason=reason,coverage='retained_framework_cache_only'),observed_ts_ns=observed_ts_ns)
-            self._account_gap_reason=reason
-
-    def _begin_account_event_scan(self, cache, observed_ts_ns):
-        scan=self._pending_account_scan
-        if scan is None or scan.done:
-            scan=_AccountEventScan(self._iter_account_events(cache,observed_ts_ns))
-            self._pending_account_scan=scan
-        return scan
-
-    def _release_account_event_scan(self, scan):
-        if self._pending_account_scan is scan:self._pending_account_scan=None
-
-    def _drain_account_event_scan(self):
-        scan=self._pending_account_scan
-        if scan is None:return None
-        try:return scan.finish()
-        finally:self._release_account_event_scan(scan)
-
-    def _sample_account_events(self, cache, observed_ts_ns):
-        # Explicit synchronous sampling observes a fresh view after any older scan.
-        self._drain_account_event_scan()
-        scan=self._begin_account_event_scan(cache,observed_ts_ns)
-        try:return scan.finish()
-        finally:self._release_account_event_scan(scan)
-
-    def _iter_account_events(self, cache, observed_ts_ns):
-        from nautilus_trader.model import AccountId
-        native_id=AccountId(self.settings.framework_account_id or self.settings.account_id)
-        try:
-            account=cache.account(native_id)
-            if account is None:raise LookupError()
-            yield
-            events=getattr(account,'events',None)
-            if not isinstance(events,list):raise LookupError()
-        except Exception:
-            self._account_event_gap('account_events_unavailable',observed_ts_ns);return
-        if not events:
-            self._account_event_gap('account_events_empty',observed_ts_ns);return
-        if len(events)>self.settings.max_event_history:
-            self._account_event_gap('account_events_budget_exceeded',observed_ts_ns);return
-        yield
-        ids=[]
-        for event in events:
-            ids.append(public_value(getattr(event,'event_id',None)))
-            yield
-        if any(not isinstance(i,str) or not i for i in ids) or len(set(ids))!=len(ids):
-            self._account_event_gap('account_event_identity_invalid',observed_ts_ns);return
-        if self._account_recovery_ambiguous:
-            self._account_event_gap('account_event_recovery_order_ambiguous',observed_ts_ns)
-            self._account_recovery_ambiguous=False
-        elif self._account_last_event is not None and self._account_last_event not in ids:
-            self._account_event_gap('previous_account_event_not_retained',observed_ts_ns)
-        else:self._account_gap_reason=None
-        retained=set(ids)
-        self._account_events=OrderedDict((k,v) for k,v in self._account_events.items() if k in retained)
-        self._account_info_carriers={k:v for k,v in self._account_info_carriers.items() if k in retained}
-        changed = False
-        for event,event_id in zip(events,ids):
-            yield
-            account_id=public_value(getattr(event,'account_id',None))
-            timestamp=getattr(event,'ts_event',None);initial=getattr(event,'ts_init',None)
-            reported=getattr(event,'is_reported',None)
-            if (account_id!=(self.settings.framework_account_id or self.settings.account_id)
-                or type(timestamp) is not int or timestamp<=0 or type(initial) is not int or initial<=0 or type(reported) is not bool):
-                self._account_event_gap('account_event_identity_or_clock_invalid',observed_ts_ns);return
-            fields=dict(scope='framework_account_event',account_id=self.settings.account_id,
-                framework_account_id=account_id,framework_strategy_id=self.settings.framework_strategy_id or self.settings.strategy_id,
-                native_event_id=event_id,source_ts_ns=timestamp,source_init_ts_ns=initial,is_reported=reported,
-                native_info=native_info_value(getattr(event,'info',None)),coverage='retained_framework_cache_only')
-            carrier=hashlib.sha256(json.dumps([account_id,timestamp,initial,reported,fields['native_info']],sort_keys=True,
-                separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
-            if event_id in self._account_events and self._account_info_carriers.get(event_id)==carrier:
-                continue
-            digest=hashlib.sha256(json.dumps([account_id,timestamp,initial,reported,self._logical_account_info(fields['native_info'])],sort_keys=True,
-                separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
-            if event_id in self._account_events:
-                if self._account_events[event_id]!=digest:raise ValueError('native account event identity conflict')
-                self._account_info_carriers[event_id]=carrier
-                continue
-            if len(self._account_events)>=self.settings.max_event_history:
-                self._account_event_gap('account_event_identity_budget_exceeded',observed_ts_ns);return
-            try:
-                self.record('account_observation',fields,source_ts_ns=timestamp,observed_ts_ns=observed_ts_ns)
-            except ValueError:
-                self._account_event_gap('account_event_record_rejected',observed_ts_ns);return
-            self._remember_account_event(fields,digest)
-            self._account_info_carriers[event_id]=carrier
-            changed = True
-        return changed
-
-    def sample_account(self, cache, *, observed_ts_ns):
-        self._sample_account_events(cache, observed_ts_ns)
-        return self._record_account_snapshot(cache, observed_ts_ns=observed_ts_ns)
-
-    def _record_account_snapshot(self, cache, *, observed_ts_ns):
-        fields = framework_snapshot(cache, self.settings.account_id, self.settings.strategy_id,
-                                    observed_ts_ns=observed_ts_ns,
-                                    framework_strategy_id=self.settings.framework_strategy_id,
-                                    framework_account_id=self.settings.framework_account_id)
-        return self.record('account_observation', fields, source_ts_ns=fields['source_ts_ns'],
-                           observed_ts_ns=observed_ts_ns)
+    def sample_account(self, cache, *, observed_ts_ns, force=False):
+        """One atomic ``account_snapshot`` when the account, positions or open orders changed since the last one, or
+        when the heartbeat (60 s) is due; the snapshot is read from the official cache on the framework thread."""
+        from .log import reports
+        settings = self.settings
+        account_id = settings.framework_account_id or settings.account_id
+        from nautilus_trader.model import AccountId, StrategyId
+        native_account = AccountId(account_id)
+        account = cache.account(native_account)
+        if account is None or getattr(account, 'last_event', None) is None:
+            return None
+        state = reports.account_state_dict(account.last_event)
+        actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
+        positions = cache.positions_open(strategy_id=actor, account_id=native_account)
+        orders = cache.orders_open(strategy_id=actor, account_id=native_account)
+        position_reports = [reports.position_report(p, account_id=native_account, ts_init=observed_ts_ns) for p in positions]
+        order_reports = [reports.order_report(o, account_id=native_account, ts_init=observed_ts_ns) for o in orders]
+        payload = dict(state=state, positions=dict(complete=True, reports=position_reports),
+                       open_orders=dict(complete=True, reports=order_reports))
+        # report_id/ts_init are fresh per sample and must not make an unchanged account look changed
+        def stable(rows):
+            return [{k: v for k, v in row.items() if k not in ('report_id', 'ts_init')} for row in rows]
+        fingerprint = json.dumps([state, stable(position_reports), stable(order_reports)], sort_keys=True,
+                                 separators=(',', ':'), ensure_ascii=False)
+        last = self._last_snapshot
+        if (not force and last is not None and last[0] == fingerprint
+                and observed_ts_ns - last[1] < ACCOUNT_HEARTBEAT_NS):
+            return None
+        record_id = self._emit('account_snapshot', payload, observed_ts_ns=observed_ts_ns,
+                               source_ts_ns=state.get('ts_event'))
+        self._last_snapshot = (fingerprint, observed_ts_ns)
+        return record_id
 
     @staticmethod
     def _safe_error_class(value):
@@ -743,17 +676,14 @@ class TradeLogger:
     def close(self):
         # Seal local raw data. Network sending stops asynchronously; no network
         # wait is added to the framework lifecycle callback.
-        try:
-            self._drain_account_event_scan()
-        finally:
-            for name in ('_order_references', '_fill_events'):
-                history = getattr(self, name, None)
-                close = getattr(history, 'close', None)
-                if callable(close):
-                    close()
-            result = json.loads(self.recorder.close())
-            if self.sender is not None:
-                self.sender.stop.set()
+        for name in ('_order_references', '_fill_events'):
+            history = getattr(self, name, None)
+            close = getattr(history, 'close', None)
+            if callable(close):
+                close()
+        result = json.loads(self.recorder.close())
+        if self.sender is not None:
+            self.sender.stop.set()
         return result
 
     def finish_delivery(self, timeout=30):

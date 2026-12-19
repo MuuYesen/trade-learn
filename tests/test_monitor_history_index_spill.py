@@ -17,6 +17,7 @@ def settings(directory, *, hot=0, max_history=100_000, batch=2):
     return MonitorSettings(
         "CTRADER", "ic-test", "123", directory, max_event_history=max_history,
         history_hot_limit=hot, history_spill_batch=batch,
+        framework_strategy_id="IC-001", framework_account_id="CTRADER-123",
     )
 
 
@@ -122,12 +123,12 @@ def test_low_max_event_history_without_spill_opt_in_still_valid():
 
 
 def test_recovery_compact_keeps_fill_and_reference_exact_fields():
-    fill = dict(kind="order_filled", fields=dict(event_id="E1", trade_id="T1", quantity="1", price="2"))
-    ctx = dict(kind="order_context", fields=dict(context_type="submit_reference", client_order_id="C1",
-                                                  reference=dict(price="1", side="BUY")))
+    fill = dict(run="r", seq=2, kind="order_filled", obs=1, p=dict(event_id="E1", trade_id="T1", last_qty="1", last_px="2"))
+    intent = dict(run="r", seq=1, kind="order_intent", obs=1, p=dict(client_order_id="C1", reference_id="ref"))
     assert RecoveryIndex._compact(fill) == fill
-    assert RecoveryIndex._compact(ctx) == ctx
-    assert RecoveryIndex._compact(dict(kind="order_context", fields=dict(context_type="other"))) is None
+    assert RecoveryIndex._compact(intent) == intent
+    assert RecoveryIndex._compact(dict(run="r", seq=3, kind="order_intent", obs=1, p=dict(client_order_id="C2"))) is None
+    assert RecoveryIndex._compact(dict(run="r", seq=4, kind="bar", obs=1, p={})) is None
 
 
 def test_logger_close_releases_index_store():
@@ -174,22 +175,24 @@ def test_logger_spills_only_after_native_recorder_confirms_durability(tmp_path):
     recorder = QueuedRecorder(tmp_path)
     logger = TradeLogger(settings(str(tmp_path), hot=1, batch=1), recorder=recorder)
 
+    from tests.log_events import order_filled
+    ids = {}
+
     def record_fill(n):
-        event = SimpleNamespace(strategy_id="ic-test", account_id="123", client_order_id=f"C{n}",
-                                instrument_id="BTCUSD.CTRADER", order_side="BUY", last_qty="0.01",
-                                last_px="100.25", trade_id=f"T{n}", id=f"E{n}", ts_event=1_000+n)
+        event = order_filled(f"C{n}", f"T{n}", ts_event=1_797_000_000_000_000_000 + n)
+        ids[n] = str(event.event_id)
         logger.record_event("order_filled", event)
 
     for n in range(3):
         record_fill(n)
     assert len(logger._fill_events._hot) == 3
     assert logger._fill_events._store is None
-    recorder.durable = 2
+    recorder.durable = 3  # run_start + the first two fills are durable
     record_fill(3)
     assert len(logger._fill_events._hot) == 2
     assert logger._fill_events._store.count("fill_event") == 2
-    assert {"E2", "E3"} == logger._fill_events._hot.keys()
-    assert logger._fill_events["E0"]["trade_id"] == "T0"
+    assert {ids[2], ids[3]} == logger._fill_events._hot.keys()
+    assert logger._fill_events[ids[0]]["trade_id"] == "T0"
     logger.close()
 
 
@@ -299,6 +302,8 @@ def test_logger_identity_maps_stay_flat_per_order_with_spill(tmp_path):
 
         flush = close = status
 
+    from tests.log_events import order_filled
+
     def slope(hot):
         make_private_test_directory(tmp_path)
         directory = tmp_path / ("spill" if hot else "plain")
@@ -313,10 +318,8 @@ def test_logger_identity_maps_stay_flat_per_order_with_spill(tmp_path):
                 cid = f"C{n}"
                 logger.bind_order(cid, f"trace{n}")
                 for leg in range(2):
-                    logger.record_event("order_filled", SimpleNamespace(
-                        strategy_id="ic-test", account_id="123", client_order_id=cid,
-                        instrument_id="BTCUSD.CTRADER", order_side="BUY", last_qty="0.01",
-                        last_px="100.25", trade_id=f"T{n}-{leg}", id=f"E{n}-{leg}", ts_event=1_000 + n))
+                    logger.record_event("order_filled", order_filled(cid, f"T{n}-{leg}",
+                                                                      ts_event=1_797_000_000_000_000_000 + n))
                 if n in (3500, 7000):
                     gc.collect()
                     marks[n] = tracemalloc.get_traced_memory()[0]

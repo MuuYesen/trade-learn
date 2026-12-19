@@ -95,7 +95,7 @@ def _validate_payload(kind, payload):
     if kind == "account_snapshot":
         state, positions = payload["state"], payload["positions"]
         for key, typ in (("account_id", "str"), ("account_type", "str"), ("balances", "list"),
-                         ("is_reported", "bool"), ("ts_event", "ns"), ("ts_init", "ns")):
+                         ("reported", "bool"), ("ts_event", "ns"), ("ts_init", "ns")):
             if key not in state:
                 raise InvalidRecord(f"account_snapshot.state.{key}: required")
             _check_type(state[key], typ, f"account_snapshot.state.{key}")

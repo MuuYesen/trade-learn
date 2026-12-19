@@ -68,9 +68,6 @@ class TradeLogStrategy(Strategy):
         self._monitor_last_account_snapshot_ns = None
         self._monitor_account_query_pending = False
         self._monitor_account_query_handle = None
-        self._monitor_account_scan_task = None
-        self._monitor_account_scan = None
-        self._monitor_account_snapshot_requested = False
         self._monitor_market = {}
         self._monitor_expected_market = {}
         self._monitor_bar_sources = {}
@@ -180,72 +177,8 @@ class TradeLogStrategy(Strategy):
         except Exception as exc:
             self._observation_error(exc)
 
-    def _queue_monitor_account_scan(self, snapshot_due):
-        self._monitor_account_snapshot_requested |= snapshot_due
-        if self._monitor_account_scan_task is not None:return
-        try:loop=asyncio.get_running_loop()
-        except RuntimeError:
-            # Synchronous engines/backtests have no live async dispatch to starve.
-            observed=self._wall_ns()
-            changed=self.logger._sample_account_events(self._monitor_cache,observed)
-            if changed or self._monitor_account_snapshot_requested:
-                self.logger._record_account_snapshot(self._monitor_cache,observed_ts_ns=observed)
-                self._monitor_last_account_snapshot_ns=observed
-            self._monitor_account_snapshot_requested=False
-            return
-        self._monitor_account_scan_task=loop.create_task(self._run_monitor_account_scan())
-
-    async def _run_monitor_account_scan(self):
-        scan=None
-        try:
-            # Capture the view on its framework thread at the actual scan start.
-            scan=self.logger._begin_account_event_scan(self._monitor_cache,self._wall_ns())
-            self._monitor_account_scan=scan
-            while not scan.done:
-                deadline=time.monotonic_ns()+2_000_000
-                for _ in range(16):
-                    if not scan.step():break
-                    if time.monotonic_ns()>=deadline:break
-                if not scan.done:await asyncio.sleep(0)
-            if self._monitor_running and (scan.result or self._monitor_account_snapshot_requested):
-                # A snapshot reads the current cache, so it gets its own fresh clock.
-                observed=self._wall_ns()
-                self.logger._record_account_snapshot(self._monitor_cache,observed_ts_ns=observed)
-                self._monitor_last_account_snapshot_ns=observed
-            self._monitor_account_snapshot_requested=False
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            self._observation_error(exc)
-        finally:
-            if scan is not None:self.logger._release_account_event_scan(scan)
-            if self._monitor_account_scan is scan:self._monitor_account_scan=None
-            if self._monitor_account_scan_task is asyncio.current_task():
-                self._monitor_account_scan_task=None
-
-    def _finish_monitor_account_scan(self):
-        task=self._monitor_account_scan_task
-        scan=self._monitor_account_scan
-        self._monitor_account_scan_task=None;self._monitor_account_scan=None
-        if task is not None:task.cancel()
-        try:
-            if scan is not None:
-                changed=scan.finish()
-                self.logger._release_account_event_scan(scan)
-            elif task is not None:
-                # The queued task may not have started; fulfill its fact capture.
-                changed=self.logger._sample_account_events(self._monitor_cache,self._wall_ns())
-            else:return
-            if changed or self._monitor_account_snapshot_requested:
-                observed=self._wall_ns()
-                self.logger._record_account_snapshot(self._monitor_cache,observed_ts_ns=observed)
-                self._monitor_last_account_snapshot_ns=observed
-        except Exception as exc:self._observation_error(exc)
-        finally:self._monitor_account_snapshot_requested=False
-
     def _stop_monitor(self):
         self._monitor_running = False
-        self._finish_monitor_account_scan()
         if self._monitor_account_query_handle is not None:
             self._monitor_account_query_handle.cancel()
             self._monitor_account_query_handle = None
@@ -304,13 +237,11 @@ class TradeLogStrategy(Strategy):
                 if self._monitor_cache is None:
                     raise RuntimeError('framework cache not bound; call prepare_monitor after registration')
                 period = self.logger.settings.account_seconds * 1_000_000_000
-                dispatched = False
                 if (self._monitor_last_account_ns is None or observed - self._monitor_last_account_ns >= period):
-                    dispatched = self._request_monitor_account()
+                    self._request_monitor_account()
                     self._monitor_last_account_ns = observed
-                last = self._monitor_last_account_snapshot_ns
-                due = last is None or observed - last >= period
-                self._queue_monitor_account_scan(due and (last is None or not dispatched))
+                # Atomic snapshot of the official cache; written only on change plus the 60 s heartbeat.
+                self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed)
             except Exception as exc:
                 self._observation_error(exc)
         self._observe(self._market_summary, observed)
@@ -441,78 +372,58 @@ class TradeLogStrategy(Strategy):
             quantity_unit=profile['quantity_unit'] if profile else None)
         self.logger.record('bar_observation',fields,source_ts_ns=bar.ts_event)
 
-    def _request(self, order, anchor=None):
-        if anchor is False:
-            # An entry clock failed. Keep the request fact without claiming a
-            # later clock as the missing SDK entry boundary.
-            cid = str(order.client_order_id)
-            self._observe(self.logger.record, 'submit_request',
-                dict(public_fields(order, ('client_order_id', 'instrument_id', 'side', 'quantity', 'price')),
-                     phase='local_request', trace_id=self.logger._order_traces.get(cid),
-                     clock_domain=self.monitor_clock_domain))
-            return cid
-        if anchor is None:
-            anchor = (self._event_monotonic_ns(), self._wall_ns())
+    def _intent_request(self, order, anchor):
+        """The facts of one submission known before it reaches Nautilus (never evidence of venue submission)."""
+        if not anchor:
+            return None  # an entry clock failed: no intent is claimed; the order's latency stays missing
         mono, wall = anchor
-        cid = str(order.client_order_id)
         scope = self._monitor_market_context.get()
         origin = scope['origin'] if scope is not None and scope['active'] else None
         if origin is not None and origin['instrument_id'] != str(order.instrument_id):
             origin = None
-        # Every invocation is a request, never evidence of venue submission.
-        self._observe(self.logger.record, 'submit_request',
-            dict(public_fields(order, ('client_order_id', 'instrument_id', 'side', 'quantity', 'price')),
-                 phase='local_request', trace_id=self.logger._order_traces.get(cid),
-                 clock_domain=self.monitor_clock_domain, timing_origin='SDK_SUBMIT_CALL_V1',
-                 submit_mono_ns=mono, submit_utc_ns=wall, causal_market=origin),
-            observed_ts_ns=wall, observed_mono_ns=mono)
-        return cid
+        request = {k: v for k, v in public_fields(order, ('client_order_id', 'instrument_id', 'side', 'quantity',
+                                                          'price')).items() if v is not None}
+        request.update(submit_mono_ns=mono, submit_utc_ns=wall, causal_market=origin)
+        return request
+
+    def _write_intent(self, order, anchor, public_anchor):
+        """``order_intent`` goes to the log BEFORE the order reaches Nautilus, so every later order event of this
+        client order id finds its decision clock and timing origin."""
+        request = self._intent_request(order, anchor)
+        if request is None or not public_anchor:
+            return
+        dispatch = dict(nautilus_api_entry_mono_ns=public_anchor[0], nautilus_api_entry_utc_ns=public_anchor[1])
+        self.logger.log_order_intent(request, dispatch=dispatch, decision=self.logger.take_tl_entry(),
+                                     observed_ts_ns=public_anchor[1], observed_mono_ns=public_anchor[0])
 
     def _before_native_submission(self,order,position_id=None,client_id=None,params=None):
         """Executor preflight; exceptions block dispatch and are never observer-isolated."""
 
-    def _record_submit_dispatch(self, cid, public_anchor):
-        fields = {'client_order_id': cid, 'phase': 'local_dispatch'}
-        if public_anchor is not None:
-            mono, wall = public_anchor
-            fields.update(nautilus_api_entry_mono_ns=mono, nautilus_api_entry_utc_ns=wall,
-                          nautilus_api_clock_domain=self.monitor_clock_domain,
-                          nautilus_api_origin='NAUTILUS_PUBLIC_SUBMIT_V1')
-        self.logger.record('submit_dispatch', fields)
-
     def submit_order(self, order, position_id=None, client_id=None, params=None):
         self._before_native_submission(order,position_id,client_id,params)
         anchor = self._observe(lambda: (self._event_monotonic_ns(), self._wall_ns()))
-        cid = self._observe(self._request, order, anchor if anchor is not None else False)
         public_anchor = self._observe(lambda: (self._event_monotonic_ns(), self._wall_ns()))
+        self._observe(self._write_intent, order, anchor, public_anchor)
         try:
             result = super().submit_order(order, position_id=position_id, client_id=client_id, params=params)
         except Exception as exc:
             self._observe(self.logger.record, 'exception', {'operation': 'submit_order', 'exception_type': type(exc).__name__,
-                                                          'client_order_id': cid})
+                                                          'client_order_id': str(order.client_order_id)})
             raise
-        self._observe(self._record_submit_dispatch, cid, public_anchor)
         return result
-
-    def _request_list(self, order_list, anchor=None):
-        # Official rc7 OrderFactory.bracket returns list[OrderAny], and
-        # Strategy.submit_order_list consumes that sequence (not model.OrderList).
-        cids = [self._observe(self._request, order, anchor) for order in order_list]
-        return [cid for cid in cids if cid is not None]
 
     def submit_order_list(self, order_list, position_id=None, client_id=None, params=None):
         for order in order_list:self._before_native_submission(order,position_id,client_id,params)
         anchor = self._observe(lambda: (self._event_monotonic_ns(), self._wall_ns()))
-        cids = self._observe(self._request_list, order_list, anchor if anchor is not None else False) or []
         public_anchor = self._observe(lambda: (self._event_monotonic_ns(), self._wall_ns()))
+        for order in order_list:
+            self._observe(self._write_intent, order, anchor, public_anchor)
         try:
             result = super().submit_order_list(order_list, position_id=position_id, client_id=client_id, params=params)
         except Exception as exc:
             self._observe(self.logger.record, 'exception', {'operation': 'submit_order_list', 'exception_type': type(exc).__name__,
-                                                          'client_order_ids': cids})
+                                                          'client_order_ids': [str(o.client_order_id) for o in order_list]})
             raise
-        for cid in cids:
-            self._observe(self._record_submit_dispatch, cid, public_anchor)
         return result
 
     def _instrument_metadata(self, event):
@@ -536,11 +447,8 @@ class TradeLogStrategy(Strategy):
         # Capture the first public callback boundary before metadata/log work.
         monotonic, observed = self._event_monotonic_ns(), self._wall_ns()
         self._monitor_callback_observation = dict(observed_ts_ns=observed, observed_mono_ns=monotonic)
-        metadata = self._observe(self._instrument_metadata, event)
         self._observe(self.logger.record_event, callback[3:], event,
-                      observed_ts_ns=observed, observed_mono_ns=monotonic,
-                      extra={'instrument_metadata': metadata, 'clock_domain': self.monitor_clock_domain,
-                             'timing_origin': 'SDK_SUBMIT_CALL_V1'})
+                      observed_ts_ns=observed, observed_mono_ns=monotonic)
 
 
 def _callback_entry(name):

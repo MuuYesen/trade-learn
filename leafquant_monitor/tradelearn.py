@@ -132,23 +132,19 @@ class _Monitor:
     def observe(self, event):
         runtime = event.details.get('runtime_context') or {}
         source_ts = runtime.get('ts_event_ns')
-        fields = dict(event=event.name, phase=event.phase, run_context=_plain(self.context))
+        fields = dict(event=event.name, phase=event.phase)
         if runtime.get('symbol') is not None:
             fields['symbol'] = runtime['symbol']
         if event.phase == 'error':
             fields['exception_type'] = event.error_type
             self.logger.record('exception', fields, source_ts_ns=source_ts)
             return
-        if event.name.startswith('intent.'):
-            fields.update(context_type='tradelearn_intent', details=_intent_details(event.details))
-            self.logger.record('order_context', fields, source_ts_ns=source_ts)
-            return
         fields['state'] = event.name.removeprefix('lifecycle.')
         if event.name == 'lifecycle.start':
-            fields['run_context'].pop('benchmark', None)
             declared = event.details.get('run_context', {})
-            if 'benchmark' in declared:
-                fields['run_context']['benchmark'] = _plain(declared['benchmark'])
+            if isinstance(declared.get('benchmark'), str) and declared['benchmark']:
+                # The declared benchmark is a run-level fact: it goes into run_start (rewritten before this record).
+                self.logger.writer.update_identity(benchmark={'name': declared['benchmark']})
         if event.name != 'lifecycle.closed':
             self.logger.record('lifecycle', fields, source_ts_ns=source_ts)
             return
@@ -204,8 +200,8 @@ def _assemble(strategy):
     strategy._leafquant_tl_monitor = monitor
     strategy.monitor_logger = logger
     return ObserverSpec(observer=monitor.observe, events=frozenset({
-        'lifecycle.setup', 'lifecycle.init', 'lifecycle.start', 'lifecycle.stop', 'lifecycle.closed',
-        'intent.submit_order', 'intent.cancel_order'}), phases=('after',),
+        'lifecycle.setup', 'lifecycle.init', 'lifecycle.start', 'lifecycle.stop', 'lifecycle.closed'}),
+        phases=('after',),
         context=context, error_handler=monitor.failed)
 
 
