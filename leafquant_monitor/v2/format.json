@@ -65,7 +65,7 @@
         "volume_available": "bool"
       },
       "extra": "deny",
-      "doc": "每个轮转段开头及进程重启后的首段重写；同一 run 内身份键必须与首次一致；解码器取段内最近的 run_start"
+      "doc": "进程启动/重连后首行写，并由写入端每小时或每 5 万行（先到者）周期重写；不保证每个轮转段开头都有。读方不得依赖段首 run_start：统一用 run_start_of(run, lines) 并按 run 从 VL 查询（run_start 为流字段）+ 持久缓存；同一 run 内身份键必须与首次一致"
     },
     "order_initialized": {
       "nautilus": "OrderInitialized",
@@ -341,5 +341,9 @@
       "adapter"
     ],
     "doc": "order_filled.ext.order_reference={instrument_id,side,price,price_currency,quantity_unit,source_ts_ns,source_reference,reference_id,reference_revision}：成交时刻的下单参考价，滑点/参考价读方使用（v1 order_filled.order_reference）；account_snapshot.ext.positions 每品种含 avg_price；订单事件的 trace_id、phase、clock_domain、instrument_metadata 在 v2 不写（读方 12-19 核对：均被语义哈希排除、无人使用）"
+  },
+  "run_start_rewrite": {
+    "hours": 1,
+    "records": 50000
   }
 }
