@@ -100,8 +100,11 @@ Engine、Lite 及组合权重提交共用原有 `intent.submit_order`。日志�
 | `target` | 调仓目标为 `{"type": "size" | "value" | "percent" | "weight", "value": 数值}`，常规交易为 `null`。比例以 1 表示 100% |
 | `pre_position` | 下单前券商投影提供的有符号实际持仓。不可得时为 `null` |
 | `target_position` | 调仓委托的有效目标数量，即 `pre_position` 加有符号委托数量。反映取整和数量限制，持仓不可得时为 `null` |
+| `decision_timing` | 可选的决策与提交时钟，见下文 |
 | `order` | 成功提交后的标识，包括可用的 `ref`、`client_oid`、`order_id` |
 | `parent_order`、`replaces` | 存在对应关联时记录原单可用的 `ref`、`client_oid` |
+
+`decision_timing` 随 `intent.submit_order/after` 写入已有订单意图。它记录同一次同步 `next` 或 `prenext` 的入口 `decision_mono_ns`、TradeLearn 提交入口 `submit_mono_ns`、该提交的 UTC Unix 纳秒 `submit_ts_ns` 和 `clock_domain`。下游可用两个同域单调时点之差计算策略回调内的提交前耗时。没有活动的策略回调时省略该字段。行情入口、原生执行回报和回调后的异步工作各有自己的观测边界。
 
 `order_target_percent` 保留原有按账户权益计算目标价值的路径。普通股票按价值差额计算委托数量并向零取整，市值乘数及 Engine 佣金模型按原接口生效。外层百分比留在日志中。组合调仓的 `weight` 为标的请求权重，委托数量沿用既有卖出优先、在途与整手限制。
 

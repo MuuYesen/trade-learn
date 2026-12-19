@@ -105,6 +105,31 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(len(self.timing('tl_order_notification_entry')),4)
         self.assertTrue(all(x['kind']=='order_context' for x in self.timing()))
         self.assertFalse(any(x['kind'] in ('order_accepted','order_filled') for x in self.rec.rows));r.stop()
+    def test_order_intent_uses_callback_and_original_submit_clocks(self):
+        r, broker = self.runtime()
+        r.step_market('BTC', NS(ts_event=100), kind='tick')
+        [intent] = [row['fields'] for row in self.rec.rows
+                    if row['fields'].get('context_type') == 'tradelearn_intent']
+        [submission] = self.timing('tl_submit_entry')
+        details = intent['details']
+        clock = details['decision_timing']
+        self.assertEqual(details['order']['client_oid'], next(iter(broker._orders)))
+        self.assertEqual(clock['decision_mono_ns'],
+                         submission['fields']['market_callback_entry']['business_callback_mono_ns'])
+        self.assertEqual(clock['submit_mono_ns'], submission['observed_mono_ns'])
+        self.assertEqual(clock['submit_ts_ns'], submission['observed_ts_ns'])
+        self.assertEqual(clock['clock_domain'], submission['fields']['clock_domain'])
+        r.stop()
+
+    def test_submit_outside_callback_does_not_invent_decision_clock(self):
+        r, _ = self.runtime(body=lambda strategy: None)
+        r.step_market('BTC', NS(ts_event=100), kind='tick')
+        r.strategy.buy(size=.01, tif='ioc')
+        [intent] = [row['fields'] for row in self.rec.rows
+                    if row['fields'].get('context_type') == 'tradelearn_intent']
+        self.assertNotIn('decision_timing', intent['details'])
+        r.stop()
+
     def test_market_origin_precedes_feed_and_indicator_preparation(self):
         r,b=self.runtime();seen=[];advance=r._advance_market
         def observed(*args):seen.append(monotonic_ns());return advance(*args)

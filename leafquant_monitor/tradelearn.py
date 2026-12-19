@@ -9,6 +9,7 @@ import logging
 from types import MappingProxyType
 
 import tradelearn
+from tradelearn.core.observation_clock import CLOCK_DOMAIN
 from tradelearn.core.strategy_events import OBSERVER_API_VERSION, ObserverSpec
 from tradelearn.engine import Strategy
 
@@ -71,10 +72,11 @@ def _binding(context, settings):
             raise ValueError(f'monitor context {key} differs from logger binding')
 
 
-def _intent_details(details):
+def _intent_details(event):
     # Runtime snapshots include the feed and the returned order projection.
     # Neither is another execution fact: keep only the request and correlation
     # identifiers plus the pre-submit signed quantity, never fills or fees.
+    details = event.details
     result = {key: _plain(details[key]) for key in
               ('side', 'size', 'price', 'exectype', 'controls',
                'purpose', 'target', 'pre_position', 'target_position', 'parent_order', 'replaces') if key in details}
@@ -89,6 +91,17 @@ def _intent_details(details):
                     identifiers[key] = _plain(info[key])
         if identifiers:
             result['order'] = identifiers
+    if event.name == 'intent.submit_order' and event.phase == 'after':
+        parent = event.callback_context or {}
+        entry = details.get('entry_clock')
+        if entry and parent.get('callback') in {'business.next', 'business.prenext'}:
+            decision = parent.get('observed_mono_ns')
+            submit, submit_ts = entry
+            if type(decision) is int and 0 < decision <= submit:
+                result['decision_timing'] = dict(
+                    decision_mono_ns=decision, submit_mono_ns=submit,
+                    submit_ts_ns=submit_ts, clock_domain=CLOCK_DOMAIN,
+                )
     return result
 
 
@@ -140,7 +153,7 @@ class _Monitor:
             self.logger.record('exception', fields, source_ts_ns=source_ts)
             return
         if event.name.startswith('intent.'):
-            fields.update(context_type='tradelearn_intent', details=_intent_details(event.details))
+            fields.update(context_type='tradelearn_intent', details=_intent_details(event))
             self.logger.record('order_context', fields, source_ts_ns=source_ts)
             return
         fields['state'] = event.name.removeprefix('lifecycle.')
@@ -169,7 +182,7 @@ class _Monitor:
 def _assemble(strategy):
     supported = (
         '0.2.9', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7rc1',
-        '0.4.0', '0.4.1', '0.4.2', '0.4.3', '0.4.4', '0.4.5', '0.4.6', '0.4.7', '0.5.0', '0.5.1',
+        '0.4.0', '0.4.1', '0.4.2', '0.4.3', '0.4.4', '0.4.5', '0.4.6', '0.4.7', '0.5.0', '0.5.1', '0.5.2',
     )
     if tradelearn.__version__ not in supported or OBSERVER_API_VERSION != 1:
         raise RuntimeError(f"TradeLearn {', '.join(supported)} with observer API v1 required")
