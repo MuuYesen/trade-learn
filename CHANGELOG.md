@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### [0.5.2] 源码候选
+
+- 新增 `tradelearn.core.costs.MeasuredCosts`：把实盘实测成本（单边滑点与手续费，基点）作为带版本号的回测成本参数，`configure(broker)` 一步写入滑点与手续费；同一版本号可回放历史成本，不改变引擎撮合语义。
+
 ### [0.5.1] 源码候选
 
 - 策略可声明复盘基准。运行时将基准写入启动事件的只读运行上下文，启用策略日志时记录为 `fields.run_context.benchmark`。
