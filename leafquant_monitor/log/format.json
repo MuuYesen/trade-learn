@@ -84,7 +84,21 @@
         "ts_event": "ns",
         "ts_init": "ns"
       },
-      "extra": "allow"
+      "extra": "allow",
+      "optional": {
+        "reason": "str",
+        "reason_class": "str"
+      },
+      "enum": {
+        "reason_class": [
+          "limit_up",
+          "limit_down",
+          "suspended",
+          "price_band",
+          "other"
+        ]
+      },
+      "doc": "reason_class=原因归类（limit_up|limit_down|suspended|price_band|other），由适配器/日志层按原因归类，原文原因仍在 reason；A 股涨跌停/停牌未成交占比依赖它；写入端随 0.5.3"
     },
     "order_submitted": {
       "nautilus": "OrderSubmitted",
@@ -121,7 +135,21 @@
         "ts_event": "ns",
         "ts_init": "ns"
       },
-      "extra": "allow"
+      "extra": "allow",
+      "optional": {
+        "reason": "str",
+        "reason_class": "str"
+      },
+      "enum": {
+        "reason_class": [
+          "limit_up",
+          "limit_down",
+          "suspended",
+          "price_band",
+          "other"
+        ]
+      },
+      "doc": "reason_class=原因归类（limit_up|limit_down|suspended|price_band|other），由适配器/日志层按原因归类，原文原因仍在 reason；A 股涨跌停/停牌未成交占比依赖它；写入端随 0.5.3"
     },
     "order_canceled": {
       "nautilus": "OrderCanceled",
@@ -133,7 +161,21 @@
         "ts_event": "ns",
         "ts_init": "ns"
       },
-      "extra": "allow"
+      "extra": "allow",
+      "optional": {
+        "reason": "str",
+        "reason_class": "str"
+      },
+      "enum": {
+        "reason_class": [
+          "limit_up",
+          "limit_down",
+          "suspended",
+          "price_band",
+          "other"
+        ]
+      },
+      "doc": "reason_class=原因归类（limit_up|limit_down|suspended|price_band|other），由适配器/日志层按原因归类，原文原因仍在 reason；A 股涨跌停/停牌未成交占比依赖它；写入端随 0.5.3"
     },
     "order_expired": {
       "nautilus": "OrderExpired",
@@ -373,7 +415,8 @@
     "account_snapshot": [
       "account",
       "gross_exposure",
-      "positions"
+      "positions",
+      "margin_interval"
     ],
     "order_filled": [
       "adapter",
@@ -406,7 +449,7 @@
     "unclassified"
   ],
   "realized": {
-    "doc": "order_filled.ext.realized：成交的已实现盈亏与费用拆分（券商中立）。status=complete|not_applicable|unknown；position_effect=OPEN|CLOSE；amount/ccy=净已实现盈亏（status=complete 时必有）；gross_profit、swap 可选；fee_gross_paid/fee_gross_rebate 为非负的支付/返还拆分，commission=fee_gross_paid−fee_gross_rebate。适配器无此事实时不写。",
+    "doc": "order_filled.ext.realized：成交的已实现盈亏与费用拆分（券商中立）。status=complete|not_applicable|unknown；position_effect=OPEN|CLOSE；amount/ccy=净已实现盈亏（status=complete 时必有）；gross_realized_pnl（平仓毛盈亏，来源：适配器平仓明细，如 cTrader closePositionDetail.grossProfit、MT5 deal.profit）、swap（隔夜利息）可选；fee_gross_paid/fee_gross_rebate 为非负的支付/返还拆分，commission=fee_gross_paid−fee_gross_rebate。适配器无此事实时不写。",
     "required": {
       "status": "str",
       "position_effect": "str"
@@ -414,10 +457,10 @@
     "optional": {
       "amount": "dec",
       "ccy": "str",
-      "gross_profit": "dec",
       "swap": "dec",
       "fee_gross_paid": "dec",
-      "fee_gross_rebate": "dec"
+      "fee_gross_rebate": "dec",
+      "gross_realized_pnl": "dec"
     },
     "enum": {
       "status": [
@@ -442,5 +485,18 @@
     "closed",
     "startup_flatten",
     "fatal_stop"
-  ]
+  ],
+  "margin_interval": {
+    "doc": "account_snapshot.ext.margin_interval：上一份快照至本快照区间内的保证金风险。from_ns/to_ns 为区间；margin_used_peak=区间内已用保证金峰值；margin_level_min=区间内最低保证金水平（权益/已用保证金，十进制比值，无持仓不写）；peak_ts_ns/min_ts_ns 为发生时刻。适配器只给快照时本键不写，读方不得推算。写入端随 0.5.3。",
+    "required": {
+      "from_ns": "ns",
+      "to_ns": "ns"
+    },
+    "optional": {
+      "margin_used_peak": "dec",
+      "margin_level_min": "dec",
+      "peak_ts_ns": "ns",
+      "min_ts_ns": "ns"
+    }
+  }
 }

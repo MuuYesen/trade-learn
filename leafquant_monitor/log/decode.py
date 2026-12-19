@@ -153,6 +153,21 @@ def _parse(line):
                 raise InvalidRecord(f"ext.realized.{key}: must be one of {spec['enum'][key]}")
         if realized["status"] == "complete" and ("amount" not in realized or "ccy" not in realized):
             raise InvalidRecord("ext.realized: complete needs amount and ccy")
+    interval = (ext or {}).get("margin_interval")
+    if interval is not None:
+        spec = FORMAT["margin_interval"]
+        if not isinstance(interval, dict):
+            raise InvalidRecord("ext.margin_interval: expected obj")
+        for key, typ in spec["required"].items():
+            if key not in interval:
+                raise InvalidRecord(f"ext.margin_interval.{key}: required")
+        for key, value in interval.items():
+            typ = spec["required"].get(key) or spec["optional"].get(key)
+            if typ is None:
+                raise InvalidRecord(f"ext.margin_interval.{key}: unknown key")
+            _check_type(value, typ, f"ext.margin_interval.{key}")
+        if interval["to_ns"] < interval["from_ns"]:
+            raise InvalidRecord("ext.margin_interval: to_ns before from_ns")
     if obj["kind"] == "broker_daily":
         for flow in (ext or {}).get("broker_flows", []):
             if (not isinstance(flow, dict) or flow.get("kind") not in FORMAT["broker_flow_kinds"]

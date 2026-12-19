@@ -92,7 +92,7 @@ def test_converted_run_declares_clock_domain_identity_and_instruments_and_keeps_
     assert _realized_from_deal(deal)["fee_gross_paid"] == "0.0"
     close = dict(deal, entry=1, commission="-0.35", profit="1.20", swap="-0.10")
     realized = _realized_from_deal(close)
-    assert realized["fee_gross_paid"] == "0.35" and realized["gross_profit"] == "1.20" and realized["swap"] == "-0.10"
+    assert realized["fee_gross_paid"] == "0.35" and realized["gross_realized_pnl"] == "1.20" and realized["swap"] == "-0.10"
 
 
 def test_account_snapshot_carries_open_orders_from_strategy_cache_or_marks_incomplete():

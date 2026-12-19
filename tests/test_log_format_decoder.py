@@ -149,3 +149,30 @@ def test_broker_daily_is_reserved_with_closed_flow_kinds():
     day["ext"]["broker_flows"][0]["kind"] = "gift"
     with pytest.raises(InvalidRecord, match="closed kind"):
         decoder.feed(json.dumps(day))
+
+
+def test_reason_class_gross_realized_and_margin_interval_are_closed_sets():
+    decoder = Decoder()
+    decoder.feed(_lines()[0])
+    rejected = {"run": "run0001", "seq": 40, "kind": "order_rejected", "obs": 1797670160000000000,
+                "p": {"type": "OrderRejected", "instrument_id": "X.Y", "client_order_id": "C", "event_id": "e",
+                      "ts_event": 1797670160000000000, "ts_init": 1797670160000000000, "reason": "price above limit",
+                      "reason_class": "limit_up"}}
+    assert decoder.feed(json.dumps(rejected)).payload["reason_class"] == "limit_up"
+    rejected.update(seq=41)
+    rejected["p"]["reason_class"] = "weather"
+    with pytest.raises(InvalidRecord, match="reason_class"):
+        decoder.feed(json.dumps(rejected))
+    fill = json.loads(_lines()[3])
+    fill["seq"] = 42
+    fill["ext"] = {"realized": {"status": "complete", "position_effect": "CLOSE", "amount": "1.1", "ccy": "USD",
+                                "gross_realized_pnl": "1.5", "swap": "-0.1"}}
+    assert decoder.feed(json.dumps(fill)).ext["realized"]["gross_realized_pnl"] == "1.5"
+    snap = json.loads(_lines()[4])
+    snap.update(seq=43, ext={"margin_interval": {"from_ns": 1797670000000000000, "to_ns": 1797670060000000000,
+                                                 "margin_used_peak": "12.5", "margin_level_min": "80.1"}})
+    assert decoder.feed(json.dumps(snap)).ext["margin_interval"]["margin_used_peak"] == "12.5"
+    snap.update(seq=44)
+    snap["ext"]["margin_interval"]["to_ns"] = 1797669000000000000
+    with pytest.raises(InvalidRecord, match="to_ns before from_ns"):
+        decoder.feed(json.dumps(snap))

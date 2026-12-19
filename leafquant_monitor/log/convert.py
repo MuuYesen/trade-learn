@@ -113,7 +113,7 @@ def _realized_from_deal(f):
            'fee_gross_paid': side(charged, f['commission']), 'fee_gross_rebate': side(returned, f['commission'])}
     if close:
         net = Decimal(f['profit']) + Decimal(f['swap']) + commission + fee
-        out.update(amount=format(net, 'f'), ccy=f.get('currency') or 'USD', gross_profit=f['profit'], swap=f['swap'])
+        out.update(amount=format(net, 'f'), ccy=f.get('currency') or 'USD', gross_realized_pnl=f['profit'], swap=f['swap'])
     return out
 
 
