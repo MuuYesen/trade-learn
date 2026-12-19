@@ -1,12 +1,15 @@
 """The only v2 decoder (shared by Monitor, Batcher, Ledger). Driven by ``format.json``.
 
-``Decoder.feed(line)`` returns a ``Record`` carrying the run identity from the run's ``run_start`` record;
-a record whose run has no ``run_start`` yet, or that violates the format file, raises ``InvalidRecord``
-(consumers count it and alert; nothing is guessed).
+Stateless: ``decode_line(line, run_start)`` checks one line against the format file and the run's ``run_start``
+payload (find it with ``run_start_of``). Stateful: ``Decoder.feed(line)`` additionally remembers run starts and
+applies the replay rules: same run + same ``seq`` + same content is a replay duplicate (``Record.duplicate``,
+idempotent, not an error); a seen ``seq`` with different content, a ``seq`` older than the latest seen that was not seen, or a changed run identity is ``InvalidRecord``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import OrderedDict
+from dataclasses import dataclass, replace
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -15,6 +18,7 @@ FORMAT = json.loads((Path(__file__).with_name("format.json")).read_text(encoding
 _EPOCH_NS = 946684800_000000000  # 2000-01-01: a UNIX ns clock below this is a unit or domain mistake
 _IDENTITY = ("source", "strategy_id", "account_id", "framework_strategy_id", "framework_account_id")
 _DEC = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+REPLAY_WINDOW = 65536  # recent seq digests kept per run for duplicate detection
 
 
 class InvalidRecord(ValueError):
@@ -32,6 +36,7 @@ class Record:
     payload: dict
     ext: dict
     identity: dict  # run_start payload of this run (source, strategy_id, account_id, ...); {} for run_start itself
+    duplicate: bool = False
 
 
 def _check_type(value, spec, where):
@@ -66,13 +71,21 @@ def _validate_payload(kind, payload):
         elif key not in required and spec["extra"] == "deny":
             raise InvalidRecord(f"{kind}.{key}: unknown key")
     nautilus = spec.get("nautilus")
-    if nautilus is not None and payload.get("type") not in (None, nautilus) and "type" in required:
-        raise InvalidRecord(f"{kind}: payload type {payload['type']!r} is not {nautilus}")
+    if nautilus is not None and "type" in required and payload.get("type") != nautilus:
+        raise InvalidRecord(f"{kind}: payload type {payload.get('type')!r} is not {nautilus}")
+    if kind == "account_snapshot":
+        state, positions = payload["state"], payload["positions"]
+        for key, typ in (("account_id", "str"), ("account_type", "str"), ("balances", "list"),
+                         ("is_reported", "bool"), ("ts_event", "ns"), ("ts_init", "ns")):
+            if key not in state:
+                raise InvalidRecord(f"account_snapshot.state.{key}: required")
+            _check_type(state[key], typ, f"account_snapshot.state.{key}")
+        if "complete" not in positions or not isinstance(positions.get("reports"), list):
+            raise InvalidRecord("account_snapshot.positions: complete and reports required")
+        _check_type(positions["complete"], "bool", "account_snapshot.positions.complete")
 
 
-def decode_line(line, run_starts: dict | None = None) -> Record:
-    """Decode one line; ``run_starts`` maps run id -> run_start payload (updated by run_start records)."""
-    run_starts = {} if run_starts is None else run_starts
+def _parse(line):
     try:
         obj = json.loads(line)
     except (TypeError, ValueError) as exc:
@@ -94,38 +107,76 @@ def decode_line(line, run_starts: dict | None = None) -> Record:
     extra = set(obj) - set(env)
     if extra:
         raise InvalidRecord(f"envelope: unknown keys {sorted(extra)}")
-    kind, run, payload = obj["kind"], obj["run"], obj["p"]
-    _validate_payload(kind, payload)
+    _validate_payload(obj["kind"], obj["p"])
     ext = obj.get("ext")
     if ext is not None:
-        allowed = set(FORMAT["ext_keys"].get(kind, [])) | set(FORMAT["ext_keys"]["*"])
+        allowed = set(FORMAT["ext_keys"].get(obj["kind"], [])) | set(FORMAT["ext_keys"]["*"])
         if set(ext) - allowed:
-            raise InvalidRecord(f"{kind}: ext keys {sorted(set(ext) - allowed)} not allowed")
+            raise InvalidRecord(f"{obj['kind']}: ext keys {sorted(set(ext) - allowed)} not allowed")
+    return obj
+
+
+def _identity_changed(first, other):
+    return any(first.get(k) != other.get(k) for k in _IDENTITY)
+
+
+def decode_line(line, run_start: dict | None = None) -> Record:
+    """Stateless decode: ``run_start`` is the payload of this run's run_start (None only for a run_start line)."""
+    obj = _parse(line)
+    kind, payload = obj["kind"], obj["p"]
     if kind == "run_start":
-        previous = run_starts.get(run)
-        if previous is not None and any(previous.get(k) != payload.get(k) for k in _IDENTITY):
-            raise InvalidRecord(f"run {run!r}: run_start identity changed")
-        run_starts[run] = payload
         identity = {}
     else:
-        identity = run_starts.get(run)
-        if identity is None:
-            raise InvalidRecord(f"run {run!r} has no run_start")
-    return Record(kind=kind, run=run, seq=obj["seq"], obs=obj["obs"], ts=obj.get("ts"), mono=obj.get("mono"),
-                  payload=payload, ext=ext or {}, identity=identity)
+        if run_start is None:
+            raise InvalidRecord(f"run {obj['run']!r} has no run_start")
+        identity = run_start
+    return Record(kind=kind, run=obj["run"], seq=obj["seq"], obs=obj["obs"], ts=obj.get("ts"), mono=obj.get("mono"),
+                  payload=payload, ext=obj.get("ext") or {}, identity=identity)
+
+
+def run_start_of(run, lines) -> dict | None:
+    """The latest run_start payload of ``run`` among raw ``lines`` (a segment, a file range, or a VL query result)."""
+    found = None
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(obj, dict) and obj.get("kind") == "run_start" and obj.get("run") == run:
+            found = _parse(line)["p"]
+    return found
 
 
 class Decoder:
-    """Stateful decoder: remembers each run's ``run_start`` and checks ``seq`` is strictly increasing per run."""
+    """Stateful decoder: remembers each run's ``run_start`` and applies the replay/duplicate rules."""
 
     def __init__(self):
-        self._run_starts: dict = {}
-        self._last_seq: dict = {}
+        self._run_start: dict = {}
+        self._seen: dict = {}  # run -> OrderedDict(seq -> digest)
 
     def feed(self, line) -> Record:
-        record = decode_line(line, self._run_starts)
-        last = self._last_seq.get(record.run, 0)
-        if record.seq <= last:
-            raise InvalidRecord(f"run {record.run!r}: seq {record.seq} not after {last}")
-        self._last_seq[record.run] = record.seq
-        return record
+        obj = _parse(line)
+        run, seq = obj["run"], obj["seq"]
+        digest = hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        seen = self._seen.setdefault(run, OrderedDict())
+        if seq in seen:
+            if seen[seq] != digest:
+                raise InvalidRecord(f"run {run!r}: seq {seq} repeated with different content")
+            duplicate = True
+        else:
+            if seen and seq < next(reversed(seen)):
+                raise InvalidRecord(f"run {run!r}: seq {seq} is older than the latest seen and was not seen")
+            duplicate = False
+        if obj["kind"] == "run_start":
+            previous = self._run_start.get(run)
+            if previous is not None and _identity_changed(previous, obj["p"]):
+                raise InvalidRecord(f"run {run!r}: run_start identity changed")
+            self._run_start[run] = obj["p"]
+        elif run not in self._run_start:
+            raise InvalidRecord(f"run {run!r} has no run_start")
+        if not duplicate:
+            seen[seq] = digest
+            while len(seen) > REPLAY_WINDOW:
+                seen.popitem(last=False)
+        record = decode_line(line, self._run_start.get(run) if obj["kind"] != "run_start" else None)
+        return replace(record, duplicate=duplicate)

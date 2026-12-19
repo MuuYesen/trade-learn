@@ -94,25 +94,27 @@ def convert(lines):
                 value = sum(float(p['market_value']) for p in info['positions'])
                 exposure = {'value': acct.get('gross_exposure') or format(value, 'f'),
                             'method': info.get('positions_method'), 'ccy': ccy, 'ts': info.get('positions_ts_ns')}
-            emit('account_state', obs, state, ts=ts, mono=mono,
+            reports = [{'account_id': state['account_id'], 'instrument_id': p['instrument'], 'position_side': p['side'],
+                        'quantity': p['qty'], 'venue_position_id': p.get('position_id'),
+                        'ts_last': info.get('positions_ts_ns')} for p in info.get('positions', [])]
+            emit('account_snapshot', obs, {'state': state, 'positions': {'complete': bool(info.get('positions_complete')),
+                                                                         'reports': reports}},
+                 ts=ts, mono=mono,
                  ext={'account': {k: acct.get(k) for k in ('equity', 'balance', 'available_margin', 'margin_used',
                                                            'unrealized_pnl', 'margin_position_initial')},
-                      'gross_exposure': exposure})
-            if 'positions' in info:
-                emit('position_report', obs, {
-                    'account_id': state['account_id'], 'complete': bool(info.get('positions_complete')),
-                    'reports': [{'instrument_id': p['instrument'], 'position_side': p['side'], 'quantity': p['qty'],
-                                 'venue_position_id': p.get('position_id'), 'ts_last': info.get('positions_ts_ns')}
-                                for p in info['positions']]},
-                     ts=info.get('positions_ts_ns'),
-                     ext={'positions': {p['instrument']: {'market_value': p['market_value'], 'valuation': p['valuation'],
-                                                          'avg_price': p.get('avg_price'), 'qty_unit': p.get('qty_unit'), 'mark_price': p.get('mark_price'), 'position_id': p.get('position_id'),
-                                                          'unrealized_pnl': p.get('unrealized_pnl')} for p in info['positions']}})
+                      'gross_exposure': exposure,
+                      'positions': {p['instrument']: {'market_value': p['market_value'], 'valuation': p['valuation'],
+                                                      'avg_price': p.get('avg_price'), 'qty_unit': p.get('qty_unit'),
+                                                      'mark_price': p.get('mark_price'), 'position_id': p.get('position_id'),
+                                                      'unrealized_pnl': p.get('unrealized_pnl')}
+                                    for p in info.get('positions', [])} or None})
             close = info.get('session_close')
             if close:
                 emit('session_close', obs, {'calendar': close['calendar'], 'close_ts_ns': close['close_ts_ns'],
                                             'trade_date': close['day'], 'previous_day': close.get('previous_day'),
                                             'pnl': close.get('pnl'), 'valid_until_ts_ns': close.get('valid_until_ts_ns'),
+                                            'account': {k: v for k, v in acct.items() if k in ('equity', 'balance', 'available_margin', 'margin_used', 'unrealized_pnl') and v is not None},
+                                            'snapshot_seq': seq,
                                             'benchmark': close.get('benchmark'), 'late_sample': close.get('late_sample')})
         elif kind in ('heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception', 'lifecycle'):
             payload = {k: v for k, v in f.items() if v is not None}

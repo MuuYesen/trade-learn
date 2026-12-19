@@ -1,7 +1,7 @@
 {
   "format": "leafquant.log",
   "version": 2,
-  "doc": "通用交易日志规范#log-v2-20261219；唯一来源。类型：str/int/bool/obj/list/ns(UNIX ns 整数)/dec(十进制字符串)。nautilus 类事件 payload=Nautilus to_dict 去空值，extra=allow。",
+  "doc": "通用交易日志规范#log-v2-20261219；唯一来源。类型：str/int/bool/obj/list/ns(UNIX ns 整数)/dec(十进制字符串)。nautilus 类事件 payload=Nautilus to_dict 去空值，extra=allow。 重放/幂等：同 run 同 seq 且内容相同=重放重复(Record.duplicate=True)；seq 已见且内容不同、或小于已处理窗口且未见=InvalidRecord。",
   "envelope": {
     "v": {
       "type": "int",
@@ -213,33 +213,6 @@
       "extra": "deny",
       "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：v1 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns；decision_mono_ns/decision_ts_ns 必须取策略决策入口观测时钟（v1 tl_submit_entry；无 TL 入口的 SDK 来源取 SDK 提交入口并写 timing_origin=sdk_submit_call），submit_mono_ns/nautilus_api_entry_utc_ns 取 Nautilus 公开提交入口；tl_status 属 order_notify；quote=提交时消费的报价（提交时参考价指标读它）"
     },
-    "account_state": {
-      "nautilus": "AccountState",
-      "required": {
-        "account_id": "str",
-        "account_type": "str",
-        "balances": "list",
-        "is_reported": "bool",
-        "ts_event": "ns",
-        "ts_init": "ns"
-      },
-      "optional": {
-        "margins": "list",
-        "base_currency": "str"
-      },
-      "extra": "allow",
-      "doc": "正文=AccountState.to_dict；业务补充放信封 ext：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}"
-    },
-    "position_report": {
-      "nautilus": "PositionStatusReport",
-      "required": {
-        "account_id": "str",
-        "complete": "bool",
-        "reports": "list"
-      },
-      "extra": "deny",
-      "doc": "账户全部持仓快照：reports=PositionStatusReport.to_dict 列表（去空值）；complete=false 表示不完整，读方不得发布曝险；信封 ext.positions={instrument_id:{market_value,valuation{method,ccy,ts},mark_price,qty_unit,unrealized_pnl,position_id}}"
-    },
     "session_close": {
       "required": {
         "calendar": "str",
@@ -252,10 +225,11 @@
         "account": "obj",
         "pnl": "obj",
         "previous_day": "str",
-        "valid_until_ts_ns": "ns"
+        "valid_until_ts_ns": "ns",
+        "snapshot_seq": "int"
       },
       "extra": "deny",
-      "doc": "trade_date=交易所日历下的收盘日归属(YYYY-MM-DD)；benchmark={instrument_id,close,source}；account=收盘时账户标量(同 account_state.ext.account)"
+      "doc": "trade_date=交易所日历收盘日归属(YYYY-MM-DD)；自带收盘所需字段：account=收盘时账户标量(同 account_snapshot.ext.account，须自带，不依赖同 obs 的其他记录)，snapshot_seq=其所基于 account_snapshot 的 seq（可选，仅供追溯）；benchmark={instrument_id,close,source}"
     },
     "bar": {
       "required": {
@@ -343,14 +317,20 @@
       },
       "extra": "deny",
       "doc": "取代 v1 order_context(tl_order_notification_entry)：信封 mono/obs=TL 订单通知回调入口的单调/UTC 时钟；status=tl_status；cumulative_filled_qty=tl_cumulative_filled_qty；trade_ids=native_evidence.trade_ids；native_evidence 的 instrument/account/strategy 身份由 run_start 承载不再重复；应答/成交接收时钟取对应 Nautilus 订单事件信封的 mono"
+    },
+    "account_snapshot": {
+      "required": {
+        "state": "obj",
+        "positions": "obj"
+      },
+      "extra": "deny",
+      "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、is_reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}"
     }
   },
   "ext_keys": {
-    "account_state": [
+    "account_snapshot": [
       "account",
-      "gross_exposure"
-    ],
-    "position_report": [
+      "gross_exposure",
       "positions"
     ],
     "order_filled": [
@@ -360,6 +340,6 @@
     "*": [
       "adapter"
     ],
-    "doc": "order_filled.ext.order_reference={instrument_id,side,price,price_currency,quantity_unit,source_ts_ns,source_reference,reference_id,reference_revision}：成交时刻的下单参考价，滑点/参考价读方使用（v1 order_filled.order_reference）；position_report.ext.positions 每品种含 avg_price；订单事件的 trace_id、phase、clock_domain、instrument_metadata 在 v2 不写（读方 12-19 核对：均被语义哈希排除、无人使用）"
+    "doc": "order_filled.ext.order_reference={instrument_id,side,price,price_currency,quantity_unit,source_ts_ns,source_reference,reference_id,reference_revision}：成交时刻的下单参考价，滑点/参考价读方使用（v1 order_filled.order_reference）；account_snapshot.ext.positions 每品种含 avg_price；订单事件的 trace_id、phase、clock_domain、instrument_metadata 在 v2 不写（读方 12-19 核对：均被语义哈希排除、无人使用）"
   }
 }

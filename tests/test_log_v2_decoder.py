@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from leafquant_monitor.v2 import Decoder, InvalidRecord, FORMAT
+from leafquant_monitor.v2 import Decoder, InvalidRecord, FORMAT, decode_line, run_start_of
 
 SAMPLES = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "v2" / "samples" / "standard.jsonl"
 
@@ -48,12 +48,10 @@ def test_format_violations_are_rejected(mutate, match):
         decoder.feed(json.dumps(bar))
 
 
-def test_seq_must_increase_and_nautilus_type_must_match():
+def test_nautilus_type_must_match_kind():
     decoder = Decoder()
     for line in _lines()[:2]:
         decoder.feed(line)
-    with pytest.raises(InvalidRecord, match="not after"):
-        decoder.feed(_lines()[1])
     fill = json.loads(_lines()[3])
     fill["p"]["type"] = "OrderSubmitted"
     with pytest.raises(InvalidRecord, match="is not OrderFilled"):
@@ -75,8 +73,50 @@ def test_ext_keys_are_closed_per_kind():
     decoder = Decoder()
     decoder.feed(_lines()[0])
     state = json.loads(_lines()[4])
+    assert state["kind"] == "account_snapshot"
     state["ext"] = {"account": {"equity": "1"}}
     assert decoder.feed(json.dumps(state)).ext == {"account": {"equity": "1"}}
     state2 = dict(state, seq=50, ext={"mystery": 1})
     with pytest.raises(InvalidRecord, match="ext keys"):
         decoder.feed(json.dumps(state2))
+
+
+def test_replay_duplicates_are_idempotent_and_conflicts_are_invalid():
+    decoder = Decoder()
+    lines = _lines()
+    for line in lines[:3]:
+        decoder.feed(line)
+    again = decoder.feed(lines[2])
+    assert again.duplicate is True and again.kind == "order_intent"
+    changed = json.loads(lines[2])
+    changed["p"]["side"] = "SELL"
+    with pytest.raises(InvalidRecord, match="different content"):
+        decoder.feed(json.dumps(changed))
+    decoder.feed(lines[3])
+    older = dict(json.loads(lines[5]), seq=3)  # seq 3 was seen with different content already
+    with pytest.raises(InvalidRecord, match="different content"):
+        decoder.feed(json.dumps(older))
+    unseen_older = dict(json.loads(lines[5]), seq=2)  # unseen and older than the latest seen (4)
+    with pytest.raises(InvalidRecord):
+        Decoder().feed(lines[0])
+        d2 = Decoder(); d2.feed(lines[0]); d2.feed(lines[3]); d2.feed(json.dumps(unseen_older))
+
+
+def test_stateless_decode_and_run_start_lookup():
+    lines = _lines()
+    start = run_start_of("run0001", lines)
+    assert start["strategy_id"] == "synthetic-mt5-1s"
+    record = decode_line(lines[3], start)
+    assert record.identity is start and record.duplicate is False
+    with pytest.raises(InvalidRecord, match="no run_start"):
+        decode_line(lines[3], None)
+    assert run_start_of("other", lines) is None
+
+
+def test_account_snapshot_is_one_atomic_record():
+    decoder = Decoder()
+    decoder.feed(_lines()[0])
+    snap = json.loads(_lines()[4])
+    bad = dict(snap, seq=80, p={"state": snap["p"]["state"], "positions": {"reports": []}})
+    with pytest.raises(InvalidRecord, match="complete and reports"):
+        decoder.feed(json.dumps(bad))
