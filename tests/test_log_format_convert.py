@@ -75,3 +75,21 @@ def test_every_execution_is_exactly_one_order_filled_with_realized_pnl():
     synthesized = {r["p"]["trade_id"] for r in filled if r["ext"].get("adapter", {}).get("legacy_source")}
     native = {r["fields"]["trade_id"] for r in legacy if r["kind"] == "order_filled"}
     assert synthesized == with_deal - native
+
+
+def test_converted_run_declares_clock_domain_identity_and_instruments_and_keeps_number_text():
+    lines = _legacy("mt5")
+    out = [json.loads(line) for line in convert(lines)]
+    start = next(r for r in out if r["kind"] == "run_start")
+    assert start["p"]["clock_domain"] in ("POSIX_MONOTONIC", "legacy_unspecified")
+    assert start["p"]["framework_strategy_id"] and start["p"]["framework_account_id"]
+    assert any(i.get("multiplier") is not None and "is_inverse" in i for i in start["p"]["instruments"])
+    accepted = next(r for r in out if r["kind"] == "order_accepted")
+    assert accepted["p"]["strategy_id"] == start["p"]["framework_strategy_id"]
+    assert accepted["p"]["account_id"] == start["p"]["framework_account_id"]
+    deal = {"entry": 0, "commission": "0.0", "fee": "0.0", "profit": "0.0", "swap": "0.0", "currency": "USD"}
+    from leafquant_monitor.log.convert import _realized_from_deal
+    assert _realized_from_deal(deal)["fee_gross_paid"] == "0.0"
+    close = dict(deal, entry=1, commission="-0.35", profit="1.20", swap="-0.10")
+    realized = _realized_from_deal(close)
+    assert realized["fee_gross_paid"] == "0.35" and realized["gross_profit"] == "1.20" and realized["swap"] == "-0.10"

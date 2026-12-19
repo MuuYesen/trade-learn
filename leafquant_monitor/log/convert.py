@@ -18,6 +18,9 @@ import json
 from .decode import InvalidRecord, _validate_payload
 from .emit import bar_payload, dumps, envelope, order_intent_payload, without_nulls
 
+# A converted run whose legacy records carry no clock domain: the monotonic clocks are of an unknown domain, so readers
+# must not subtract them (latency stays missing, exactly as in the legacy calculation). Declared, never guessed.
+LEGACY_CLOCK_DOMAIN = 'legacy_unspecified'
 NAUTILUS = {'order_initialized': 'OrderInitialized', 'order_denied': 'OrderDenied', 'order_submitted': 'OrderSubmitted',
             'order_accepted': 'OrderAccepted', 'order_rejected': 'OrderRejected', 'order_canceled': 'OrderCanceled',
             'order_expired': 'OrderExpired', 'order_updated': 'OrderUpdated', 'order_filled': 'OrderFilled'}
@@ -75,21 +78,34 @@ def _realized_from_fill_fact(f):
     return out
 
 
+def _text_abs(text):
+    return str(text).lstrip('+-')
+
+
 def _realized_from_deal(f):
-    """Native MT5 deal: net = profit + swap + commission + fee (native sign: negative = charged)."""
-    from decimal import Decimal, localcontext
-    with localcontext() as context:
-        context.prec = 1200
-        commission, fee = Decimal(f['commission']), Decimal(f['fee'])
-        paid = max(Decimal(0), -commission) + max(Decimal(0), -fee)
-        rebate = max(Decimal(0), commission) + max(Decimal(0), fee)
-        close = f['entry'] == 1
-        out = {'status': 'complete' if close else 'not_applicable', 'position_effect': 'CLOSE' if close else 'OPEN',
-               'fee_gross_paid': format(paid, 'f'), 'fee_gross_rebate': format(rebate, 'f')}
-        if close:
-            net = Decimal(f['profit']) + Decimal(f['swap']) + commission + fee
-            out.update(amount=format(net, 'f'), ccy=f.get('currency') or 'USD', gross_profit=format(Decimal(f['profit']), 'f'),
-                       swap=format(Decimal(f['swap']), 'f'))
+    """Native MT5 deal: net = profit + swap + commission + fee (native sign: negative = charged).
+
+    Number texts are kept as the broker wrote them: a component that is the only charge/rebate is carried verbatim; a
+    sum is only formed where two components really add up.
+    """
+    from decimal import Decimal
+    close = f['entry'] == 1
+    commission, fee = Decimal(f['commission']), Decimal(f['fee'])
+    charged = [t for t, v in ((f['commission'], commission), (f['fee'], fee)) if v < 0]
+    returned = [t for t, v in ((f['commission'], commission), (f['fee'], fee)) if v > 0]
+
+    def side(parts, zero_text):
+        if not parts:
+            return _text_abs(zero_text)
+        if len(parts) == 1:
+            return _text_abs(parts[0])
+        return format(sum(Decimal(_text_abs(t)) for t in parts), 'f')
+
+    out = {'status': 'complete' if close else 'not_applicable', 'position_effect': 'CLOSE' if close else 'OPEN',
+           'fee_gross_paid': side(charged, f['commission']), 'fee_gross_rebate': side(returned, f['commission'])}
+    if close:
+        net = Decimal(f['profit']) + Decimal(f['swap']) + commission + fee
+        out.update(amount=format(net, 'f'), ccy=f.get('currency') or 'USD', gross_profit=f['profit'], swap=f['swap'])
     return out
 
 
@@ -103,20 +119,22 @@ class _Run:
         self.details, self.detail_records, self.used_details = {}, {}, set()
 
 
-def _synthesize_fill(state, record, kind, f, trade, extra, attempt):
+def _synthesize_fill(state, record, kind, f, trade, extra, attempt, facts):
     """A native execution without a native order_filled that day: a standard order_filled (Nautilus shape); the source
     legacy record is named in ext.adapter.legacy_source for audit only."""
     obs, ts = record['observed_ts_ns'], record.get('source_ts_ns')
     if kind == 'fill_fact':
         body = {'type': 'OrderFilled', 'instrument_id': f['instrument'], 'client_order_id': f['client_order_id'],
-                'venue_order_id': f.get('venue_order_id'), 'account_id': f['account_id'], 'trade_id': trade,
+                'venue_order_id': f.get('venue_order_id'), 'strategy_id': facts['strategy'],
+                'account_id': facts['account'] or f['account_id'], 'trade_id': trade,
                 'order_side': f['side'], 'last_qty': f['qty'], 'last_px': f['price'], 'currency': f['quote_ccy'],
                 'ts_event': f['event_ts_ns'], 'ts_init': f['recorded_ns'], 'event_id': 'legacy:' + record['record_id']}
         if f.get('fee') is not None:
             body['commission'] = f"{f['fee']} {f.get('fee_ccy') or f['quote_ccy']}"
     else:
         body = {'type': 'OrderFilled', 'instrument_id': f['symbol'] + '.MT5', 'venue_order_id': str(f['order']),
-                'client_order_id': 'unknown:' + str(f['order']), 'account_id': record['account_id'], 'trade_id': trade,
+                'client_order_id': 'unknown:' + str(f['order']), 'strategy_id': facts['strategy'],
+                'account_id': facts['account'] or record['account_id'], 'trade_id': trade,
                 'order_side': 'BUY' if f['type'] == 0 else 'SELL', 'last_qty': f['volume'], 'last_px': f['price'],
                 'currency': f.get('currency') or 'USD', 'position_id': str(f['position_id']),
                 'ts_event': ts, 'ts_init': obs, 'event_id': 'legacy:' + record['record_id']}
@@ -184,6 +202,16 @@ def convert(lines):
         mono = dispatch.get('__mono') or slot.get('submit_mono_ns')
         emit(state, 'order_intent', dispatch.get('__obs') or slot.get('__obs'), payload, mono=mono)
 
+    run_facts = {}  # run -> framework ids, clock domain, instrument metadata found anywhere in the run's legacy records
+    for record in records:
+        found = run_facts.setdefault(record['run_id'], dict(clock_domain=None, strategy=None, account=None, instruments={}))
+        f = record.get('fields', {})
+        found['clock_domain'] = found['clock_domain'] or f.get('clock_domain') or f.get('nautilus_api_clock_domain')
+        found['strategy'] = found['strategy'] or f.get('framework_strategy_id')
+        found['account'] = found['account'] or f.get('framework_account_id')
+        meta = f.get('instrument_metadata')
+        if isinstance(meta, dict) and meta.get('id'):
+            found['instruments'].setdefault(meta['id'], without_nulls(meta))
     contexts = {}   # run -> _Run-like holder of order contexts, collected up front (their order vs submit is not fixed)
     for record in records:
         kind, f = record['kind'], record.get('fields', {})
@@ -210,8 +238,11 @@ def convert(lines):
             state = runs[record['run_id']] = contexts[record['run_id']]
             emit(state, 'run_start', record['observed_ts_ns'], {
                 'source': record['source'], 'strategy_id': record['strategy_id'], 'account_id': record['account_id'],
-                'trade_learn': 'legacy-converted', 'nautilus': 'unknown', 'clock_domain': 'unknown',
-                'framework_strategy_id': f.get('framework_strategy_id'), 'framework_account_id': f.get('framework_account_id'),
+                'trade_learn': 'legacy-converted', 'nautilus': 'unknown',
+                'clock_domain': run_facts[record['run_id']]['clock_domain'] or LEGACY_CLOCK_DOMAIN,
+                'framework_strategy_id': run_facts[record['run_id']]['strategy'],
+                'framework_account_id': run_facts[record['run_id']]['account'],
+                'instruments': list(run_facts[record['run_id']]['instruments'].values()) or None,
                 'volume_available': True})
         obs, ts, mono = record['observed_ts_ns'], record.get('source_ts_ns'), record.get('observed_mono_ns')
         if kind == 'bar_observation':
@@ -237,8 +268,10 @@ def convert(lines):
             mapped = GENERIC_EVENT.get(f.get('kind'))
             if mapped and (f.get('client_order_id'), mapped) not in native:
                 body = {'type': NAUTILUS[mapped], 'instrument_id': f.get('instrument'),
+                        'strategy_id': run_facts[record['run_id']]['strategy'],
                         'client_order_id': f.get('client_order_id'), 'venue_order_id': f.get('venue_order_id'),
-                        'account_id': f.get('account_id'), 'event_id': 'legacy:' + record['record_id'],
+                        'account_id': run_facts[record['run_id']]['account'] or f.get('account_id'),
+                        'event_id': 'legacy:' + record['record_id'],
                         'ts_event': f.get('source_ts_ns') or ts, 'ts_init': f.get('recorded_ns') or obs}
                 attempt(state, record, mapped, obs, body, ts=ts, mono=mono)
             elif not mapped:
@@ -336,7 +369,7 @@ def convert(lines):
             trade = f['fill_id'] if kind == 'fill_fact' else str(f['ticket'])
             if trade in native_trades or (kind == 'mt5_deal' and trade in fill_fact_trades):
                 continue  # the same execution is already a native order_filled (or a fill_fact synthesized below)
-            _synthesize_fill(state, record, kind, f, trade, realized.get(trade), attempt)
+            _synthesize_fill(state, record, kind, f, trade, realized.get(trade), attempt, run_facts[record['run_id']])
         else:
             carry(state, record)  # mt5_deal_coverage, account_flow_coverage, position_*, clock_calibration, instrument_status
     for state in runs.values():
