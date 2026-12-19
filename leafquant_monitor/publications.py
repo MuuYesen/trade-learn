@@ -14,6 +14,7 @@ _NAME = re.compile(r'([a-f0-9]{32})-[0-9]{20}\.log')
 _SHA256 = re.compile(r'[a-f0-9]{64}')
 _FIELDS = {'schema_version', 'path', 'owner_generation', 'inode',
            'published_length', 'published_sha256', 'publication_sequence', 'sealed', 'native_time_anchor'}
+_V1_FIELDS = (_FIELDS - {'published_sha256'}) | {'device'}
 _CAPTURE = ('inode', 'published_length', 'published_sha256', 'publication_sequence', 'sealed', 'owner_generation')
 
 
@@ -128,6 +129,15 @@ def retire_source_sidecars(outbox, directory, *, limit=16, scan=64):
             for item in present:
                 value, identity = _private_json(actual(item))
                 if item == metadata[0]:
+                    # The outbox migration can leave a v1 marker on disk after
+                    # the raw file is gone. Use the verified receipt to complete
+                    # the migration during retirement, without rewriting files.
+                    if (isinstance(value, dict) and type(value.get('schema_version')) is int
+                            and value['schema_version'] == 1):
+                        if set(value) != _V1_FIELDS or type(value['device']) is not int or value['device'] < 0:
+                            raise ValueError('invalid retired v1 source publication')
+                        del value['device']
+                        value.update(schema_version=2, published_sha256=proof['sha256'])
                     publication = _validated(value, path, anchor)
                     expected = outbox.db.execute('SELECT body FROM source_publications WHERE producer=? AND file_id=?', (outbox.producer_id, file_id)).fetchone()
                     if (not publication['sealed'] or publication['published_length'] != proof['length']

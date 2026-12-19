@@ -53,7 +53,10 @@ def _write_v2_source(folder, stem, content, *, sealed=True, seq=1):
     return path, side, clock, info, digest
 
 
-def test_source_file_sender_migrates_legacy_device_and_survives_st_dev_change(tmp_path, monkeypatch):
+@pytest.mark.parametrize('legacy_sidecar', ['none', 'proved', 'wrong_sequence', 'unexpected_digest'])
+def test_source_file_sender_migrates_legacy_device_and_survives_st_dev_change(
+    tmp_path, monkeypatch, legacy_sidecar
+):
     make_private_test_directory(tmp_path)
     folder = tmp_path / 'segments'
     folder.mkdir()
@@ -154,8 +157,24 @@ def test_source_file_sender_migrates_legacy_device_and_survives_st_dev_change(tm
         }
         migrated.collect(stem, proof)
         assert not path.exists()
-        assert retire_source_sidecars(migrated, folder) == {'removed': 1, 'error': False, 'scanned': 1}
-        assert not side.exists() and not clock.exists()
+        if legacy_sidecar != 'none':
+            # The database can have migrated after the raw file was collected,
+            # leaving a v1 publication document beside an already proved v2 row.
+            document = json.loads(side.read_text())
+            document.update(schema_version=1, device=2096)
+            if legacy_sidecar != 'unexpected_digest':
+                del document['published_sha256']
+            if legacy_sidecar == 'wrong_sequence':
+                document['publication_sequence'] += 1
+            side.write_text(json.dumps(document))
+
+        if legacy_sidecar in ('wrong_sequence', 'unexpected_digest'):
+            assert retire_source_sidecars(migrated, folder) == {'removed': 0, 'error': True, 'scanned': 1}
+            assert side.exists() and clock.exists()
+        else:
+            assert retire_source_sidecars(migrated, folder) == {'removed': 1, 'error': False, 'scanned': 1}
+            assert not side.exists() and not clock.exists()
+            assert retire_source_sidecars(migrated, folder) == {'removed': 0, 'error': False, 'scanned': 1}
     finally:
         migrated.close()
 
