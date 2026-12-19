@@ -1,16 +1,14 @@
-"""Producer side of log v2: v1-shaped internal facts -> v2 envelope lines (the only writer of the v2 format).
+"""Producer side of the trading log format: legacy-shaped internal facts -> envelope lines (the only writer of the trading log format).
 
 The logger keeps its internal bookkeeping (fill revisions, order references, account event identity) in the
 shapes it already has; this module is the single place that turns them into what is written. Nothing here
-reads or writes v1.
+reads or writes the legacy format.
 """
 from __future__ import annotations
 
 import json
 
-VERSION = 2
-
-# Kinds that are never written in v2: positions are derived from fills + position_report, the framework cache
+# Kinds that are never written: positions are derived from fills + position_report, the framework cache
 # snapshot is replaced by account_state / position_report, and the submit/context records are merged into order_intent.
 DROPPED = frozenset({'position_opened', 'position_changed', 'position_closed', 'instrument_status', 'clock_calibration'})
 
@@ -24,7 +22,7 @@ def without_nulls(value):
 
 
 def envelope(run, seq, kind, obs, payload, *, ts=None, mono=None, ext=None):
-    line = {'v': VERSION, 'run': run, 'seq': seq, 'kind': kind, 'obs': obs}
+    line = {'run': run, 'seq': seq, 'kind': kind, 'obs': obs}
     if ts is not None:
         line['ts'] = ts
     if mono is not None:
@@ -62,7 +60,7 @@ def order_event_payload(event_dict, extra=None):
 def order_intent_payload(request, dispatch, *, decision=None, reference=None, intent=None):
     """One record per order: the strategy's decision/submit clocks, the quote it consumed and its purpose."""
     cid = request['client_order_id']
-    # ``decision`` is the strategy decision entry clock (v1 tl_submit_entry); without one (SDK-origin sources) the
+    # ``decision`` is the strategy decision entry clock (legacy tl_submit_entry); without one (SDK-origin sources) the
     # SDK submit entry of the request is the decision clock.
     d_mono = decision['observed_mono_ns'] if decision else request['submit_mono_ns']
     d_ts = decision['observed_ts_ns'] if decision else request.get('submit_utc_ns')

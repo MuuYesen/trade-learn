@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from leafquant_monitor.v2 import Decoder, InvalidRecord, FORMAT, decode_line, run_start_of
+from leafquant_monitor.log import Decoder, InvalidRecord, LegacyRecord, FORMAT, decode_line, run_start_of
 
-SAMPLES = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "v2" / "samples" / "standard.jsonl"
+SAMPLES = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "standard.jsonl"
 
 
 def _lines():
@@ -32,7 +32,7 @@ def test_record_without_run_start_is_rejected():
 
 
 @pytest.mark.parametrize("mutate,match", [
-    (lambda d: d.update(v=1), "must be 2"),
+    (lambda d: d.update(schema_version=1), "legacy"),
     (lambda d: d.update(extra=1), "unknown keys"),
     (lambda d: d["p"].update(c=None), "null keys"),
     (lambda d: d["p"].pop("c"), "required"),
@@ -120,3 +120,10 @@ def test_account_snapshot_is_one_atomic_record():
     bad = dict(snap, seq=80, p={"state": snap["p"]["state"], "positions": {"reports": []}})
     with pytest.raises(InvalidRecord, match="complete and reports"):
         decoder.feed(json.dumps(bad))
+
+
+def test_legacy_lines_are_recognised_by_structure():
+    legacy = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo" / "mt5-legacy.jsonl"
+    with pytest.raises(LegacyRecord):
+        Decoder().feed(legacy.read_text().splitlines()[0])
+    assert issubclass(LegacyRecord, InvalidRecord)

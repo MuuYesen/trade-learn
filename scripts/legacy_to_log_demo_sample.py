@@ -1,12 +1,12 @@
-"""Offline tool: convert a window of real v1 originals into v2 lines (paired samples for reader work).
+"""Offline tool: convert a window of real legacy-format originals into new-format lines (paired samples for reader work).
 
-Not a production path and not a reader: it exists so that the same demo window can be compared v1 vs v2.
-Usage: v1_to_v2_demo_sample.py <v1.jsonl> <out_v2.jsonl>
+Not a production path and not a reader: it exists so that the same demo window can be compared legacy vs new.
+Usage: legacy_to_log_demo_sample.py <legacy.jsonl> <out.jsonl>
 """
 import json
 import sys
 
-from leafquant_monitor.v2.emit import bar_payload, dumps, envelope, order_intent_payload, order_event_payload, without_nulls
+from leafquant_monitor.log.emit import bar_payload, dumps, envelope, order_intent_payload, order_event_payload, without_nulls
 
 DROP = {'position_opened', 'position_changed', 'position_closed', 'fill_fact', 'order_event', 'mt5_deal',
         'mt5_deal_coverage', 'account_flow_coverage', 'market_quote', 'instrument_status', 'clock_calibration'}

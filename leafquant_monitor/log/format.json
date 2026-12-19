@@ -1,13 +1,7 @@
 {
   "format": "leafquant.log",
-  "version": 2,
-  "doc": "通用交易日志规范#log-v2-20261219；唯一来源。类型：str/int/bool/obj/list/ns(UNIX ns 整数)/dec(十进制字符串)。nautilus 类事件 payload=Nautilus to_dict 去空值，extra=allow。 重放/幂等：同 run 同 seq 且内容相同=重放重复(Record.duplicate=True)；seq 已见且内容不同、或小于已处理窗口且未见=InvalidRecord。",
+  "doc": "通用交易日志规范#log-format-20261219；唯一来源。类型：str/int/bool/obj/list/ns(UNIX ns 整数)/dec(十进制字符串)。nautilus 类事件 payload=Nautilus to_dict 去空值，extra=allow。 重放/幂等：同 run 同 seq 且内容相同=重放重复(Record.duplicate=True)；seq 已见且内容不同、或小于已处理窗口且未见=InvalidRecord。",
   "envelope": {
-    "v": {
-      "type": "int",
-      "const": 2,
-      "required": true
-    },
     "run": {
       "type": "str",
       "required": true
@@ -62,7 +56,8 @@
         "instruments": "list",
         "tenant": "str",
         "segment": "int",
-        "volume_available": "bool"
+        "volume_available": "bool",
+        "format_rev": "int"
       },
       "extra": "deny",
       "doc": "进程启动/重连后首行写，并由写入端每小时或每 5 万行（先到者）周期重写；不保证每个轮转段开头都有。读方不得依赖段首 run_start：统一用 run_start_of(run, lines) 并按 run 从 VL 查询（run_start 为流字段）+ 持久缓存；同一 run 内身份键必须与首次一致"
@@ -211,7 +206,7 @@
         "nautilus_api_entry_utc_ns": "ns"
       },
       "extra": "deny",
-      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：v1 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns；decision_mono_ns/decision_ts_ns 必须取策略决策入口观测时钟（v1 tl_submit_entry；无 TL 入口的 SDK 来源取 SDK 提交入口并写 timing_origin=sdk_submit_call），submit_mono_ns/nautilus_api_entry_utc_ns 取 Nautilus 公开提交入口；tl_status 属 order_notify；quote=提交时消费的报价（提交时参考价指标读它）"
+      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：旧格式 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns；decision_mono_ns/decision_ts_ns 必须取策略决策入口观测时钟（旧格式 tl_submit_entry；无 TL 入口的 SDK 来源取 SDK 提交入口并写 timing_origin=sdk_submit_call），submit_mono_ns/nautilus_api_entry_utc_ns 取 Nautilus 公开提交入口；tl_status 属 order_notify；quote=提交时消费的报价（提交时参考价指标读它）"
     },
     "session_close": {
       "required": {
@@ -316,7 +311,7 @@
         "trade_ids": "list"
       },
       "extra": "deny",
-      "doc": "取代 v1 order_context(tl_order_notification_entry)：信封 mono/obs=TL 订单通知回调入口的单调/UTC 时钟；status=tl_status；cumulative_filled_qty=tl_cumulative_filled_qty；trade_ids=native_evidence.trade_ids；native_evidence 的 instrument/account/strategy 身份由 run_start 承载不再重复；应答/成交接收时钟取对应 Nautilus 订单事件信封的 mono"
+      "doc": "取代 旧格式 order_context(tl_order_notification_entry)：信封 mono/obs=TL 订单通知回调入口的单调/UTC 时钟；status=tl_status；cumulative_filled_qty=tl_cumulative_filled_qty；trade_ids=native_evidence.trade_ids；native_evidence 的 instrument/account/strategy 身份由 run_start 承载不再重复；应答/成交接收时钟取对应 Nautilus 订单事件信封的 mono"
     },
     "account_snapshot": {
       "required": {
@@ -340,10 +335,11 @@
     "*": [
       "adapter"
     ],
-    "doc": "order_filled.ext.order_reference={instrument_id,side,price,price_currency,quantity_unit,source_ts_ns,source_reference,reference_id,reference_revision}：成交时刻的下单参考价，滑点/参考价读方使用（v1 order_filled.order_reference）；account_snapshot.ext.positions 每品种含 avg_price；订单事件的 trace_id、phase、clock_domain、instrument_metadata 在 v2 不写（读方 12-19 核对：均被语义哈希排除、无人使用）"
+    "doc": "order_filled.ext.order_reference={instrument_id,side,price,price_currency,quantity_unit,source_ts_ns,source_reference,reference_id,reference_revision}：成交时刻的下单参考价，滑点/参考价读方使用（旧格式 order_filled.order_reference）；account_snapshot.ext.positions 每品种含 avg_price；订单事件的 trace_id、phase、clock_domain、instrument_metadata 在本格式不写（读方 12-19 核对：均被语义哈希排除、无人使用）"
   },
   "run_start_rewrite": {
     "hours": 1,
     "records": 50000
-  }
+  },
+  "legacy": "旧格式（2026-12 前）行带 schema_version 等旧键：解码器按结构识别并抛 LegacyRecord，交给只读 legacy 模块（2027-01-25 删除）；新格式行无版本字段，格式修订追溯只放 run_start（trade_learn 版本、可选 format_rev）"
 }

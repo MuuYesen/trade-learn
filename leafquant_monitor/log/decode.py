@@ -1,4 +1,4 @@
-"""The only v2 decoder (shared by Monitor, Batcher, Ledger). Driven by ``format.json``.
+"""The only  decoder (shared by Monitor, Batcher, Ledger). Driven by ``format.json``.
 
 Stateless: ``decode_line(line, run_start)`` checks one line against the format file and the run's ``run_start``
 payload (find it with ``run_start_of``). Stateful: ``Decoder.feed(line)`` additionally remembers run starts and
@@ -22,7 +22,11 @@ REPLAY_WINDOW = 65536  # recent seq digests kept per run for duplicate detection
 
 
 class InvalidRecord(ValueError):
-    """The line does not satisfy the v2 format file."""
+    """The line does not satisfy the format file."""
+
+
+class LegacyRecord(InvalidRecord):
+    """The line is in the legacy format (2026-12 and earlier: carries ``schema_version``); hand it to the legacy module."""
 
 
 @dataclass(frozen=True)
@@ -92,6 +96,8 @@ def _parse(line):
         raise InvalidRecord("not JSON") from exc
     if not isinstance(obj, dict):
         raise InvalidRecord("not an object")
+    if "schema_version" in obj:
+        raise LegacyRecord("legacy format line")
     env = FORMAT["envelope"]
     for key, spec in env.items():
         if key not in obj:
@@ -99,8 +105,6 @@ def _parse(line):
                 raise InvalidRecord(f"envelope.{key}: required")
             continue
         value = obj[key]
-        if "const" in spec and value != spec["const"]:
-            raise InvalidRecord(f"envelope.{key}: must be {spec['const']}")
         _check_type(value, spec["type"], f"envelope.{key}")
         if "min" in spec and value < spec["min"]:
             raise InvalidRecord(f"envelope.{key}: below {spec['min']}")
