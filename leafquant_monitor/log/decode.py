@@ -92,6 +92,21 @@ def _validate_payload(kind, payload):
                 raise InvalidRecord(f"broker_daily.complete.{key}: expected bool")
         for key in ("from_ns", "to_ns"):
             _check_type(payload["window"].get(key), "ns", f"broker_daily.window.{key}")
+    if kind == "fill_detail":
+        spec = FORMAT["realized"]
+        realized = payload["realized"]
+        for key, typ in spec["required"].items():
+            if key not in realized:
+                raise InvalidRecord(f"fill_detail.realized.{key}: required")
+        for key, value in realized.items():
+            typ = spec["required"].get(key) or spec["optional"].get(key)
+            if typ is None:
+                raise InvalidRecord(f"fill_detail.realized.{key}: unknown key")
+            _check_type(value, typ, f"fill_detail.realized.{key}")
+            if key in spec["enum"] and value not in spec["enum"][key]:
+                raise InvalidRecord(f"fill_detail.realized.{key}: must be one of {spec['enum'][key]}")
+        if realized["status"] == "complete" and ("amount" not in realized or "ccy" not in realized):
+            raise InvalidRecord("fill_detail.realized: complete needs amount and ccy")
     if kind == "account_snapshot":
         state, positions = payload["state"], payload["positions"]
         for key, typ in (("account_id", "str"), ("account_type", "str"), ("balances", "list"),
@@ -136,23 +151,6 @@ def _parse(line):
         allowed = set(FORMAT["ext_keys"].get(obj["kind"], [])) | set(FORMAT["ext_keys"]["*"])
         if set(ext) - allowed:
             raise InvalidRecord(f"{obj['kind']}: ext keys {sorted(set(ext) - allowed)} not allowed")
-    realized = (ext or {}).get("realized")
-    if realized is not None:
-        spec = FORMAT["realized"]
-        if not isinstance(realized, dict):
-            raise InvalidRecord("ext.realized: expected obj")
-        for key, typ in spec["required"].items():
-            if key not in realized:
-                raise InvalidRecord(f"ext.realized.{key}: required")
-        for key, value in realized.items():
-            typ = spec["required"].get(key) or spec["optional"].get(key)
-            if typ is None:
-                raise InvalidRecord(f"ext.realized.{key}: unknown key")
-            _check_type(value, typ, f"ext.realized.{key}")
-            if key in spec["enum"] and value not in spec["enum"][key]:
-                raise InvalidRecord(f"ext.realized.{key}: must be one of {spec['enum'][key]}")
-        if realized["status"] == "complete" and ("amount" not in realized or "ccy" not in realized):
-            raise InvalidRecord("ext.realized: complete needs amount and ccy")
     interval = (ext or {}).get("margin_interval")
     if interval is not None:
         spec = FORMAT["margin_interval"]

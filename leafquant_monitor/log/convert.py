@@ -127,6 +127,12 @@ class _Run:
         self.details, self.detail_records, self.used_details = {}, {}, set()
 
 
+def _fill_detail(state, record, trade, client_order_id, instrument_id, realized, attempt):
+    attempt(state, record, 'fill_detail', record['observed_ts_ns'],
+            {'trade_id': trade, 'client_order_id': client_order_id, 'instrument_id': instrument_id, 'realized': realized},
+            ts=record.get('source_ts_ns'))
+
+
 def _synthesize_fill(state, record, kind, f, trade, extra, attempt, facts):
     """A native execution without a native order_filled that day: a standard order_filled (Nautilus shape); the source
     legacy record is named in ext.adapter.legacy_source for audit only."""
@@ -147,9 +153,9 @@ def _synthesize_fill(state, record, kind, f, trade, extra, attempt, facts):
                 'currency': f.get('currency') or 'USD', 'position_id': str(f['position_id']),
                 'ts_event': ts, 'ts_init': obs, 'event_id': 'legacy:' + record['record_id']}
     ext = {'adapter': {'legacy_source': kind}}
-    if extra:
-        ext['realized'] = extra
     attempt(state, record, 'order_filled', obs, body, ts=ts, mono=record.get('observed_mono_ns'), ext=ext)
+    if extra:
+        _fill_detail(state, record, trade, body['client_order_id'], body['instrument_id'], extra, attempt)
 
 
 def convert(lines):
@@ -263,8 +269,6 @@ def convert(lines):
             ext = {}
             if kind == 'order_filled' and f.get('order_reference'):
                 ext['order_reference'] = f['order_reference']
-            if kind == 'order_filled' and f.get('trade_id') in realized:
-                ext['realized'] = realized[f['trade_id']]
             legacy = {k: v for k, v in f.items() if k not in _EVENT_MAPPED and v is not None}
             if legacy:
                 ext['adapter'] = {'legacy_fields': legacy}
@@ -272,6 +276,9 @@ def convert(lines):
                 if f.get(name) is not None:
                     body[name] = f[name]
             attempt(state, record, kind, obs, body, ts=ts, mono=mono, ext=ext or None)
+            if kind == 'order_filled' and f.get('trade_id') in realized:
+                _fill_detail(state, record, f['trade_id'], f.get('client_order_id'), f.get('instrument_id'),
+                             realized[f['trade_id']], attempt)
         elif kind == 'order_event':
             mapped = GENERIC_EVENT.get(f.get('kind'))
             if mapped and (f.get('client_order_id'), mapped) not in native:

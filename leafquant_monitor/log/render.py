@@ -24,7 +24,7 @@ NAMES = {
     "order_updated": "订单修改", "order_filled": "订单成交", "order_notify": "订单通知",
     "account_snapshot": "账户快照", "session_close": "收盘记录", "heartbeat": "心跳", "market_health": "行情健康",
     "risk_check": "风控检查", "signal": "信号", "calculation": "计算", "exception": "异常", "lifecycle": "运行状态",
-    "ext": "扩展信息", "broker_daily": "券商日结",
+    "ext": "扩展信息", "broker_daily": "券商日结", "fill_detail": "成交明细", "order_margin": "开仓保证金估计",
 }
 ENUMS = {"BUY": "买入", "SELL": "卖出", "MARKET": "市价", "LIMIT": "限价", "STOP_MARKET": "止损市价",
          "STOP_LIMIT": "止损限价", "TAKER": "吃单", "MAKER": "挂单", "LONG": "多", "SHORT": "空", "FLAT": "空仓"}
@@ -128,6 +128,18 @@ def render_record(record: Record, *, timing: dict | None = None) -> Rendered:
             rows.append("补采：是")
         if "account" in p:
             rows.append(f"权益：{p['account'].get('equity', 'NA')} {p['account'].get('ccy', '')}".rstrip())
+    elif kind == "fill_detail":
+        realized = p["realized"]
+        _take(rows, "成交", p, "trade_id")
+        _take(rows, "订单", p, "client_order_id")
+        if realized.get("amount") is not None:
+            rows.append(f"已实现盈亏：{realized['amount']} {realized.get('ccy', '')}".rstrip())
+        else:
+            rows.append(f"已实现盈亏：{realized['status']}")
+        for label, key in (("毛盈亏", "gross_realized_pnl"), ("隔夜利息", "swap"), ("费用支付", "fee_gross_paid"),
+                           ("费用返还", "fee_gross_rebate")):
+            if key in realized:
+                rows.append(f"{label}：{realized[key]}")
     elif kind == "broker_daily":
         _take(rows, "交易日", p, "trade_date")
         rows.append(f"成交 {len(p['fills'])} 笔，持仓 {len(p['positions'])} 个，资金流水 {len(record.ext.get('broker_flows', []))} 条")

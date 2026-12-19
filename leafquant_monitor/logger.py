@@ -327,9 +327,22 @@ class TradeLogger:
             return self._emit('bar', bar_payload(public_value(fields)), source_ts_ns=source_ts_ns, **clocks)
         if kind == 'order_notify':
             return self._emit('order_notify', public_value(dict(fields)), source_ts_ns=source_ts_ns, **clocks)
+        if kind == 'ext':
+            # Adapter-owned records with no standard form (coverage markers, ...): name + fields, nothing else.
+            return self._emit('ext', dict(name=fields['name'], fields=without_nulls(public_value(dict(fields['fields'])))),
+                              source_ts_ns=source_ts_ns, **clocks)
         if kind == 'order_margin':
             return self._emit('order_margin', public_value(dict(fields)), source_ts_ns=source_ts_ns, **clocks)
         raise ValueError(f'no trading-log mapping for fact kind {kind!r}')
+
+    def log_fill_detail(self, *, trade_id, client_order_id, instrument_id, realized, rev=0, observed_ts_ns=None):
+        """The broker's own detail of an earlier fill (realized PnL, swap, fee split). It often arrives after the fill
+        (deal history, close details), so it is its own record keyed by ``trade_id``; a higher ``rev`` supersedes."""
+        payload = dict(trade_id=str(trade_id), client_order_id=str(client_order_id), instrument_id=str(instrument_id),
+                       realized=realized)
+        if rev:
+            payload['rev'] = rev
+        return self._emit('fill_detail', payload, observed_ts_ns=observed_ts_ns)
 
     def take_tl_entry(self):
         """The TradeLearn decision entry of the order now being submitted (once), or None for SDK-origin orders."""
@@ -457,9 +470,6 @@ class TradeLogger:
         ext = {}
         if kind == 'order_filled' and fields.get('order_reference'):
             ext['order_reference'] = fields['order_reference']
-        realized = fields.get('realized')
-        if realized:
-            ext['realized'] = realized
         payload = order_event_payload(public_value(body), {k: fields.get(k) for k in (
             'revision', 'correction_of', 'correction_kind', 'execution_source_ts_ns')})
         record_id = self._emit(kind, payload, source_ts_ns=getattr(event, 'ts_event', None),

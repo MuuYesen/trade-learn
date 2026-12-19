@@ -70,8 +70,10 @@ def test_every_execution_is_exactly_one_order_filled_with_realized_pnl():
     assert sorted(r["p"]["trade_id"] for r in filled) == sorted(trades)
     with_deal = {r["fields"]["fill_id"] for r in legacy if r["kind"] == "fill_fact"} | {
         str(r["fields"]["ticket"]) for r in legacy if r["kind"] == "mt5_deal"}
-    for r in filled:
-        assert ("realized" in r["ext"]) == (r["p"]["trade_id"] in with_deal)  # pnl exactly where the broker deal is known
+    details = {r["p"]["trade_id"]: r["p"] for r in out if r["kind"] == "fill_detail"}
+    assert set(details) == with_deal  # a broker detail exactly where the broker deal is known
+    for trade, detail in details.items():
+        assert detail["client_order_id"] and detail["realized"]["status"]
     synthesized = {r["p"]["trade_id"] for r in filled if r["ext"].get("adapter", {}).get("legacy_source")}
     native = {r["fields"]["trade_id"] for r in legacy if r["kind"] == "order_filled"}
     assert synthesized == with_deal - native
