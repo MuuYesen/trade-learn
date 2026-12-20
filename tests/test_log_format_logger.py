@@ -187,3 +187,17 @@ def test_a_position_without_a_mark_leaves_the_valuation_out_not_guessed(tmp_path
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert "gross_exposure" not in snap.ext and "positions" not in snap.ext
     logger.close()
+
+
+def test_an_empty_account_state_is_never_written_and_market_health_may_lack_session_flags(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    usd = __import__("nautilus_trader.model", fromlist=["Currency"]).Currency.from_str("USD")
+    empty = AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [], [], True, UUID4(), 1_797_000_000_000_000_000,
+                         1_797_000_000_000_000_000, usd)
+    assert logger.sample_account(_cache(empty), observed_ts_ns=1_797_000_100_000_000_000) is None
+    logger.record("market_health", {"instrument_id": "BTCUSD.CTRADER", "session_active": None,
+                                    "subscription_expected": None, "last_callback_ts_ns": None})
+    decoder = Decoder()
+    kinds = [decoder.feed(line).kind for line in recorder.lines]
+    assert "account_snapshot" not in kinds and "market_health" in kinds
+    logger.close()

@@ -193,8 +193,16 @@ class _RuntimeBridge:
         account=cache.account(AccountId(self._account_id))
         if account is None or str(account.id)!=self._account_id:
             raise ValueError('native account is absent or differs from explicit binding')
+        # An adapter may register its account under its own venue (the account issuer, e.g. IB) while the instruments
+        # trade on exchange venues (NASDAQ, NYSE): then the venue has no account of its own and routes through the
+        # issuer's client. A venue that does have an account must have the bound one; one without must route via the
+        # bound account's issuer.
+        from nautilus_trader.model import Venue
+        issuer = Venue(self._account_id.split('-', 1)[0])
         for iid in self._instrument_ids.values():
             routed=cache.account_for_venue(iid.venue)
+            if routed is None:
+                routed=cache.account_for_venue(issuer)
             if routed is None or str(routed.id)!=self._account_id:
                 raise ValueError('venue execution account differs from explicit binding')
         return account

@@ -72,6 +72,7 @@ class TradeLogStrategy(Strategy):
         self._monitor_last_account_ns = None
         self._monitor_last_account_snapshot_ns = None
         self._monitor_close_observer = None
+        self._monitor_last_query_marker, self._monitor_last_query_ns, self._monitor_query_factor = None, None, 1
         self._monitor_last_close_poll_ns = 0
         self._monitor_benchmark_closes, self._monitor_benchmark_requested = {}, set()
         self._monitor_account_query_pending = False
@@ -159,6 +160,27 @@ class TradeLogStrategy(Strategy):
         self._monitor_clock.set_timer(self._monitor_timer,
             timedelta(seconds=self.logger.settings.heartbeat_seconds), callback=self._monitor_tick)
 
+    def _account_query_due(self, observed, period):
+        """Poll the adapter for its account only when asked to and only as often as it can answer: an adapter that
+        pushes its account (official IB) is configured ``account_poll=False``; for the others the interval doubles (up
+        to 15 minutes) while queries produce no new account state, and resets when one does."""
+        if not self.logger.settings.account_poll:
+            return False
+        from nautilus_trader.model import AccountId
+        try:
+            settings = self.logger.settings
+            account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
+            marker = getattr(getattr(account, 'last_event', None), 'ts_init', None)
+        except Exception:
+            marker = None
+        if self._monitor_last_query_marker is not None:
+            if marker == self._monitor_last_query_marker:
+                self._monitor_query_factor = min(self._monitor_query_factor * 2, max(1, 900 * 10**9 // period))
+            else:
+                self._monitor_query_factor = 1
+        self._monitor_last_query_marker = marker
+        return observed - (self._monitor_last_query_ns or 0) >= period * self._monitor_query_factor
+
     def _request_monitor_account(self):
         # Logging owns this configured observation request, never user strategy glue.
         # Defer the public dispatch until the native callback's Strategy borrow ends.
@@ -215,9 +237,6 @@ class TradeLogStrategy(Strategy):
         """Ask Nautilus' standard daily-bar request for the benchmark; the answer arrives in on_historical_data."""
         from datetime import datetime, timedelta, timezone
         from nautilus_trader.model import BarType
-        if day in self._monitor_benchmark_requested:
-            return
-        self._monitor_benchmark_requested.add(day)
         bar_type = BarType.from_str(f'{self.monitor_benchmark_instrument}-1-DAY-LAST-EXTERNAL')
         moment = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
         self.request_bars(bar_type, start=moment - timedelta(days=2), end=moment + timedelta(days=2))
@@ -225,6 +244,11 @@ class TradeLogStrategy(Strategy):
     def on_historical_data(self, data):
         self._observe(self._capture_benchmark, data)
         return self._business('on_strategy_historical_data', data)
+
+    def on_historical_bars(self, bars):
+        for bar in bars:
+            self._observe(self._capture_benchmark, bar)
+        return self._business('on_strategy_historical_bars', bars)
 
     def _capture_benchmark(self, data):
         from datetime import datetime
@@ -319,7 +343,9 @@ class TradeLogStrategy(Strategy):
                     raise RuntimeError('framework cache not bound; call prepare_monitor after registration')
                 period = self.logger.settings.account_seconds * 1_000_000_000
                 if (self._monitor_last_account_ns is None or observed - self._monitor_last_account_ns >= period):
-                    self._request_monitor_account()
+                    if self._account_query_due(observed, period):
+                        self._request_monitor_account()
+                        self._monitor_last_query_ns = observed
                     self._monitor_last_account_ns = observed
                 # Atomic snapshot of the official cache; written only on change plus the 60 s heartbeat.
                 self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed)

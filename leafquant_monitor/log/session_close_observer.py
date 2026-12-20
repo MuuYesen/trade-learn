@@ -26,11 +26,14 @@ class SessionCloseObserver:
         self._emit, self._account, self._clock = emit, account_scalars, clock
         self._benchmark, self._request = benchmark_close, request_benchmark
         self.seq = None
+        self._tracked = {}   # trade_date -> dict(payload, rev, written benchmark, session, last request time)
 
     def poll(self, now=None):
         """Call from the node's timer (every ~30 s); returns True when a close was written."""
         self._now = now or self._clock()
-        return self._scheduler.poll(self._now, self._observe)
+        written = self._scheduler.poll(self._now, self._observe)
+        self._supplement()
+        return written
 
     def _observe(self, session):
         close_ns = int(session.close_at.timestamp()) * 10**9
@@ -51,4 +54,26 @@ class SessionCloseObserver:
                     return False  # an on-time close is not sealed without its declared benchmark while in the window
         payload = session_close_payload(session, account=scalars, benchmark=benchmark, snapshot_seq=self.seq)
         self._emit('session_close', payload, ts=account_ns)
+        if self._benchmark is not None:
+            # The benchmark's daily bar is final only some time after the close: keep refining until the next open.
+            self._tracked[payload['trade_date']] = dict(payload=payload, rev=0, written=benchmark, ts=account_ns,
+                                                         requested=self._now, deadline=session.next_open_at)
         return True
+
+    REREQUEST = 30 * 60
+
+    def _supplement(self):
+        """A benchmark that arrives (or is revised by the final daily bar) after the close is written as a full copy of
+        the close with a higher ``rev``; readers take the greatest. Stops at the next session open."""
+        for day, item in list(self._tracked.items()):
+            if self._now >= item['deadline']:
+                del self._tracked[day]
+                continue
+            current = self._benchmark(day)
+            if current is not None and current != item['written']:
+                item['rev'] += 1
+                item['written'] = current
+                self._emit('session_close', dict(item['payload'], benchmark=dict(current), rev=item['rev']), ts=item['ts'])
+            if (self._now - item['requested']).total_seconds() >= self.REREQUEST:
+                item['requested'] = self._now
+                self._request(day)

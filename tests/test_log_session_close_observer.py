@@ -52,3 +52,27 @@ def test_benchmark_is_recorded_when_it_has_arrived(tmp_path):
     bench = dict(instrument_id='SPY.XNAS', close='500.1', source='request_bars')
     obs, out, requested, _ = _observer(tmp_path, account_ts=lambda now: ns(now), benchmark=bench, declared=True)
     assert obs.poll(utc(18, 1)) is True and requested == [] and out[0][1]['benchmark'] == bench
+
+
+def test_a_late_benchmark_and_its_final_revision_are_written_as_higher_revs(tmp_path):
+    out, requested = [], []
+    clock = {"now": utc(18, 16)}
+    bench = {"value": None}
+    obs = SessionCloseObserver(
+        "XNYS", tmp_path, emit=lambda kind, payload, **kw: out.append((kind, payload)),
+        account_scalars=lambda: (dict(equity="100", ccy="USD"), ns(clock["now"])),
+        benchmark_close=lambda day: bench["value"], request_benchmark=requested.append, clock=lambda: clock["now"])
+    assert obs.poll(clock["now"]) is True                       # late close without its benchmark: rev 0
+    assert out[0][1]["late_sample"] is True and "benchmark" not in out[0][1] and "rev" not in out[0][1]
+    clock["now"] = utc(18, 40)
+    bench["value"] = dict(instrument_id="SPX.CBOE", close="7302.84", source="request_bars")   # an early value
+    obs.poll(clock["now"])
+    bench["value"] = dict(instrument_id="SPX.CBOE", close="7301.33", source="request_bars")   # the final daily bar
+    clock["now"] = utc(19, 20)
+    obs.poll(clock["now"])
+    revs = [(p.get("rev", 0), p.get("benchmark", {}).get("close")) for _, p in out]
+    assert revs == [(0, None), (1, "7302.84"), (2, "7301.33")]  # readers take the greatest rev
+    assert requested and all(day == "2026-11-27" for day in requested)  # re-requested while the day may still change
+    clock["now"] = utc(19, 21)
+    obs.poll(clock["now"])
+    assert len(out) == 3                                        # unchanged value: nothing more is written

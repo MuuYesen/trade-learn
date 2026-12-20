@@ -270,10 +270,11 @@
         "pnl": "obj",
         "previous_day": "str",
         "valid_until_ts_ns": "ns",
-        "snapshot_seq": "int"
+        "snapshot_seq": "int",
+        "rev": "int"
       },
       "extra": "deny",
-      "doc": "trade_date=交易所日历收盘日归属(YYYY-MM-DD)；自带收盘所需字段：account=收盘时账户标量(同 account_snapshot.ext.account，须自带，不依赖同 obs 的其他记录)，snapshot_seq=其所基于 account_snapshot 的 seq（可选，仅供追溯）；benchmark={instrument_id,close,source}；account 若存在必含 ccy（账户币种），读方不得从 pnl.currency 推"
+      "doc": "trade_date=交易所日历收盘日归属(YYYY-MM-DD)；自带收盘所需字段：account=收盘时账户标量(同 account_snapshot.ext.account，须自带，不依赖同 obs 的其他记录)，snapshot_seq=其所基于 account_snapshot 的 seq（可选，仅供追溯）；benchmark={instrument_id,close,source}；account 若存在必含 ccy（账户币种），读方不得从 pnl.currency 推；rev（缺省 0）：同一 calendar+trade_date 的补充记录，读方取最大 rev。基准日线在收盘后才定稿时，先写 rev=0（迟到样本可不带 benchmark），基准到达或日线修订后写 rev+1 的完整副本（带更新后的 benchmark）；以日线 bar 为准，不用收盘后的盘中值"
     },
     "bar": {
       "required": {
@@ -299,14 +300,15 @@
       "extra": "allow"
     },
     "market_health": {
-      "required": {
-        "session_active": "bool"
-      },
+      "required": {},
       "optional": {
         "subscription_expected": "bool",
-        "last_callback_ts_ns": "ns"
+        "last_callback_ts_ns": "ns",
+        "instrument_id": "str",
+        "session_active": "bool"
       },
-      "extra": "allow"
+      "extra": "allow",
+      "doc": "session_active/subscription_expected 未声明时不写（缺失=未知，不写 null）"
     },
     "risk_check": {
       "required": {

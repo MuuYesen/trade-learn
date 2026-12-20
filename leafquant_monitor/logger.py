@@ -63,6 +63,8 @@ class MonitorSettings:
     account_source: str = 'framework'
     heartbeat_seconds: int = 10
     account_seconds: int = 30
+    # False for an adapter that pushes its account state itself (official IB): then it is never polled.
+    account_poll: bool = True
     capacity: int = 4096
     segment_bytes: int = 8 * 1024 * 1024
     max_disk_bytes: int = 1024 * 1024 * 1024
@@ -601,6 +603,8 @@ class TradeLogger:
         if account is None or getattr(account, 'last_event', None) is None:
             return None
         state, facts = reports.split_account_facts(reports.account_state_dict(account.last_event))
+        if not state.get('balances'):
+            return None  # an empty/failed query result is no account state: never written
         actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
         orders = cache.orders_open(strategy_id=actor, account_id=native_account)
         order_reports = [reports.order_report(o, account_id=native_account, ts_init=observed_ts_ns) for o in orders]
