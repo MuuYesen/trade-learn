@@ -74,6 +74,31 @@ jobs:
       - run: uv run --no-sync pytest --doctest-modules tradelearn/metrics
       - run: uv run --no-sync interrogate tradelearn/core tradelearn/data tradelearn/factor tradelearn/indicators tradelearn/metrics tradelearn/report --fail-under 90
 
+  release-smoke:
+    # The installed-wheel checks of the Release workflow (scripts/check_preview_wheel.py and the recorder capacity
+    # check) only ran at tag time and broke a release once; run them here on one platform with a really built wheel.
+    name: release smoke (built wheel, ubuntu CP313)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build the wheel and finalize it like the release does
+        run: |
+          python -m pip install --upgrade pip maturin pytest
+          maturin build --release --out wheelhouse
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python scripts/finalize_wheel.py --directory wheelhouse
+      - name: Install it in a clean environment and run the release smoke checks
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/python" -m pip install wheelhouse/*.whl pytest
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/smoke/bin/python" "$GITHUB_WORKSPACE/scripts/check_preview_wheel.py"
+          "$RUNNER_TEMP/smoke/bin/python" "$GITHUB_WORKSPACE/scripts/check_recorder_capacity_wheel.py"
+
   consistency:
     name: consistency
     needs: bootstrap
