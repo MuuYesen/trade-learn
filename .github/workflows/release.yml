@@ -141,6 +141,7 @@ jobs:
           CIBW_BUILD: ${{ inputs.consumer_linux_only && inputs.consumer_python == '3.11' && 'cp311-manylinux_x86_64' || matrix.cibw-build }}
         run: python -m cibuildwheel --output-dir wheelhouse
       - name: Normalize SBOM source references without changing native bytes
+        shell: bash  # the Windows runner defaults to PowerShell
         run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python scripts/finalize_wheel.py --directory wheelhouse
       - uses: actions/upload-artifact@v4
         with:
