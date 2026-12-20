@@ -5538,7 +5538,7 @@ wheels = [
 
 [[package]]
 name = "trade-learn"
-version = "0.5.1"
+version = "0.5.2"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
@@ -5551,6 +5551,7 @@ dependencies = [
 nautilus = [
     { name = "boto3" },
     { name = "botocore" },
+    { name = "exchange-calendars" },
     { name = "nautilus-trader", marker = "python_full_version >= '3.13' and python_full_version < '3.15'" },
     { name = "urllib3" },
 ]
@@ -5641,6 +5642,7 @@ requires-dist = [
     { name = "causal-learn", marker = "extra == 'research'" },
     { name = "certifi", marker = "extra == 'research'", specifier = ">=2026.10.19" },
     { name = "duckdb", marker = "extra == 'research'" },
+    { name = "exchange-calendars", marker = "extra == 'nautilus'", specifier = ">=4.5" },
     { name = "gplearn", marker = "extra == 'research'", specifier = "==0.4.3" },
     { name = "idna", marker = "extra == 'research'", specifier = ">=3.15,<4" },
     { name = "ipywidgets", marker = "extra == 'research'" },
