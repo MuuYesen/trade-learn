@@ -88,3 +88,36 @@ def facts_snapshot(facts, *, account_id, ts_init):
                                  'ts': facts.get('positions_ts_ns')}
         ext['positions'] = valuations or None
     return {'complete': complete, 'reports': reports}, without_nulls(ext)
+
+
+def portfolio_valuation(cache, positions, *, observed_ns):
+    """``ext`` (gross exposure + per-position valuation, ``basis=portfolio``) from Nautilus' own objects: every open
+    position's notional at the cache's mark (mid, else last). Returns None when any position lacks a mark or an
+    instrument, or the notionals are in different currencies: a missing value is never replaced by a guess."""
+    from decimal import Decimal
+    from nautilus_trader.model import PriceType
+    valuations, total, ccy, method = {}, Decimal(0), None, None
+    for position in positions:
+        instrument = cache.instrument(position.instrument_id)
+        price, used = cache.price(position.instrument_id, PriceType.MID), 'mark_mid'
+        if price is None:
+            price, used = cache.price(position.instrument_id, PriceType.LAST), 'mark_last'
+        if instrument is None or price is None:
+            return None
+        notional = instrument.notional_value(position.quantity, price)
+        code = notional.currency.code
+        if ccy not in (None, code) or method not in (None, used):
+            return None
+        ccy, method = code, used
+        value = notional.as_decimal()
+        total += value
+        valuations[str(position.instrument_id)] = {
+            'market_value': format(value, 'f'), 'valuation': {'method': used, 'ccy': code, 'ts': observed_ns},
+            'mark_price': str(price), 'position_id': str(getattr(position, 'id', '') or '') or None,
+            'avg_price': None if getattr(position, 'avg_px_open', None) is None else str(position.avg_px_open),
+            'basis': 'portfolio'}
+    if ccy is None:
+        return {'gross_exposure': {'value': '0', 'method': 'mark_mid', 'ccy': None, 'ts': observed_ns, 'basis': 'portfolio'}}
+    return without_nulls({'gross_exposure': {'value': format(total, 'f'), 'method': method, 'ccy': ccy,
+                                             'ts': observed_ns, 'basis': 'portfolio'},
+                          'positions': valuations})

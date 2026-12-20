@@ -317,6 +317,8 @@ class TradeLogger:
         try:
             directory = Path(self.settings.state_dir) / 'segments'
             budget = self.settings.max_disk_bytes
+            if not directory.is_dir():
+                return
             if local_retention.usage(directory) < local_retention.HIGH * budget:
                 return
             if self.sender is None:
@@ -610,12 +612,19 @@ class TradeLogger:
             positions = cache.positions_open(strategy_id=actor, account_id=native_account)
             position_reports = [reports.position_report(p, account_id=native_account, ts_init=observed_ts_ns)
                                 for p in positions]
-            positions_block, ext = dict(complete=True, reports=position_reports), None
+            positions_block = dict(complete=True, reports=position_reports)
+            # No adapter facts: value the positions with Nautilus' own marks (basis=portfolio); absent without a mark.
+            ext = reports.portfolio_valuation(cache, positions, observed_ns=observed_ts_ns)
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
         # report_id/ts_init are fresh per sample and must not make an unchanged account look changed
         def stable(rows):
             return [{k: v for k, v in row.items() if k not in ('report_id', 'ts_init')} for row in rows]
-        fingerprint = json.dumps([state, stable(position_reports), stable(order_reports), ext, positions_block['complete']],
+        def untimed(value):  # valuation clocks are fresh per sample like report ids
+            if isinstance(value, dict):
+                return {k: untimed(v) for k, v in value.items() if k != 'ts'}
+            return value
+        fingerprint = json.dumps([state, stable(position_reports), stable(order_reports), untimed(ext),
+                                  positions_block['complete']],
                                  sort_keys=True,
                                  separators=(',', ':'), ensure_ascii=False)
         last = self._last_snapshot
