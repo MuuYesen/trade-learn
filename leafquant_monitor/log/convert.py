@@ -1,8 +1,9 @@
 """One-off conversion of legacy-format records (2026-12 and earlier) into the trading log format.
 
 Used for the daily input snapshots (precondition for removing the legacy decoder, REMOVE_AFTER=2027-01-25) and for
-paired demo samples. ``convert(lines)`` takes the raw legacy lines of one day (any number of runs) and returns new-format
-lines. Principles:
+paired demo samples. ``convert(lines, run_suffix=...)`` takes the raw legacy lines of one segment (a day, a file; any number of
+runs) and returns new-format lines. Each converted run is named ``<original run>~<run_suffix>``: two segments of
+the same original run converted separately restart their ``seq`` at 1 and must not collide in one decoder stream. Principles:
 
 * nothing is invented: a legacy fact that has a form in the new format is mapped to it; a legacy fact that has none
   (``mt5_deal``, ``fill_fact``, ``account_flow_coverage``, position events, funds-only account observations, ...) is carried
@@ -14,6 +15,7 @@ lines. Principles:
 from __future__ import annotations
 
 import json
+import re
 
 from .decode import InvalidRecord, _validate_payload
 from .emit import bar_payload, dumps, envelope, order_intent_payload, without_nulls
@@ -118,8 +120,8 @@ def _realized_from_deal(f):
 
 
 class _Run:
-    def __init__(self, record):
-        self.run = record['run_id']
+    def __init__(self, record, run_suffix):
+        self.run = f"{record['run_id']}~{run_suffix}"
         self.seq = 0
         self.record = record
         self.requests, self.references, self.decisions, self.quotes, self.started = {}, {}, {}, {}, False
@@ -158,7 +160,9 @@ def _synthesize_fill(state, record, kind, f, trade, extra, attempt, facts):
         _fill_detail(state, record, trade, body['client_order_id'], body['instrument_id'], extra, attempt)
 
 
-def convert(lines):
+def convert(lines, *, run_suffix):
+    if not isinstance(run_suffix, str) or re.fullmatch(r'[A-Za-z0-9._-]{1,64}', run_suffix) is None:
+        raise ValueError('run_suffix (a segment id such as the day or the file id) is required')
     records = [json.loads(line) for line in lines if line.strip()]
     for record in records:
         if not _is_legacy(record):
@@ -229,7 +233,7 @@ def convert(lines):
     contexts = {}   # run -> _Run-like holder of order contexts, collected up front (their order vs submit is not fixed)
     for record in records:
         kind, f = record['kind'], record.get('fields', {})
-        holder = contexts.setdefault(record['run_id'], _Run(record))
+        holder = contexts.setdefault(record['run_id'], _Run(record, run_suffix))
         if kind == 'order_context' and f.get('context_type') == 'submit_reference':
             holder.references[f['client_order_id']] = dict(f['reference'], reference_id=f.get('reference_id'))
             holder.reference_records[f['client_order_id']] = record

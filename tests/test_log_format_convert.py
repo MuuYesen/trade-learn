@@ -21,7 +21,7 @@ def _kinds(lines):
 def test_converted_demo_days_decode_and_keep_one_run_start_per_run():
     for name in ("mt5", "ibkr"):
         decoder = Decoder()
-        out = convert(_legacy(name))
+        out = convert(_legacy(name), run_suffix='d1')
         kinds = collections.Counter(decoder.feed(line).kind for line in out)
         assert kinds["run_start"] == len({json.loads(l)["run_id"] for l in _legacy(name)})
 
@@ -29,7 +29,7 @@ def test_converted_demo_days_decode_and_keep_one_run_start_per_run():
 def test_every_legacy_kind_has_a_home_nothing_is_dropped_silently():
     lines = _legacy("mt5")
     legacy_kinds = _kinds(lines)
-    out = [json.loads(line) for line in convert(lines)]
+    out = [json.loads(line) for line in convert(lines, run_suffix='d1')]
     new = collections.Counter(r["kind"] for r in out)
     carried = collections.Counter(r["p"]["name"] for r in out if r["kind"] == "ext")
     # mapped one-to-one
@@ -53,7 +53,7 @@ def test_every_legacy_kind_has_a_home_nothing_is_dropped_silently():
 
 
 def test_order_intent_carries_the_quote_and_the_fill_carries_order_reference():
-    out = [json.loads(line) for line in convert(_legacy("mt5"))]
+    out = [json.loads(line) for line in convert(_legacy("mt5"), run_suffix="d1")]
     intent = next(r for r in out if r["kind"] == "order_intent")
     assert intent["p"]["quote"]["price"] and intent["p"]["timing_origin"] in ("sdk_submit_call", "tl_callback_entry")
     fill = next(r for r in out if r["kind"] == "order_filled" and "order_reference" in r.get("ext", {}))
@@ -65,7 +65,7 @@ def test_every_execution_is_exactly_one_order_filled_with_realized_pnl():
     legacy = [json.loads(line) for line in lines]
     trades = {r["fields"]["fill_id"] for r in legacy if r["kind"] == "fill_fact"} | {
         r["fields"]["trade_id"] for r in legacy if r["kind"] == "order_filled"}
-    out = [json.loads(line) for line in convert(lines)]
+    out = [json.loads(line) for line in convert(lines, run_suffix='d1')]
     filled = [r for r in out if r["kind"] == "order_filled"]
     assert sorted(r["p"]["trade_id"] for r in filled) == sorted(trades)
     with_deal = {r["fields"]["fill_id"] for r in legacy if r["kind"] == "fill_fact"} | {
@@ -81,7 +81,7 @@ def test_every_execution_is_exactly_one_order_filled_with_realized_pnl():
 
 def test_converted_run_declares_clock_domain_identity_and_instruments_and_keeps_number_text():
     lines = _legacy("mt5")
-    out = [json.loads(line) for line in convert(lines)]
+    out = [json.loads(line) for line in convert(lines, run_suffix='d1')]
     start = next(r for r in out if r["kind"] == "run_start")
     assert start["p"]["clock_domain"] in ("POSIX_MONOTONIC", "legacy_unspecified")
     assert start["p"]["framework_strategy_id"] and start["p"]["framework_account_id"]
@@ -98,7 +98,7 @@ def test_converted_run_declares_clock_domain_identity_and_instruments_and_keeps_
 
 
 def test_account_snapshot_carries_open_orders_from_strategy_cache_or_marks_incomplete():
-    out = [json.loads(line) for line in convert(_legacy("mt5"))]
+    out = [json.loads(line) for line in convert(_legacy("mt5"), run_suffix="d1")]
     snaps = [r for r in out if r["kind"] == "account_snapshot"]
     # an account event does not observe the strategy cache (incomplete); a framework_cache snapshot with an empty
     # strategy cache is a complete "no open orders"
@@ -108,6 +108,27 @@ def test_account_snapshot_carries_open_orders_from_strategy_cache_or_marks_incom
     legacy["fields"].update(open_orders=[{"client_order_id": "C1", "instrument_id": "AAPL.IBKR", "side": "BUY",
                                            "quantity": "1", "status": "ACCEPTED", "ts_last": 1}],
                             open_orders_scope="strategy_cache")
-    mapped = [json.loads(line) for line in convert([json.dumps(legacy)])]
+    mapped = [json.loads(line) for line in convert([json.dumps(legacy)], run_suffix='d1')]
     orders = next(r for r in mapped if r["kind"] == "account_snapshot")["p"]["open_orders"]
     assert orders["complete"] is True and orders["reports"][0]["order_side"] == "BUY"
+
+
+def test_two_segments_of_the_same_run_decode_in_one_stream_without_colliding():
+    lines = _legacy("mt5")
+    half = len(lines) // 2
+    first, second = convert(lines[:half], run_suffix="20261217"), convert(lines[half:], run_suffix="20261218")
+    runs = {json.loads(l)["run"] for l in first} & {json.loads(l)["run"] for l in second}
+    assert not runs                                           # distinct run ids: '<original run>~<segment>'
+    assert all("~20261217" in json.loads(l)["run"] for l in first)
+    decoder = Decoder()
+    for line in first + second:                               # one stream, each segment's seq restarts at 1
+        decoder.feed(line)
+
+
+def test_run_suffix_is_required_and_restricted():
+    import pytest as _pytest
+    for bad in ("", "a b", "x" * 65, None):
+        with _pytest.raises(ValueError, match="run_suffix"):
+            convert(_legacy("mt5")[:1], run_suffix=bad)
+    with _pytest.raises(TypeError):
+        convert(_legacy("mt5")[:1])
