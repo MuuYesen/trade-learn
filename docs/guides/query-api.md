@@ -12,10 +12,14 @@ client.connect()                       # 签名连接，有效期约 60 秒，�
 info = client.describe()               # 开放的接口、可查的指标族、你的策略绑定（binding_id）
 binding_id = info["bindings"][0]["binding_id"]
 
-rows = client.sql("select count(*) from leafquant_batch.review_daily_v where day = $1", ["20261218"])
+rows = client.sql(
+    "select day, binding_id, pnl_total, daily_return from leafquant_batch.review_daily_v where day = $1",
+    ["20261218"],
+)
 files = client.files(binding_id, "20261218")
 ```
 
+- `sql` 的写法（线上实测）：必须写明列名，`select *` 会被拒绝（`SQL_NOT_PERMITTED`）；视图名必须带 `leafquant_batch.` 前缀，不带前缀同样被拒绝；`count(*)` 可用。可用的视图与列见 `describe()["sources"]`。
 - 地址默认为 `https://sentinel.leafquant.com`，不需要也不能带路径。
 - 密钥不要写进代码仓库，用环境变量或本地文件读取。
 
