@@ -12,6 +12,7 @@ from pathlib import Path
 
 HIGH = 0.85   # start rolling above this share of the byte budget
 LOW = 0.70    # and roll down to this share
+HARD = 0.95   # while sending is pending (binding being retried) rolling waits until this share
 _LOG = logging.getLogger(__name__)
 
 
@@ -31,12 +32,12 @@ def sealed_stems(directory):
     return sorted((_stem(n) for n in logs), key=lambda s: (os.stat(Path(directory) / f'{s}.log').st_mtime, s))
 
 
-def prune_oldest_sealed(directory, budget_bytes, *, preserve=None):
+def prune_oldest_sealed(directory, budget_bytes, *, preserve=None, high=HIGH):
     """Delete the oldest sealed segments (all files of the stem) until usage is under ``LOW`` of the budget.
-    Returns ``(segments_removed, bytes_freed)``; does nothing below ``HIGH``."""
+    Returns ``(segments_removed, bytes_freed)``; does nothing below ``high`` (``HIGH`` unless the caller defers)."""
     directory = Path(directory)
     total = usage(directory)
-    if total < HIGH * budget_bytes:
+    if total < high * budget_bytes:
         return 0, 0
     removed = freed = 0
     for stem in sealed_stems(directory):

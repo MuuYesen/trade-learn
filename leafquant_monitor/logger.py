@@ -330,21 +330,32 @@ class TradeLogger:
         return f'{self.run_id}:{self.writer.seq}'
 
     def _enforce_local_budget(self):
-        """Local-only logs roll (oldest sealed segment first); with a sender nothing unconfirmed is deleted. Either way
-        the strategy is never stopped by a full log directory: the first time it is reached, one WARNING says so."""
+        """Local-only logs roll (oldest sealed segment first); with a sender nothing unconfirmed is deleted. While
+        the sender is still pending (the registration handshake is being retried) rolling waits until a hard share of
+        the budget (``HARD``), so a binding that never succeeds cannot fill the disk and stop trading: at the hard
+        limit the oldest sealed segments are dropped anyway, a diagnostic record is written and the console says once
+        that unsent data was discarded. The strategy is never stopped by a full log directory."""
         from . import local_retention
         try:
             directory = Path(self.settings.state_dir) / 'segments'
             budget = self.settings.max_disk_bytes
             if not directory.is_dir():
                 return
-            if local_retention.usage(directory) < local_retention.HIGH * budget:
+            pending = getattr(self, '_sender_pending', False) and self.sender is None
+            high = local_retention.HARD if pending else local_retention.HIGH
+            if local_retention.usage(directory) < high * budget:
+                if pending and not self._budget_warned and local_retention.usage(directory) >= local_retention.HIGH * budget:
+                    self._budget_warned = True
+                    logging.getLogger(__name__).warning(
+                        'local strategy log is near its %d byte budget: kept for the pending monitor binding', budget)
                 return
-            if self.sender is None and not getattr(self, '_sender_pending', False):
+            if self.sender is None:
                 from .recovery import RecoveryIndex
                 index = RecoveryIndex.standard(self.settings)
-                removed, _ = local_retention.prune_oldest_sealed(directory, budget, preserve=index.preserve)
+                removed, freed = local_retention.prune_oldest_sealed(directory, budget, preserve=index.preserve, high=high)
                 note = 'oldest sealed segments are removed' if removed else 'no sealed segment to remove yet'
+                if pending and removed:
+                    self._report_unsent_discarded(removed, freed)
             else:
                 note = 'unconfirmed segments are kept; sending must catch up (or the binding must succeed)'
             if not self._budget_warned:
@@ -354,6 +365,22 @@ class TradeLogger:
             if not self._budget_warned:
                 self._budget_warned = True
                 logging.getLogger(__name__).warning('local log retention check failed (%s)', type(error).__name__)
+
+    def _report_unsent_discarded(self, segments, freed):
+        """Segments dropped at the hard limit while the monitor binding was still pending: one diagnostic record per
+        event and a single console notice, so the loss is never silent."""
+        try:
+            self.record('exception', {'operation': 'local_log_roll', 'exception_type': 'UNSENT_DATA_DISCARDED',
+                                      'segments': segments, 'bytes': freed})
+        except Exception:
+            pass
+        if not getattr(self, '_discard_announced', False):
+            self._discard_announced = True
+            import sys
+            sys.stderr.write('[TradeLearn] 监控绑定尚未成功，本地日志已达磁盘预算硬上限：最旧的未发送日志已被丢弃。'
+                             ' / Unsent log data was discarded: the local log hit its hard disk limit while the '
+                             'monitor binding is still pending.\n')
+            sys.stderr.flush()
 
     # Kinds written as they are (non-null fields); the others are mapped by ``record`` below.
     _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception',

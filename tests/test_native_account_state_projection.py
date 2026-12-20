@@ -251,3 +251,95 @@ def test_native_refresh_never_queries_an_adapter_that_pushes_and_survives_an_una
 
     queries, error = asyncio.run(run(pushing=False))
     assert error is None and 1 <= len(queries) <= 6  # polling adapter: queried, with back-off, never fatal
+
+
+def _position(pid, signed, qty, strategy, account="IB-DU1"):
+    from decimal import Decimal
+    return NS(id=pid, signed_qty=signed, quantity=NS(as_decimal=lambda: Decimal(str(qty))), strategy_id=strategy,
+              account_id=account)
+
+
+def test_getpositions_lists_long_and_short_and_owned_only_separates_foreign_ones():
+    from tradelearn_runtime.execution import _RuntimeBridge
+    mine, theirs = "S-001", "OTHER-001"
+    book = [_position("P-LONG", 0.5, 0.5, mine), _position("P-SHORT", -0.25, 0.25, mine),
+            _position("P-FOREIGN", 1.0, 1.0, theirs), _position("P-OTHER-ACCOUNT", 2.0, 2.0, mine, "IB-DU2")]
+
+    def positions_open(instrument_id=None, strategy_id=None, **_):
+        return [p for p in book if strategy_id is None or p.strategy_id == strategy_id]
+
+    host = NS(_account_id="IB-DU1", _instrument_ids={"AAPL": "AAPL.NASDAQ"}, _callback_cache=NS(
+        positions_open=positions_open), _callback_strategy_id=mine, strategy_id=mine,
+        _assert_account_binding=lambda: None)
+    mine_only = _RuntimeBridge.native_positions(host, "AAPL", True)
+    everyone = _RuntimeBridge.native_positions(host, "AAPL", False)
+    from decimal import Decimal
+    assert mine_only == [("P-LONG", "LONG", Decimal("0.5")), ("P-SHORT", "SHORT", Decimal("0.25"))]
+    assert [p[0] for p in everyone] == ["P-LONG", "P-SHORT", "P-FOREIGN"]  # other accounts never appear
+    assert everyone[2] == ("P-FOREIGN", "LONG", Decimal("1.0"))
+
+
+def test_getpositions_reports_a_real_native_long_position(tmp_path, monkeypatch):
+    pytest.importorskip("nautilus_trader")
+    import asyncio
+    from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
+    from nautilus_trader.execution import FixedFeeModel
+    from nautilus_trader.model import AccountType, Bar, BarType, Currency, Money, OmsType, QuoteTick
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+    from tests.unit.backtest._engine_config import feed as as_feed
+    from tests.unit.engine.test_nautilus_store import store
+    from tradelearn import engine as bt
+    instrument = TestInstrumentProvider.btcusdt_perp_binance()
+    bars = BarType.from_str(str(instrument.id) + "-1-MINUTE-LAST-EXTERNAL")
+    native = BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
+    native.add_venue(instrument.id.venue, OmsType.NETTING, AccountType.MARGIN,
+                     [Money(1000000, Currency.from_str("USDT"))],
+                     fee_model=FixedFeeModel(Money(0, Currency.from_str("USDT"))))
+    native.add_instrument(instrument)
+    for index in range(8):
+        stamp = (index + 1) * 60_000_000_000
+        native.add_data([QuoteTick(instrument.id, instrument.make_price(999.9), instrument.make_price(1000),
+                                   instrument.make_qty(5), instrument.make_qty(5), stamp - 1, stamp - 1)])
+        native.add_data([Bar(bars, *[instrument.make_price(1000)] * 4, instrument.make_qty(10), stamp, stamp)])
+    seen = []
+
+    class Business(bt.Strategy):
+        def next(self):
+            seen.append((len(self), self.broker.getpositions(self.data), self.broker.getpositions(self.data, False)))
+            if len(self) == 1:
+                self.buy(size=0.125, price=1000, exectype=bt.Order.Limit)
+
+    value = store(tmp_path, account_provider="native")
+    engine = bt.Cerebro(stdstats=False)
+    engine.setbroker(value.getbroker())
+    engine.adddata(as_feed(value.getdata(bars)))
+    engine.addstrategy(Business)
+
+    class ReplayNode:
+        def add_strategy(self, actor):
+            self.actor = actor
+            native.add_strategy(actor)
+
+        def handle(self):
+            return NS(stop=lambda: None)
+
+        async def run_async(self):
+            for index in range(8):  # yield between batches so the durable admission worker can send the order
+                native.run(end=(index + 1) * 60_000_000_000, streaming=True)
+                while self.actor._tasks:
+                    await asyncio.gather(*tuple(self.actor._tasks))
+            native.end()
+
+        def dispose(self):
+            nonlocal native
+            self.actor = None
+            native.dispose()
+            native = None
+
+    monkeypatch.setattr(value, "_build_node", ReplayNode)
+    engine.run(monitor=False)
+    assert seen[0][1] == [] and seen[0][2] == []
+    held = [row for row in seen if row[1]]
+    assert held, "the bought position never showed up"
+    position_id, side, quantity = held[0][1][0]
+    assert side == "LONG" and str(quantity) == "0.125" and held[0][2] == held[0][1]

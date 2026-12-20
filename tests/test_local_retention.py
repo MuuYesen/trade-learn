@@ -84,3 +84,50 @@ def test_with_a_sender_nothing_unconfirmed_is_deleted_only_warned(tmp_path, capl
     assert any("unconfirmed segments are kept" in r.getMessage() for r in caplog.records)
     logger.sender = None
     logger.close()
+
+
+def _segments(directory, count, size):
+    directory.mkdir(parents=True, exist_ok=True)
+    for index in range(count):
+        path = directory / f"seg{index:03d}.log"
+        path.write_bytes(b"x" * size)
+        os.utime(path, (1_000_000 + index, 1_000_000 + index))
+
+
+def _pending_logger(tmp_path, budget):
+    from dataclasses import replace
+    from tests.test_log_format_logger import _logger
+    logger, recorder = _logger(tmp_path)
+    logger.settings = replace(logger.settings, max_disk_bytes=budget)
+    return logger, recorder
+
+
+def test_pending_binding_keeps_segments_between_85_and_95_percent_then_rolls_with_a_diagnostic(tmp_path, capsys):
+    import json
+    logger, recorder = _pending_logger(tmp_path, 100_000)
+    segments = tmp_path / "segments"
+    logger._sender_pending = True
+    _segments(segments, 10, 9_000)  # 90% of the budget: normally rolls, now deferred
+    logger._enforce_local_budget()
+    assert len(list(segments.glob("*.log"))) == 10 and "discarded" not in capsys.readouterr().err
+    _segments(segments, 11, 9_000)  # 99%: the hard limit
+    logger._enforce_local_budget()
+    kept = list(segments.glob("*.log"))
+    assert usage(segments) <= 0.70 * 100_000 and len(kept) < 11
+    assert not (segments / "seg000.log").exists()  # the oldest went first
+    notice = capsys.readouterr().err
+    assert "discarded" in notice
+    records = [json.loads(line) for line in recorder.lines]
+    assert any(r["kind"] == "exception" and r["p"].get("exception_type") == "UNSENT_DATA_DISCARDED" for r in records)
+    _segments(segments, 12, 9_000)
+    logger._enforce_local_budget()
+    assert "discarded" not in capsys.readouterr().err  # announced once
+
+
+def test_without_a_pending_binding_the_normal_85_70_roll_applies(tmp_path, capsys):
+    logger, _ = _pending_logger(tmp_path, 100_000)
+    segments = tmp_path / "segments"
+    _segments(segments, 10, 9_000)
+    logger._enforce_local_budget()
+    assert usage(segments) <= 0.70 * 100_000
+    assert "discarded" not in capsys.readouterr().err  # local-only data was never going to be sent
