@@ -216,7 +216,7 @@ def convert(lines, *, run_suffix, known_executions=None):
     native_trades = {r['fields'].get('trade_id') for r in records if r['kind'] == 'order_filled' and r['fields'].get('trade_id')}
     if known_executions is not None:  # executions recorded in the other files of the same day: the native order_filled is authoritative
         native_trades |= known_executions[0]
-    realized, revisions = _realized_map(records)   # trade id -> ext.realized, from the legacy fill_fact (preferred) or native mt5_deal
+    realized, revisions = _realized_map(records)   # trade id -> realized of the fill_detail
     if known_executions is not None:   # the fee/PnL of a fill_fact recorded in another file of the day
         for trade, (revision, value) in known_executions[2].items():
             if trade not in realized or (revision > revisions.get(trade, -1)):
