@@ -1,0 +1,612 @@
+{
+  "format": "leafquant.log",
+  "doc": "通用交易日志规范#log-format-20261219；唯一来源。类型：str/int/bool/obj/list/ns(UNIX ns 整数)/dec(十进制字符串)。nautilus 类事件 payload=Nautilus to_dict 去空值，extra=allow。 重放/幂等：同 run 同 seq 且内容相同=重放重复(Record.duplicate=True)；seq 已见且内容不同、或小于已处理窗口且未见=InvalidRecord。",
+  "envelope": {
+    "run": {
+      "type": "str",
+      "required": true
+    },
+    "seq": {
+      "type": "int",
+      "min": 1,
+      "required": true
+    },
+    "kind": {
+      "type": "str",
+      "required": true
+    },
+    "obs": {
+      "type": "ns",
+      "required": true
+    },
+    "ts": {
+      "type": "ns",
+      "required": false
+    },
+    "mono": {
+      "type": "int",
+      "min": 0,
+      "required": false
+    },
+    "p": {
+      "type": "obj",
+      "required": true
+    },
+    "ext": {
+      "type": "obj",
+      "required": false
+    }
+  },
+  "kinds": {
+    "run_start": {
+      "required": {
+        "source": "str",
+        "strategy_id": "str",
+        "account_id": "str",
+        "trade_learn": "str",
+        "nautilus": "str",
+        "clock_domain": "str"
+      },
+      "optional": {
+        "framework_strategy_id": "str",
+        "framework_account_id": "str",
+        "adapter": "str",
+        "calendar": "str",
+        "benchmark": "obj",
+        "instruments": "list",
+        "tenant": "str",
+        "segment": "int",
+        "volume_available": "bool",
+        "format_rev": "int"
+      },
+      "extra": "deny",
+      "doc": "进程启动/重连后首行写，并由写入端每小时或每 5 万行（先到者）周期重写；不保证每个轮转段开头都有。读方不得依赖段首 run_start：统一用 run_start_of(run, lines) 并按 run 从 VL 查询（run_start 为流字段）+ 持久缓存；同一 run 内身份键必须与首次一致；benchmark={\"name\":<用户声明的基准标识>}（策略 lifecycle.start 声明；非字符串声明不记）"
+    },
+    "order_initialized": {
+      "nautilus": "OrderInitialized",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_denied": {
+      "nautilus": "OrderDenied",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow",
+      "optional": {
+        "reason": "str",
+        "reason_class": "str"
+      },
+      "enum": {
+        "reason_class": [
+          "limit_up",
+          "limit_down",
+          "suspended",
+          "price_band",
+          "other"
+        ]
+      },
+      "doc": "reason_class=原因归类（limit_up|limit_down|suspended|price_band|other），由适配器/日志层按原因归类，原文原因仍在 reason；A 股涨跌停/停牌未成交占比依赖它；写入端随 0.5.3"
+    },
+    "order_submitted": {
+      "nautilus": "OrderSubmitted",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_accepted": {
+      "nautilus": "OrderAccepted",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "venue_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_rejected": {
+      "nautilus": "OrderRejected",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow",
+      "optional": {
+        "reason": "str",
+        "reason_class": "str"
+      },
+      "enum": {
+        "reason_class": [
+          "limit_up",
+          "limit_down",
+          "suspended",
+          "price_band",
+          "other"
+        ]
+      },
+      "doc": "reason_class=原因归类（limit_up|limit_down|suspended|price_band|other），由适配器/日志层按原因归类，原文原因仍在 reason；A 股涨跌停/停牌未成交占比依赖它；写入端随 0.5.3"
+    },
+    "order_canceled": {
+      "nautilus": "OrderCanceled",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow",
+      "optional": {
+        "reason": "str",
+        "reason_class": "str"
+      },
+      "enum": {
+        "reason_class": [
+          "limit_up",
+          "limit_down",
+          "suspended",
+          "price_band",
+          "other"
+        ]
+      },
+      "doc": "reason_class=原因归类（limit_up|limit_down|suspended|price_band|other），由适配器/日志层按原因归类，原文原因仍在 reason；A 股涨跌停/停牌未成交占比依赖它；写入端随 0.5.3"
+    },
+    "order_expired": {
+      "nautilus": "OrderExpired",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_updated": {
+      "nautilus": "OrderUpdated",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_filled": {
+      "nautilus": "OrderFilled",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "venue_order_id": "str",
+        "trade_id": "str",
+        "order_side": "str",
+        "last_qty": "dec",
+        "last_px": "dec",
+        "currency": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "optional": {
+        "commission": "str",
+        "position_id": "str",
+        "liquidity_side": "str",
+        "reconciliation": "bool"
+      },
+      "extra": "allow"
+    },
+    "order_intent": {
+      "required": {
+        "client_order_id": "str",
+        "instrument_id": "str",
+        "side": "str",
+        "decision_mono_ns": "int",
+        "submit_mono_ns": "int",
+        "timing_origin": "str"
+      },
+      "optional": {
+        "purpose": "str",
+        "target": "obj",
+        "pre_position": "obj",
+        "quote": "obj",
+        "trace_id": "str",
+        "reference_id": "str",
+        "quantity": "dec",
+        "price": "dec",
+        "causal_market": "obj",
+        "decision_ts_ns": "ns",
+        "nautilus_api_entry_utc_ns": "ns",
+        "details": "obj"
+      },
+      "extra": "deny",
+      "doc": "pre_position={\"quantity\":dec非负绝对数量,\"side\":\"LONG\"|\"SHORT\"|\"FLAT\"(FLAT 时 quantity=\"0\"),\"quantity_unit\":str可选}，指本品种本账户下单前持仓；延迟计时映射：旧格式 order_context(tl_submit_entry){clock_domain→run_start.clock_domain, stage/context_type/timing_origin→kind 与 order_intent.timing_origin(tl_callback_entry|sdk_submit_call), observed_mono_ns/observed_ts_ns→decision_mono_ns/decision_ts_ns, instrument_id→instrument_id, market_callback_entry→causal_market(键名不变), tl_status/native_evidence/tl_cumulative_filled_qty 不属提交阶段，随 order_notify}；submit_dispatch 的 nautilus_api_entry_mono_ns→submit_mono_ns；decision_mono_ns/decision_ts_ns 必须取策略决策入口观测时钟（旧格式 tl_submit_entry；无 TL 入口的 SDK 来源取 SDK 提交入口并写 timing_origin=sdk_submit_call），submit_mono_ns/nautilus_api_entry_utc_ns 取 Nautilus 公开提交入口；tl_status 属 order_notify；quote=提交时消费的报价（提交时参考价指标读它）；timing_origin 必填；details=策略/TL 下单意图事件的原始细节（purpose、target_position、controls 等），逐字保留，读方按需取（旧格式 order_context tradelearn_intent.details）",
+      "enum": {
+        "timing_origin": [
+          "tl_callback_entry",
+          "sdk_submit_call"
+        ]
+      }
+    },
+    "session_close": {
+      "required": {
+        "calendar": "str",
+        "close_ts_ns": "ns",
+        "trade_date": "str"
+      },
+      "optional": {
+        "benchmark": "obj",
+        "late_sample": "bool",
+        "account": "obj",
+        "pnl": "obj",
+        "previous_day": "str",
+        "valid_until_ts_ns": "ns",
+        "snapshot_seq": "int",
+        "rev": "int"
+      },
+      "extra": "deny",
+      "doc": "trade_date=交易所日历收盘日归属(YYYY-MM-DD)；自带收盘所需字段：account=收盘时账户标量(同 account_snapshot.ext.account，须自带，不依赖同 obs 的其他记录)，snapshot_seq=其所基于 account_snapshot 的 seq（可选，仅供追溯）；benchmark={instrument_id,close,source}；account 若存在必含 ccy（账户币种），读方不得从 pnl.currency 推；rev（缺省 0）：同一 calendar+trade_date 的补充记录，读方取最大 rev。基准日线在收盘后才定稿时，先写 rev=0（迟到样本可不带 benchmark），基准到达或日线修订后写 rev+1 的完整副本（带更新后的 benchmark）；以日线 bar 为准，不用收盘后的盘中值"
+    },
+    "bar": {
+      "required": {
+        "i": "str",
+        "o": "dec",
+        "h": "dec",
+        "l": "dec",
+        "c": "dec",
+        "v": "dec"
+      },
+      "optional": {
+        "closed": "bool",
+        "c_ts": "ns"
+      },
+      "extra": "deny",
+      "doc": "v 恒写；无成交量数据源写 \"0\" 并在 run_start.volume_available=false 声明"
+    },
+    "heartbeat": {
+      "required": {},
+      "optional": {
+        "state": "str"
+      },
+      "extra": "allow"
+    },
+    "market_health": {
+      "required": {},
+      "optional": {
+        "subscription_expected": "bool",
+        "last_callback_ts_ns": "ns",
+        "instrument_id": "str",
+        "session_active": "bool"
+      },
+      "extra": "allow",
+      "doc": "session_active/subscription_expected 未声明时不写（缺失=未知，不写 null）"
+    },
+    "risk_check": {
+      "required": {
+        "risk_check_id": "str",
+        "passed": "bool"
+      },
+      "optional": {
+        "reason": "str",
+        "trace_id": "str"
+      },
+      "extra": "allow"
+    },
+    "signal": {
+      "required": {
+        "trace_id": "str"
+      },
+      "extra": "allow"
+    },
+    "calculation": {
+      "required": {
+        "calculation_id": "str"
+      },
+      "extra": "allow"
+    },
+    "exception": {
+      "required": {
+        "exception_id": "str"
+      },
+      "extra": "allow"
+    },
+    "lifecycle": {
+      "required": {
+        "phase": "str"
+      },
+      "extra": "allow",
+      "optional": {
+        "state": "str",
+        "reason": "str"
+      },
+      "doc": "phase 取值见 lifecycle_phases：started|resumed|stopped|reset|disposed（策略日志层）、start|stop|closed（TradeLearn 生命周期事件，可带 event/symbol）、startup_flatten（运行时执行启动清仓）、fatal_stop（安全闩；state=engaged|released，reason 可选）；startup_flatten/fatal_stop 写入端随 0.5.3（B1 权益跳变事件需要）"
+    },
+    "ext": {
+      "required": {
+        "name": "str"
+      },
+      "extra": "allow"
+    },
+    "order_notify": {
+      "required": {
+        "client_order_id": "str",
+        "instrument_id": "str"
+      },
+      "optional": {
+        "status": "str",
+        "cumulative_filled_qty": "dec",
+        "trade_ids": "list"
+      },
+      "extra": "deny",
+      "doc": "取代 旧格式 order_context(tl_order_notification_entry)：信封 mono/obs=TL 订单通知回调入口的单调/UTC 时钟；status=tl_status；cumulative_filled_qty=tl_cumulative_filled_qty；trade_ids=native_evidence.trade_ids；native_evidence 的 instrument/account/strategy 身份由 run_start 承载不再重复；应答/成交接收时钟取对应 Nautilus 订单事件信封的 mono"
+    },
+    "account_snapshot": {
+      "required": {
+        "state": "obj",
+        "positions": "obj",
+        "open_orders": "obj"
+      },
+      "extra": "deny",
+      "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}；open_orders={complete:bool,reports:[OrderStatusReport.to_dict 去空值]}，取自 Nautilus cache.orders_open()（与 positions 同模式）；complete=false 表示未取得，读方不得发布挂单序列，空列表=无挂单；必填；适配器没有 account_facts 时，gross_exposure 与 positions 估值由 Nautilus 持仓×缓存标记价（mid，无则 last）通用估算，带 basis=\"portfolio\"，任一持仓缺标记价或币种不一致则整体缺省（不写估值）"
+    },
+    "broker_daily": {
+      "required": {
+        "trade_date": "str",
+        "window": "obj",
+        "fills": "list",
+        "positions": "list",
+        "account": "obj",
+        "complete": "obj"
+      },
+      "extra": "deny",
+      "doc": "券商日结（规范 #broker-daily-20261219）：window{from_ns,to_ns}；fills=FillReport.to_dict 列表；positions=PositionStatusReport.to_dict 列表；account=AccountState.to_dict；complete{fills,positions,flows}；资金流水放 ext.broker_flows[{id,at_ns,kind,amount,ccy,native_type}]，kind 封闭集合见 broker_flow_kinds。写入端随 0.5.3，格式文件先行预留。"
+    },
+    "order_margin": {
+      "required": {
+        "client_order_id": "str",
+        "fill_id": "str",
+        "instrument_id": "str",
+        "margin": "dec",
+        "margin_ccy": "str",
+        "method": "str",
+        "calculated_at_ns": "ns"
+      },
+      "optional": {
+        "venue_order_id": "str",
+        "side": "str",
+        "qty": "dec",
+        "qty_unit": "str",
+        "price": "dec",
+        "quote_ccy": "str",
+        "event_ts_ns": "ns"
+      },
+      "extra": "deny",
+      "doc": "开仓保证金估计（旧格式 order_context opening_margin_estimate.estimate，去掉身份键 account_id）：按成交 fill_id 关联；估计在成交之后产生"
+    },
+    "order_pending_update": {
+      "nautilus": "OrderPendingUpdate",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_pending_cancel": {
+      "nautilus": "OrderPendingCancel",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_modify_rejected": {
+      "nautilus": "OrderModifyRejected",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_cancel_rejected": {
+      "nautilus": "OrderCancelRejected",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_triggered": {
+      "nautilus": "OrderTriggered",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_emulated": {
+      "nautilus": "OrderEmulated",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_released": {
+      "nautilus": "OrderReleased",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "order_fill_voided": {
+      "nautilus": "OrderFilledVoided",
+      "required": {
+        "type": "str",
+        "instrument_id": "str",
+        "client_order_id": "str",
+        "event_id": "str",
+        "ts_event": "ns",
+        "ts_init": "ns"
+      },
+      "extra": "allow"
+    },
+    "fill_detail": {
+      "required": {
+        "trade_id": "str",
+        "client_order_id": "str",
+        "instrument_id": "str",
+        "realized": "obj"
+      },
+      "optional": {
+        "rev": "int"
+      },
+      "extra": "deny",
+      "doc": "成交的券商明细（已实现盈亏与费用拆分），关联同账户 trade_id 的 order_filled；常晚于成交到达（MT5 成交历史、cTrader 平仓明细），故独立成记录而不挂在 order_filled 上。同 trade_id 再次出现按 rev 较大者取代（rev 缺省 0）。realized 结构见 realized 节；适配器无此事实时不写。"
+    }
+  },
+  "ext_keys": {
+    "account_snapshot": [
+      "account",
+      "gross_exposure",
+      "positions",
+      "margin_interval"
+    ],
+    "order_filled": [
+      "adapter",
+      "order_reference"
+    ],
+    "*": [
+      "adapter"
+    ],
+    "doc": "order_filled.ext.order_reference={instrument_id,side,price,price_currency,quantity_unit,source_ts_ns,source_reference,reference_id,reference_revision}：成交时刻的下单参考价，滑点/参考价读方使用（旧格式 order_filled.order_reference）；account_snapshot.ext.positions 每品种含 avg_price；订单事件的 trace_id、phase、clock_domain、instrument_metadata 在本格式不写（读方 12-19 核对：均被语义哈希排除、无人使用）",
+    "broker_daily": [
+      "broker_flows"
+    ]
+  },
+  "run_start_rewrite": {
+    "hours": 1,
+    "records": 50000
+  },
+  "legacy": "旧格式（2026-12 前）行带 schema_version 等旧键：解码器按结构识别并抛 LegacyRecord，交给只读 legacy 模块（2027-01-25 删除）；新格式行无版本字段，格式修订追溯只放 run_start（trade_learn 版本、可选 format_rev）",
+  "broker_flow_kinds": [
+    "deposit",
+    "withdrawal",
+    "interest",
+    "swap",
+    "fee",
+    "dividend",
+    "tax",
+    "correction",
+    "bonus",
+    "unclassified"
+  ],
+  "realized": {
+    "doc": "fill_detail.realized：成交的已实现盈亏与费用拆分（券商中立）。status=complete|not_applicable|unknown；position_effect=OPEN|CLOSE；amount/ccy=净已实现盈亏（status=complete 时必有）；gross_realized_pnl（平仓毛盈亏，来源：适配器平仓明细，如 cTrader closePositionDetail.grossProfit、MT5 deal.profit）、swap（隔夜利息）可选；fee_gross_paid/fee_gross_rebate 为非负的支付/返还拆分，commission=fee_gross_paid−fee_gross_rebate。适配器无此事实时不写。",
+    "required": {
+      "status": "str",
+      "position_effect": "str"
+    },
+    "optional": {
+      "amount": "dec",
+      "ccy": "str",
+      "swap": "dec",
+      "fee_gross_paid": "dec",
+      "fee_gross_rebate": "dec",
+      "gross_realized_pnl": "dec"
+    },
+    "enum": {
+      "status": [
+        "complete",
+        "not_applicable",
+        "unknown"
+      ],
+      "position_effect": [
+        "OPEN",
+        "CLOSE"
+      ]
+    }
+  },
+  "lifecycle_phases": [
+    "started",
+    "resumed",
+    "stopped",
+    "reset",
+    "disposed",
+    "start",
+    "stop",
+    "closed",
+    "startup_flatten",
+    "fatal_stop"
+  ],
+  "margin_interval": {
+    "doc": "account_snapshot.ext.margin_interval：上一份快照至本快照区间内的保证金风险。from_ns/to_ns 为区间；margin_used_peak=区间内已用保证金峰值；margin_level_min=区间内最低保证金水平（权益/已用保证金，十进制比值，无持仓不写）；peak_ts_ns/min_ts_ns 为发生时刻。适配器只给快照时本键不写，读方不得推算。写入端随 0.5.3。",
+    "required": {
+      "from_ns": "ns",
+      "to_ns": "ns"
+    },
+    "optional": {
+      "margin_used_peak": "dec",
+      "margin_level_min": "dec",
+      "peak_ts_ns": "ns",
+      "min_ts_ns": "ns"
+    }
+  }
+}

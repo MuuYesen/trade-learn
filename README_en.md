@@ -188,6 +188,10 @@ Reporter(strategy.stats).report("report.html")
 > [!TIP]
 > **Multi-asset logic:** In multi-asset backtests, the strategy binds to `self.data` by default (the primary data feed). The example above therefore makes decisions from the first asset even if multiple assets are provided. To trade multiple assets independently, iterate over `self.datas` in `init` and create indicators for each feed.
 
+## Strategy logs
+
+In live runs (`NautilusStore`), `cerebro.run(monitor=True)` writes orders, fills, account state and session closes as one-JSON-object-per-line local logs (`monitor={...}` also sends them to a monitoring service). A plain `bt.Strategy` needs no special base class. Read them with `tradelearn logs` (trades and errors by default; `--account` adds account changes, `--raw` prints the JSONL). File locations, naming and rolling rules, and record samples: [Strategy logs](docs/guides/strategy-logs.md).
+
 ## Intended use
 
 TradeLearn is intended for research and backtesting. We do not recommend using it for live trading. Backtest results do not guarantee future performance.

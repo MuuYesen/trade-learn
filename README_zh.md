@@ -208,6 +208,10 @@ Reporter(strategy.stats).report("report.html")
 > [!TIP]
 > **关于多标的逻辑：** 在多标的回测场景下，策略默认会绑定到 `self.data`（主数据源）。这意味着上述代码即使传入了多个标的，也仅会根据第一个标的的信号进行决策。若要实现多标的独立并行交易，需在策略 `init` 中遍历 `self.datas` 为每个标的建立指标。
 
+## 策略日志
+
+实盘（`NautilusStore`）用 `cerebro.run(monitor=True)` 即可把订单、成交、账户、收盘等事实写成一行一条的 JSONL 本地日志（`monitor={...}` 另可发送到监控服务）；普通 `bt.Strategy` 无需继承特殊类。用 `tradelearn logs` 查看（默认只显示交易与错误，`--account` 打开账户变化，`--raw` 看原始行）。文件位置、命名与滚动规则、记录样例见[策略日志](docs/guides/strategy-logs.md)。
+
 ## 使用范围
 
 TradeLearn 面向策略研究与回测，不推荐用于真实资金的实盘交易。回测结果不保证未来表现。

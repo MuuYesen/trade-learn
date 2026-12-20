@@ -22,8 +22,7 @@ def source(path, rows):
 
 
 def fill(index, observed_ns, note='x'):
-    return dict(source='s', strategy_id='st', account_id='ac', kind='order_filled', record_id=f'run:{index}',
-                observed_ts_ns=observed_ns, fields=dict(note=note))
+    return dict(run='run', seq=index, kind='order_filled', obs=observed_ns, p=dict(note=note))
 
 
 def test_standard_index_uses_the_thirty_day_window_and_full_budget(tmp_path):
@@ -44,7 +43,7 @@ def test_facts_older_than_the_window_are_dropped_not_counted_against_the_budget(
         aged.preserve(source(tmp_path / 'b.log', [fill(100 + i, now, 'n' * 100) for i in range(40)]))
     import sqlite3
     with sqlite3.connect(index.path) as db:
-        db.execute("UPDATE facts SET body=json_set(body,'$.observed_ts_ns',?)", (old,))
+        db.execute("UPDATE facts SET body=json_set(body,'$.obs',?)", (old,))
     index.preserve(source(tmp_path / 'c.log', [fill(200 + i, now, 'n' * 100) for i in range(5)]))
-    kept = [json.loads(line)['record_id'] for line in index.records()]
+    kept = [f"{json.loads(line)['run']}:{json.loads(line)['seq']}" for line in index.records()]
     assert kept == [f'run:{200 + i}' for i in range(5)]

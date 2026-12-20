@@ -56,3 +56,19 @@ def test_all_native_execution_entrypoints_reject_client_routing_override(method)
     value._before_native_submission=MethodType(ExecutionHost._before_native_submission,value)
     with pytest.raises(ValueError,match='overrides'):
         getattr(ExecutionHost,method)(value,[None] if method=='submit_order_list' else None,client_id='OTHER')
+
+
+def test_exchange_venues_route_through_the_account_issuer_when_they_have_no_account_of_their_own():
+    from nautilus_trader.model import Venue
+    value = host('IB-DU1', 'IB-DU1')
+    value._instrument_ids = {'AAPL': InstrumentId.from_str('AAPL.NASDAQ')}
+    accounts = {'IB': NS(id=AccountId('IB-DU1'))}
+    value.cache.account = lambda _: NS(id=AccountId('IB-DU1'))
+    value.cache.account_for_venue = lambda venue: accounts.get(str(venue))   # NASDAQ has none, IB has the account
+    assert value._assert_account_binding().id == AccountId('IB-DU1')
+    accounts['IB'] = NS(id=AccountId('IB-OTHER'))                            # but never another account
+    with pytest.raises(ValueError, match='account'):
+        value._assert_account_binding()
+    accounts.clear()                                                         # nor no route at all
+    with pytest.raises(ValueError, match='account'):
+        value._assert_account_binding()

@@ -11,7 +11,7 @@ import base64
 import hashlib
 import zlib
 
-KINDS={'order_context','order_filled','order_fill_voided','account_observation'}
+KINDS={'order_intent','order_filled'}
 # The index is a sliding window over the raw-log retention (30 days), not a forever-growing archive: a strategy that
 # trades ~3k orders a day holds ~200k compact facts (~350 MB measured on the MT5 demo) in that window, so the byte budget
 # and the identity count leave about 80% headroom; emptied pages are returned to the filesystem after every sweep. Facts older than the window are dropped by ``_maintain`` before the budget check.
@@ -21,6 +21,9 @@ IDENTITY_FACTOR=3
 
 
 class RecoveryIndex:
+    """Exact restart facts of the trading log format: the order reference an ``order_intent`` carried and every
+    ``order_filled`` (revisions, execution identity). Lines carry no identity; the index belongs to one state
+    directory and one binding, and a line is keyed by ``<run>:<seq>``."""
     def __init__(self,settings,*,retention_seconds=None,max_bytes=None):
         if retention_seconds is not None and (type(retention_seconds) is not int or retention_seconds<=0):raise ValueError('explicit positive recovery retention required')
         if max_bytes is not None and (type(max_bytes) is not int or not 0<max_bytes<=MAX_BYTES):raise ValueError('bounded recovery budget required')
@@ -37,21 +40,22 @@ class RecoveryIndex:
         return cls(settings,retention_seconds=RETENTION_SECONDS,max_bytes=MAX_BYTES)
 
     @staticmethod
-    def _account_order(fact):
-        return (fact['observed_ts_ns'],int(fact['record_id'].rsplit(':',1)[1]))
+    def record_key(line):
+        return f"{line['run']}:{line['seq']}"
 
     @staticmethod
-    def _compact(fact):
-        kind=fact.get('kind');fields=fact.get('fields',{})
-        if kind=='order_context' and fields.get('context_type')!='submit_reference':return None
-        if kind=='account_observation' and fields.get('scope')!='framework_account_event':return None
-        return fact if kind in KINDS else None
+    def _compact(line):
+        """The line itself when it is a restart fact, else None (an intent only matters with a reference)."""
+        kind=line.get('kind')
+        if kind not in KINDS:return None
+        if kind=='order_intent' and 'reference_id' not in line.get('p',{}):return None
+        return line
 
     @staticmethod
-    def _pack(fact):
-        raw=json.dumps(fact,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    def _pack(line):
+        raw=json.dumps(line,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
         if len(raw)>96*1024:raise ValueError('recovery fact exceeds source line bound')
-        encoded=dict(kind=fact['kind'],observed_ts_ns=fact.get('observed_ts_ns'),record_id=fact['record_id'],
+        encoded=dict(kind=line['kind'],obs=line.get('obs'),record_id=RecoveryIndex.record_key(line),
             _recovery_zlib_v1=dict(raw_length=len(raw),sha256=hashlib.sha256(raw).hexdigest(),
                 data=base64.b64encode(zlib.compress(raw,6)).decode()))
         return json.dumps(encoded,sort_keys=True,separators=(',',':'),allow_nan=False)
@@ -59,34 +63,24 @@ class RecoveryIndex:
     @staticmethod
     def _unpack(body):
         value=json.loads(body)
-        if '_recovery_zlib_v1' not in value:return value
         envelope=value['_recovery_zlib_v1'];length=envelope['raw_length']
         if type(length) is not int or not 0<length<=96*1024:raise ValueError('invalid recovery length')
         compressed=base64.b64decode(envelope['data'],validate=True);decoder=zlib.decompressobj()
         raw=decoder.decompress(compressed,96*1024+1)
         if (not decoder.eof or decoder.unused_data or decoder.unconsumed_tail or len(raw)!=length
                 or hashlib.sha256(raw).hexdigest()!=envelope['sha256']):raise ValueError('invalid recovery encoding')
-        fact=json.loads(raw)
-        if any(fact.get(k)!=value.get(k) for k in ('kind','record_id','observed_ts_ns')):raise ValueError('recovery envelope binding changed')
-        return fact
+        line=json.loads(raw)
+        if (line.get('kind'),line.get('obs'),RecoveryIndex.record_key(line))!=(value.get('kind'),value.get('obs'),value.get('record_id')):
+            raise ValueError('recovery envelope binding changed')
+        return line
 
     def _maintain(self,db):
-        # facts is a derived restart index, never the raw business archive.
-        if db.execute('PRAGMA user_version').fetchone()[0]<2:
-            latest=None
-            for ordinal,body in db.execute('SELECT ordinal,body FROM facts ORDER BY ordinal'):
-                fact=self._compact(self._unpack(body))
-                if fact is None:db.execute('DELETE FROM facts WHERE ordinal=?',(ordinal,));continue
-                if fact['kind']=='account_observation':
-                    if latest is None or self._account_order(fact)>latest[0]:
-                        if latest is not None:db.execute('DELETE FROM facts WHERE ordinal=?',(latest[1],))
-                        latest=(self._account_order(fact),ordinal)
-                    else:db.execute('DELETE FROM facts WHERE ordinal=?',(ordinal,));continue
-                db.execute('UPDATE facts SET body=? WHERE ordinal=?',(self._pack(fact),ordinal))
-            db.execute('PRAGMA user_version=2')
+        # facts is a derived restart index, never the raw business archive. Rows written by the legacy format have no
+        # ``obs`` and are dropped once at the format switch (the switch happens flat, with no open orders).
+        db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs') IS NULL")
         if self.retention_seconds is not None:
             cutoff=time.time_ns()-self.retention_seconds*1_000_000_000
-            db.execute("DELETE FROM facts WHERE json_extract(body,'$.observed_ts_ns')<? AND json_extract(body,'$.kind')!='account_observation'",(cutoff,))
+            db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs')<?",(cutoff,))
 
     def _open(self):
         if self.path.is_symlink():raise ValueError('unsafe strategy recovery index')
@@ -118,28 +112,20 @@ class RecoveryIndex:
                         break
                     if len(raw)>96*1024:raise ValueError('invalid recovery source line')
                     fact=json.loads(raw)
-                    if any(fact.get(k)!=getattr(self.settings,k) for k in ('source','strategy_id','account_id')):
-                        raise ValueError('strategy recovery source identity changed')
-                    if fact.get('kind') not in KINDS:continue
-                    if fact.get('kind')=='account_observation' and fact.get('fields',{}).get('scope')!='framework_account_event':continue
+                    if 'schema_version' in fact:continue  # legacy-format lines are not restart facts of this format
                     fact=self._compact(fact)
                     if fact is None:continue
-                    if (self.retention_seconds is not None and fact['kind']!='account_observation'
-                            and fact['observed_ts_ns']<time.time_ns()-self.retention_seconds*1_000_000_000):continue
-                    if fact['kind']=='account_observation':
-                        previous=db.execute("SELECT record_id,body FROM facts WHERE json_extract(body,'$.kind')='account_observation' LIMIT 1").fetchone()
-                        if previous and previous[0]!=fact['record_id']:
-                            if self._account_order(self._unpack(previous[1]))>=self._account_order(fact):continue
-                            total-=len(previous[1].encode('utf-8'));count-=1
-                            db.execute('DELETE FROM facts WHERE record_id=?',(previous[0],))
+                    key=self.record_key(fact)
+                    if (self.retention_seconds is not None
+                            and fact['obs']<time.time_ns()-self.retention_seconds*1_000_000_000):continue
                     body=self._pack(fact)
-                    old=db.execute('SELECT body FROM facts WHERE record_id=?',(fact['record_id'],)).fetchone()
+                    old=db.execute('SELECT body FROM facts WHERE record_id=?',(key,)).fetchone()
                     if old is not None and self._unpack(old[0])!=fact:raise ValueError('strategy recovery fact conflict')
                     if old is None:
                         total+=len(body.encode('utf-8'));count+=1
                         if total>budget or count>self.settings.max_event_history*IDENTITY_FACTOR:
                             raise BufferError('strategy recovery identity/UTF8 budget exhausted; retain raw')
-                        db.execute('INSERT INTO facts(record_id,body) VALUES(?,?)',(fact['record_id'],body))
+                        db.execute('INSERT INTO facts(record_id,body) VALUES(?,?)',(key,body))
                 if db.execute('SELECT count(*) FROM facts').fetchone()[0]>self.settings.max_event_history*IDENTITY_FACTOR:
                     raise BufferError('strategy recovery identity capacity exhausted')
         finally:db.close()

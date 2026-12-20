@@ -96,7 +96,12 @@ def main() -> None:
     lab.add_argument("--port", type=int, default=8888)
     lab.add_argument("--notebook-dir", type=Path, default=Path("."))
     lab.add_argument("--no-browser", action="store_true")
-    args = parser.parse_args()
+    commands.add_parser("logs", help="Show the local strategy log (see `tradelearn logs --help`)", add_help=False)
+    args, extra = parser.parse_known_args()
+    if args.command == "logs":
+        from leafquant_monitor.log.cli import main as logs_main
+
+        raise SystemExit(logs_main(extra))
     try:
         if args.command == "doctor":
             raise SystemExit(_doctor(args.config))

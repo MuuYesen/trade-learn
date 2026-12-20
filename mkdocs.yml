@@ -120,6 +120,7 @@ nav:
           - 指标指南: guides/indicators.md
           - 组件调用速查: guides/component-usage.md
           - 实盘协议: guides/live.md
+          - 策略日志: guides/strategy-logs.md
       - 扩展与工具:
           - MLflow / Lab / MCP: guides/mlflow-lab-mcp.md
           - 扩展组件: guides/extensions.md

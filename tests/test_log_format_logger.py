@@ -1,0 +1,203 @@
+"""The logger writes the trading log format: intents before submission, snapshots only on change, run_start first."""
+import json
+from types import SimpleNamespace as NS
+
+import pytest
+
+pytest.importorskip("nautilus_trader")
+
+from nautilus_trader.core import UUID4
+from nautilus_trader.model import (AccountBalance, AccountId, AccountState, AccountType, Currency, Money)
+
+from leafquant_monitor.log import Decoder
+from leafquant_monitor.logger import MonitorSettings, TradeLogger
+from tests.log_events import order_filled
+from tests.windows_private_directory import make_private_test_directory
+
+
+class Recorder:
+    def __init__(self):
+        self.lines = []
+
+    def append(self, raw):
+        self.lines.append(raw)
+        return True
+
+    def status(self):
+        return json.dumps(dict(run_id="r1", accepted=len(self.lines), durable=len(self.lines), error=None))
+
+    flush = close = status
+
+
+def _logger(tmp_path):
+    make_private_test_directory(tmp_path)
+    recorder = Recorder()
+    settings = MonitorSettings("CTRADER", "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
+                               framework_account_id="CTRADER-123")
+    return TradeLogger(settings, recorder=recorder), recorder
+
+
+def _account_state(equity="1000.00", ts=1_797_000_000_000_000_000, facts=None):
+    usd = Currency.from_str("USD")
+    balance = AccountBalance(Money.from_str(f"{equity} USD"), Money.from_str("0.00 USD"), Money.from_str(f"{equity} USD"))
+    return AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd,
+                        {"account_facts": facts} if facts else None)
+
+
+def _cache(state):
+    account = NS(last_event=state)
+    return NS(account=lambda _id: account, positions_open=lambda **_: [], orders_open=lambda **_: [])
+
+
+def test_every_written_line_decodes_run_start_first_and_orders_carry_the_official_body(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    logger.record_event("order_filled", order_filled("C1", "T1"))
+    decoder = Decoder()
+    records = [decoder.feed(line) for line in recorder.lines]
+    assert [r.kind for r in records] == ["run_start", "order_filled"]
+    assert records[0].payload["source"] == "CTRADER" and records[0].payload["framework_account_id"] == "CTRADER-123"
+    fill = records[1]
+    assert fill.payload["type"] == "OrderFilled" and fill.payload["trade_id"] == "T1" and fill.payload["last_px"] == "100.25"
+    assert fill.mono is not None and fill.identity["strategy_id"] == "ic-test"
+    logger.close()
+
+
+def test_account_snapshot_is_written_on_change_and_by_heartbeat_only(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    cache, t0 = _cache(_account_state()), 1_797_000_100_000_000_000
+    assert logger.sample_account(cache, observed_ts_ns=t0)
+    assert logger.sample_account(cache, observed_ts_ns=t0 + 10 * 10**9) is None       # unchanged, inside 60 s
+    assert logger.sample_account(cache, observed_ts_ns=t0 + 61 * 10**9)               # heartbeat
+    changed = _cache(_account_state("1001.00", ts=1_797_000_100_000_000_001))
+    assert logger.sample_account(changed, observed_ts_ns=t0 + 62 * 10**9)             # new account state
+    decoder = Decoder()
+    snaps = [r for r in map(decoder.feed, recorder.lines) if r.kind == "account_snapshot"]
+    assert len(snaps) == 3 and snaps[0].payload["open_orders"] == {"complete": True, "reports": []}
+    assert snaps[0].payload["state"]["balances"][0]["currency"] == "USD"
+    logger.close()
+
+
+def test_fact_kinds_without_a_mapping_are_refused_not_dropped(tmp_path):
+    logger, _ = _logger(tmp_path)
+    with pytest.raises(ValueError, match="no trading-log mapping"):
+        logger.record("account_observation", {})
+    assert logger.record_event("position_opened", NS()) is None  # no official serialisation: not recorded
+    logger.close()
+
+
+def test_order_intent_precedes_events_and_carries_reference_and_clocks(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    logger.bind_order("C1", "trace1", reference=dict(instrument_id="BTCUSD.CTRADER", side="BUY", price="100.25",
+        price_currency="USD", quantity_unit="BTC", source_ts_ns=1_797_000_000_000_000_000,
+        source_reference="strategy_consumed_quote_at_submit"))
+    request = dict(client_order_id="C1", instrument_id="BTCUSD.CTRADER", side="BUY", quantity="0.01",
+                   submit_mono_ns=500, submit_utc_ns=1_797_000_000_100_000_000)
+    logger.log_order_intent(request, dispatch=dict(nautilus_api_entry_mono_ns=520,
+                            nautilus_api_entry_utc_ns=1_797_000_000_100_000_100),
+                            decision=dict(observed_mono_ns=480, observed_ts_ns=1_797_000_000_090_000_000,
+                                          market_callback_entry=None), details={"purpose": "entry"})
+    logger.record_event("order_filled", order_filled("C1", "T1"))
+    decoder = Decoder()
+    records = [decoder.feed(line) for line in recorder.lines]
+    kinds = [r.kind for r in records]
+    assert kinds.index("order_intent") < kinds.index("order_filled")
+    intent = next(r for r in records if r.kind == "order_intent").payload
+    assert intent["timing_origin"] == "tl_callback_entry" and intent["decision_mono_ns"] == 480
+    assert intent["submit_mono_ns"] == 520 and intent["quote"]["price"] == "100.25" and intent["details"] == {"purpose": "entry"}
+    fill = next(r for r in records if r.kind == "order_filled")
+    assert fill.ext["order_reference"]["price"] == "100.25"
+    logger.close()
+
+
+def test_startup_flatten_is_a_lifecycle_phase_and_its_orders_are_traceable(tmp_path):
+    """restart -> startup flatten -> the closing fill is traceable through the standard order flow."""
+    logger, recorder = _logger(tmp_path)
+    logger.log_lifecycle("startup_flatten", state="engaged", reason="inherited position")
+    logger.log_order_intent(dict(client_order_id="FLAT-1", instrument_id="BTCUSD.CTRADER", side="SELL", quantity="0.01",
+                                 submit_mono_ns=10, submit_utc_ns=1_797_000_000_000_000_000),
+                            dispatch=dict(nautilus_api_entry_mono_ns=12, nautilus_api_entry_utc_ns=1_797_000_000_000_000_100))
+    logger.record_event("order_filled", order_filled("FLAT-1", "T-FLAT"))
+    logger.log_fill_detail(trade_id="T-FLAT", client_order_id="FLAT-1", instrument_id="BTCUSD.CTRADER",
+                           realized=dict(status="complete", position_effect="CLOSE", amount="-0.19", ccy="USD"))
+    logger.log_lifecycle("startup_flatten", state="released")
+    decoder = Decoder()
+    records = [decoder.feed(line) for line in recorder.lines]
+    assert [r.kind for r in records if r.kind != "run_start"] == [
+        "lifecycle", "order_intent", "order_filled", "fill_detail", "lifecycle"]
+    phases = [(r.payload["phase"], r.payload.get("state")) for r in records if r.kind == "lifecycle"]
+    assert phases == [("startup_flatten", "engaged"), ("startup_flatten", "released")]
+    ids = {r.payload.get("client_order_id") for r in records if r.kind in ("order_intent", "order_filled", "fill_detail")}
+    assert ids == {"FLAT-1"}
+    logger.close()
+
+
+def test_adapter_account_facts_become_positions_valuation_and_exposure_not_part_of_the_official_body(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    facts = {"version": 2, "account": {"currency": "USD", "equity": "946.55", "available_margin": "945.61",
+                                       "margin_used": "0.94", "balance": "946.59", "unrealized_pnl": "-0.04"},
+             "account_ts_ns": 1_797_000_000_000_000_000, "positions_complete": True,
+             "positions_ts_ns": 1_797_000_000_000_000_001, "positions_method": "open_price",
+             "positions": [{"instrument": "BTCUSD.CTRADER", "side": "BUY", "qty": "0.010", "avg_price": "47122.56",
+                            "market_value": "471.22560", "position_id": "2183885137", "mark_price": "47118.14",
+                            "valuation": {"method": "open_price", "ccy": "USD", "ts": 1_797_000_000_000_000_001}}]}
+    cache = _cache(_account_state(facts=facts))
+    assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
+    decoder = Decoder()
+    snap = next(r for r in map(decoder.feed, recorder.lines) if r.kind == "account_snapshot")
+    assert "account_facts" not in json.dumps(snap.payload["state"])
+    assert snap.payload["positions"]["complete"] is True
+    assert snap.payload["positions"]["reports"][0]["position_side"] == "LONG"
+    assert snap.ext["account"]["equity"] == "946.55" and snap.ext["gross_exposure"]["method"] == "open_price"
+    assert snap.ext["gross_exposure"]["value"] == "471.22560"
+    assert snap.ext["positions"]["BTCUSD.CTRADER"]["market_value"] == "471.22560"
+    logger.close()
+
+
+def _position(instrument="BTCUSD.CTRADER", qty="0.01"):
+    from nautilus_trader.model import InstrumentId, PositionId, PositionSide, Quantity
+    return NS(instrument_id=InstrumentId.from_str(instrument), side=PositionSide.LONG, quantity=Quantity.from_str(qty),
+              ts_last=1_797_000_000_000_000_000, id=PositionId("P1"), avg_px_open=47000.0)
+
+
+def test_without_adapter_facts_exposure_is_valued_from_the_cache_marks_with_basis_portfolio(tmp_path):
+    from decimal import Decimal
+    from nautilus_trader.model import Currency, Money, Price
+
+    class Instrument:
+        def notional_value(self, quantity, price):
+            return Money(Decimal(str(quantity)) * Decimal(str(price)), Currency.from_str("USD"))
+
+    logger, recorder = _logger(tmp_path)
+    cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [_position()],
+               orders_open=lambda **_: [], instrument=lambda _id: Instrument(),
+               price=lambda _id, kind: Price.from_str("47100.00") if str(kind) == "MID" else None)
+    assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
+    snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert snap.ext["gross_exposure"]["basis"] == "portfolio" and snap.ext["gross_exposure"]["method"] == "mark_mid"
+    assert snap.ext["gross_exposure"]["value"] == "471.0000" or snap.ext["gross_exposure"]["value"].startswith("471")
+    assert snap.ext["positions"]["BTCUSD.CTRADER"]["valuation"]["method"] == "mark_mid"
+    logger.close()
+
+
+def test_a_position_without_a_mark_leaves_the_valuation_out_not_guessed(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [_position()],
+               orders_open=lambda **_: [], instrument=lambda _id: object(), price=lambda _id, kind: None)
+    assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
+    snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert "gross_exposure" not in snap.ext and "positions" not in snap.ext
+    logger.close()
+
+
+def test_an_empty_account_state_is_never_written_and_market_health_may_lack_session_flags(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    usd = __import__("nautilus_trader.model", fromlist=["Currency"]).Currency.from_str("USD")
+    empty = AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [], [], True, UUID4(), 1_797_000_000_000_000_000,
+                         1_797_000_000_000_000_000, usd)
+    assert logger.sample_account(_cache(empty), observed_ts_ns=1_797_000_100_000_000_000) is None
+    logger.record("market_health", {"instrument_id": "BTCUSD.CTRADER", "session_active": None,
+                                    "subscription_expected": None, "last_callback_ts_ns": None})
+    decoder = Decoder()
+    kinds = [decoder.feed(line).kind for line in recorder.lines]
+    assert "account_snapshot" not in kinds and "market_health" in kinds
+    logger.close()
