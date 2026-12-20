@@ -11,8 +11,8 @@ import json
 import os
 import re
 import uuid
-from datetime import datetime, timezone
 from copy import copy
+from datetime import datetime, timezone
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -29,7 +29,7 @@ def _normalize(value):
 
 
 def _epoch(value=None):
-    """SOURCE_DATE_EPOCH (explicit value first, then the environment), or None when not requested."""
+    """SOURCE_DATE_EPOCH (explicit value, else the environment), or None when not requested."""
     raw = value if value is not None else os.environ.get("SOURCE_DATE_EPOCH")
     if raw in (None, ""):
         return None
@@ -40,14 +40,17 @@ def _epoch(value=None):
 
 
 def _reproducible_sbom(document, epoch):
-    """The SBOM generator stamps a random serial number and the build time; with an epoch both are derived from
+    """The SBOM generator stamps a random serial number and the build time; with an epoch both are
+    derived from
     the content and the epoch, so the same sources always give the same bytes."""
     if not isinstance(document, dict):
         return document
     document = dict(document)
     metadata = dict(document.get("metadata") or {})
     if "timestamp" in metadata:
-        metadata["timestamp"] = datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        metadata["timestamp"] = datetime.fromtimestamp(epoch, timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
         document["metadata"] = metadata
     if "serialNumber" in document:
         stripped = {k: v for k, v in document.items() if k != "serialNumber"}
@@ -59,7 +62,8 @@ def _reproducible_sbom(document, epoch):
 def finalize(source: Path, destination: Path, source_date_epoch=None) -> dict:
     """Write a checked wheel with identical native bytes and a valid RECORD.
 
-    With ``source_date_epoch`` (or SOURCE_DATE_EPOCH) the output is reproducible: fixed member timestamps and a
+    With ``source_date_epoch`` (or SOURCE_DATE_EPOCH) the output is reproducible: fixed member
+    timestamps and a
     deterministic SBOM, so the same commit built twice gives the same sha256."""
     epoch = _epoch(source_date_epoch)
     if source.name != destination.name:
@@ -76,9 +80,7 @@ def finalize(source: Path, destination: Path, source_date_epoch=None) -> dict:
         record = records[0]
         # auditwheel may add explicit ZIP directories. RECORD describes files;
         # omit directory entries so downstream exact file-set gates agree.
-        infos = {
-            info.filename: copy(info) for info in archive.infolist() if not info.is_dir()
-        }
+        infos = {info.filename: copy(info) for info in archive.infolist() if not info.is_dir()}
         members = {name: archive.read(name) for name in infos if name != record}
     native = {
         name: hashlib.sha256(body).hexdigest()
@@ -92,9 +94,18 @@ def finalize(source: Path, destination: Path, source_date_epoch=None) -> dict:
                 document = _reproducible_sbom(document, epoch)
             members[name] = (json.dumps(document, indent=2) + "\n").encode()
     if epoch is not None:
-        stamp = datetime.fromtimestamp(max(epoch, 315532800), timezone.utc)  # ZIP cannot go below 1980
+        stamp = datetime.fromtimestamp(
+            max(epoch, 315532800), timezone.utc
+        )  # ZIP cannot go below 1980
         for info in infos.values():
-            info.date_time = (stamp.year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second)
+            info.date_time = (
+                stamp.year,
+                stamp.month,
+                stamp.day,
+                stamp.hour,
+                stamp.minute,
+                stamp.second,
+            )
     rows = io.StringIO(newline="")
     writer = csv.writer(rows, lineterminator="\n")
     for name, body in sorted(members.items()):
@@ -130,8 +141,11 @@ def main(argv=None) -> int:
     parser.add_argument("source", type=Path, nargs="?")
     parser.add_argument("destination", type=Path, nargs="?")
     parser.add_argument("--directory", type=Path)
-    parser.add_argument("--source-date-epoch", default=None,
-                        help="reproducible output (default: the SOURCE_DATE_EPOCH environment variable)")
+    parser.add_argument(
+        "--source-date-epoch",
+        default=None,
+        help="reproducible output (default: the SOURCE_DATE_EPOCH environment variable)",
+    )
     args = parser.parse_args(argv)
     if args.directory is not None:
         if args.source is not None or args.destination is not None:
@@ -139,7 +153,9 @@ def main(argv=None) -> int:
         wheels = sorted(args.directory.glob("*.whl"))
         if not wheels:
             parser.error("directory contains no wheels")
-        print(json.dumps([finalize(path, path, args.source_date_epoch) for path in wheels], indent=2))
+        print(
+            json.dumps([finalize(path, path, args.source_date_epoch) for path in wheels], indent=2)
+        )
     else:
         if args.source is None or args.destination is None:
             parser.error("source and destination are required")
