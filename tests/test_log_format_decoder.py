@@ -32,7 +32,7 @@ def test_record_without_run_start_is_rejected():
 
 
 @pytest.mark.parametrize("mutate,match", [
-    (lambda d: d.update(schema_version=1), "unknown keys"),
+    (lambda d: d.update(schema_version=1), "old-format"),
     (lambda d: d.update(extra=1), "unknown keys"),
     (lambda d: d["p"].update(c=None), "null keys"),
     (lambda d: d["p"].pop("c"), "required"),
