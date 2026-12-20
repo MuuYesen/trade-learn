@@ -103,6 +103,8 @@ stop/finally对每个持久binding恰好一次reset/close，保留输出历史�
 
 ## Nautilus 与策略日志
 
+用户向的日志说明（开启方式、本机文件、`tradelearn logs`、记录样例）见[策略日志](../guides/strategy-logs.md)；下文是实现边界。
+
 0.2.9默认包含通用桥和策略日志组件；可选Na执行依赖预发行框架，作为实验性接入路径维护。当前未发布源码的基础安装包含本地记录器，不安装AWS SDK或Nautilus；SQS SDK并入源码`[nautilus]`，在源码根目录安装 `pip install ".[nautilus]"` 或对应本地wheel。已发布PyPI0.2.9的依赖保持不变，保持原extra定义；使用桥必须在Python3.13或3.14安装 `trade-learn[nautilus]`，目前精确依赖官方 `nautilus_trader==2.0.0rc7`（预发行版，Python>=3.13）。其它Python安装该extra会安装SDK但按marker跳过NT，不能使用Na桥；实际桥入口明确拒绝，不自动fallback。导入不连接账户、不创建交易节点或自动发送，日志默认按调用者显式配置开启。
 
 ```bash

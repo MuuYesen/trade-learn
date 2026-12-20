@@ -200,6 +200,10 @@ tradelearn doctor
 
 ログと商用監視は任意です。遠隔送信は明示的な制限付き認可が必要で、ログを無効にしても口座・経路・所有ポジション・未解決注文の保護は無効になりません。インストールだけでは発注せず、ソフトウェア検証は取引損失を防ぐ保証ではありません。[実行とログ](docs/concepts/runtime.md#nautilus-logging)。
 
+## 戦略ログ
+
+ライブ実行（`NautilusStore`）では `cerebro.run(monitor=True)` で、注文・約定・口座・セッション終値を 1 行 1 レコードの JSONL としてローカルに書き出します（`monitor={...}` で監視サービスへの送信も可能）。通常の `bt.Strategy` に特別な基底クラスは不要です。`tradelearn logs` で表示します（既定は取引とエラーのみ、`--account` で口座の変化、`--raw` で生の JSONL）。ファイルの場所・命名・ローテーション規則とレコード例は[戦略ログ](docs/guides/strategy-logs.md)（中国語）を参照してください。
+
 ## 投資研究パイプライン例
 
 [Lite pipeline](examples/research/index_enhance_lite_pipeline.py)と[Engine pipeline](examples/research/index_enhance_engine_pipeline.py)は共通の学習済み研究フローを使用します。実際のlabel_endによるpurge、独立columns、明示的ResearchRun登録/実行記録、完全なローカルbundleを保全します。Reporterと`tradelearn.integrations.mlflow.log`は既存結果を記録し、モデル公開や添付は明示的です。
