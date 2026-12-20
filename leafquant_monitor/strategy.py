@@ -161,18 +161,22 @@ class TradeLogStrategy(Strategy):
             timedelta(seconds=self.logger.settings.heartbeat_seconds), callback=self._monitor_tick)
 
     def _account_query_due(self, observed, period):
-        """Poll the adapter for its account only when asked to and only as often as it can answer: an adapter that
-        pushes its account (official IB) is configured ``account_poll=False``; for the others the interval doubles (up
-        to 15 minutes) while queries produce no new account state, and resets when one does."""
-        if not self.logger.settings.account_poll:
+        """Poll the adapter for its account only when it does not push one itself. ``account_poll`` None (default)
+        decides automatically: an account state that appears within ``account_push_grace_seconds`` of start with no
+        query from us means the adapter pushes (official IB) and polling stays off; otherwise the interval doubles
+        (up to 15 minutes) while queries produce no new account state, and resets when one does. True/False override."""
+        configured = self.logger.settings.account_poll
+        if configured is False:
             return False
-        from nautilus_trader.model import AccountId
-        try:
-            settings = self.logger.settings
-            account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
-            marker = getattr(getattr(account, 'last_event', None), 'ts_init', None)
-        except Exception:
-            marker = None
+        if configured is None:
+            started = self.__dict__.setdefault('_monitor_poll_started_ns', observed)
+            if self.__dict__.get('_monitor_adapter_pushes'):
+                return False
+            if observed - started < self.logger.settings.account_push_grace_seconds * 10**9:
+                if self._account_marker() is not None:
+                    self._monitor_adapter_pushes = True
+                return False
+        marker = self._account_marker()
         if self._monitor_last_query_marker is not None:
             if marker == self._monitor_last_query_marker:
                 self._monitor_query_factor = min(self._monitor_query_factor * 2, max(1, 900 * 10**9 // period))
@@ -180,6 +184,15 @@ class TradeLogStrategy(Strategy):
                 self._monitor_query_factor = 1
         self._monitor_last_query_marker = marker
         return observed - (self._monitor_last_query_ns or 0) >= period * self._monitor_query_factor
+
+    def _account_marker(self):
+        from nautilus_trader.model import AccountId
+        try:
+            settings = self.logger.settings
+            account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
+            return getattr(getattr(account, 'last_event', None), 'ts_init', None)
+        except Exception:
+            return None
 
     def _request_monitor_account(self):
         # Logging owns this configured observation request, never user strategy glue.
@@ -373,14 +386,28 @@ class TradeLogStrategy(Strategy):
         self._monitor_market[key] = dict(kind=kind, source_ts_ns=getattr(item, 'ts_event', None),
             observed_ts_ns=observed, observed_mono_ns=monotonic, **prices)
 
+    MARKET_HEALTH_HEARTBEAT_NS = 60 * 1_000_000_000
+
     def _market_summary(self, observed):
+        # Write on state change plus a 60 s heartbeat. The change key excludes the
+        # per-tick callback timestamp (it moves on every quote); it keeps whether a
+        # callback was seen at all and whether the feed has gone quiet (> 3 ticks).
+        quiet_ns = 3 * self.logger.settings.heartbeat_seconds * 1_000_000_000
+        last = self.__dict__.setdefault('_monitor_market_written', {})
         for key in sorted(self._monitor_market.keys() | self._monitor_expected_market.keys()):
             row = dict(self._monitor_market.get(key, {}))
             session, subscribed = self._monitor_expected_market.get(key, (None, None))
+            callback = row.get('observed_ts_ns')
+            state = (session, subscribed, row.get('kind'), callback is not None,
+                     callback is not None and observed - callback > quiet_ns)
+            previous = last.get(key)
+            if previous and previous[0] == state and observed - previous[1] < self.MARKET_HEALTH_HEARTBEAT_NS:
+                continue
             fields = dict(row, instrument_id=key, session_active=session,
-                subscription_expected=subscribed, last_callback_ts_ns=row.get('observed_ts_ns'))
+                subscription_expected=subscribed, last_callback_ts_ns=callback)
             self.logger.record('market_health', fields, source_ts_ns=row.get('source_ts_ns'),
                                observed_ts_ns=observed)
+            last[key] = (state, observed)
 
     def _market_origin(self, kind, item):
         # First SDK callback boundary, before cache/serialization/business work.

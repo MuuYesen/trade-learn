@@ -201,3 +201,23 @@ def test_an_empty_account_state_is_never_written_and_market_health_may_lack_sess
     kinds = [decoder.feed(line).kind for line in recorder.lines]
     assert "account_snapshot" not in kinds and "market_health" in kinds
     logger.close()
+
+
+def test_market_health_is_written_on_change_plus_a_60s_heartbeat():
+    from types import SimpleNamespace
+    from leafquant_monitor.strategy import TradeLogStrategy as S
+    rows = []
+    fake = SimpleNamespace(
+        _monitor_market={"A.X": dict(kind="quote", observed_ts_ns=0, source_ts_ns=0)},
+        _monitor_expected_market={"A.X": (True, True)},
+        logger=SimpleNamespace(settings=SimpleNamespace(heartbeat_seconds=10),
+                               record=lambda kind, fields, **kw: rows.append(fields)),
+        MARKET_HEALTH_HEARTBEAT_NS=S.MARKET_HEALTH_HEARTBEAT_NS)
+    second = 1_000_000_000
+    for tick in range(0, 200, 10):  # 200 s of 10 s ticks, callbacks keep arriving
+        fake._monitor_market["A.X"]["observed_ts_ns"] = tick * second
+        S._market_summary(fake, tick * second)
+    assert len(rows) <= 4  # first + 60/120/180 s heartbeats
+    fake._monitor_expected_market["A.X"] = (False, True)  # session flips: written at once
+    S._market_summary(fake, 200 * second)
+    assert len(rows) >= 2 and rows[-1]["session_active"] is False
