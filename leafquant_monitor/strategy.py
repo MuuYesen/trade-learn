@@ -85,16 +85,29 @@ class TradeLogStrategy(Strategy):
         # Official 2.0.0rc7 exposes strategy_id; no inherited id property exists.
         return self._monitor_strategy_id
 
-    def _observation_error(self, exc):
+    def _observation_error(self, exc, operation=None):
         self.monitor_error = type(exc).__name__
-        # Error category only; payload, configuration and credentials stay private.
-        logging.getLogger(__name__).error('monitor observation failed category=%s', self.monitor_error)
+        # Category plus where it was raised (operation, innermost frame function:line); never the message,
+        # payload, configuration or credentials.
+        frame = None
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        if tb is not None:
+            code = tb.tb_frame.f_code
+            frame = f'{code.co_filename.rsplit("/", 1)[-1]}:{code.co_name}:{tb.tb_lineno}'
+        name = getattr(operation, '__qualname__', None) or getattr(operation, '__name__', None)
+        logging.getLogger(__name__).error('monitor observation failed category=%s operation=%s at=%s',
+                                          self.monitor_error, name, frame)
 
     def _observe(self, operation, *args, **kwargs):
         try:
             return operation(*args, **kwargs)
         except Exception as exc:
-            self._observation_error(exc)
+            if getattr(operation, '__qualname__', '').endswith('record') and args and isinstance(args[0], str):
+                self._observation_error(exc, f'{operation.__qualname__}[{args[0]}]')
+            else:
+                self._observation_error(exc, operation)
             return None
 
     def _business(self, name, *args):
