@@ -413,7 +413,10 @@ class NautilusStore:
         monitor = None
         sender_factory = None
         from tradelearn.strategy_logging.tradelearn import TradeLogStrategy
-        if self._local_monitor or self._remote_monitor is not None or issubclass(strategy_cls, TradeLogStrategy):
+        if getattr(self, '_monitor_disabled', False):
+            if issubclass(strategy_cls, TradeLogStrategy):
+                raise ValueError('monitor=False conflicts with a TradeLogStrategy, which always logs')
+        elif self._local_monitor or self._remote_monitor is not None or issubclass(strategy_cls, TradeLogStrategy):
             if 'monitor_config' in parameters or getattr(strategy_cls, 'monitor_config', None) is not None:
                 raise ValueError('Store owns monitoring context; custom monitor_config is unsupported')
             from leafquant_monitor import MonitorSettings
@@ -424,6 +427,7 @@ class NautilusStore:
                 strategy_id=declared.get('strategy_id') or str(self.strategy_config.strategy_id),
                 account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
                 framework_strategy_id=str(self.strategy_config.strategy_id), framework_account_id=self.account_id)
+            first_log_run = not Path(monitor.state_dir).exists()
             if self._remote_monitor is not None:
                 from leafquant_monitor.bootstrap import MonitorBindingUnavailable
                 try:
@@ -498,6 +502,8 @@ class NautilusStore:
         if groups is not None and type(groups) is not bool:
             raise TypeError('adapter linked-order capability must be boolean')
         host._adapter_supports_groups = groups
+        if monitor is not None and first_log_run:
+            self._announce_local_log(monitor.state_dir)
         if monitor is not None:
             if self._monitor_error is not None:
                 host.logger.record('exception', {'operation': 'monitor_binding', 'exception_type': self._monitor_error,
@@ -506,6 +512,17 @@ class NautilusStore:
             context['run_id'] = host.logger.run_id
             context['environment'] = 'paper' if str(self.config.environment).lower() == 'sandbox' else 'live'
         return host
+
+    @staticmethod
+    def _announce_local_log(directory):
+        """Once, when the log directory is first created: where the trading log is and how to read or disable it."""
+        import sys
+        sys.stderr.write(
+            f"[TradeLearn] 实盘策略日志默认写在本机：{directory}\n"
+            "[TradeLearn] 查看：tradelearn logs " + str(directory) + "；不需要时在 cerebro.run(monitor=False) 关闭。"
+            " / Live trading logs are written locally (above); read them with `tradelearn logs`; "
+            "turn off with cerebro.run(monitor=False).\n")
+        sys.stderr.flush()
 
     def _run_cerebro(self, engine, run_kwargs):
         run_kwargs = dict(run_kwargs)
@@ -523,11 +540,17 @@ class NautilusStore:
             pass
         else:
             raise RuntimeError('Cerebro.run requires a thread without a running event loop')
-        if remote is True:
+        if remote is False:
+            self._monitor_disabled = True  # explicit opt-out: nothing is written or sent
+        elif remote is None:
+            # Default: a live run writes the local trading log and sends nothing.
+            if self._driver is None:
+                self._local_monitor = True
+        elif remote is True:
             if self._driver is not None:
                 raise ValueError('local monitoring requires native host assembly')
             self._local_monitor = True
-        elif remote is not None:
+        else:
             from leafquant_monitor.bootstrap import MonitorConnection
             self._remote_monitor = MonitorConnection.from_options(remote)
         self._used = True

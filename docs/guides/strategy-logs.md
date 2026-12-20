@@ -5,11 +5,12 @@
 ## 开启
 
 ```python
-cerebro.run(monitor=True)            # 只写本机日志，不发送
+cerebro.run()                        # 默认：写本机日志，不发送（monitor=True 与此相同）
 cerebro.run(monitor={...})           # 写本机日志，并按给定的受限凭据发送到监控服务
+cerebro.run(monitor=False)           # 明确关闭：不写、不发
 ```
 
-`monitor` 的发送字段见 `examples/live/` 里的示例；不给 `monitor` 时不写日志。日志只含运行事实，不含策略源码、券商密码或令牌。
+实盘默认写本机日志，不需要任何设置；回测与 Lite 不受影响（只对 Nautilus 实盘节点生效）。日志目录**第一次创建时**，控制台会提示一次：目录位置、用 `tradelearn logs` 查看、用 `monitor=False` 关闭，之后不再重复。`monitor` 的发送字段见 `examples/live/` 里的示例。日志只含运行事实，不含策略源码、券商密码或令牌。
 
 ## 本机文件
 

@@ -2,7 +2,7 @@
 
 安装：pip install "trade-learn[nautilus,tl-store]" "tl-store[mt5]"；实际版本以 `pip show trade-learn tl-store` 为准，示例不写死版本号。
 MT5 需要 tl-store 的私有只读网关与执行网关（两个监听端口、两个令牌，只限 Demo 账户），部署方式见 tl-store 的 MT5 文档。
-下面的值都是占位符。`monitor=True` 只写本机策略日志，用 `tradelearn logs` 查看；要发送到监控服务，改成 `monitor={...}`（见 ctrader_monitor.py）。
+下面的值都是占位符。实盘默认只写本机策略日志，用 `tradelearn logs` 查看，`monitor=False` 关闭；要发送到监控服务，传 `monitor={...}`（见 ctrader_monitor.py）。
 """
 from pathlib import Path
 
@@ -37,4 +37,4 @@ if __name__ == "__main__":
     cerebro.setbroker(store.getbroker())
     cerebro.adddata(store.getdata(dataname=symbol, timeframe=bt.TimeFrame.Seconds, compression=1, price="mid"))
     cerebro.addstrategy(MyStrategy)
-    cerebro.run(monitor=True)  # 本机日志；发送到监控服务改成 monitor={...}
+    cerebro.run()  # 默认写本机日志；发送到监控服务改成 monitor={...}，关闭用 monitor=False

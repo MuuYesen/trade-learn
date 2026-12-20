@@ -209,7 +209,7 @@ def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monk
                 self.actor = None
                 native = None
     monkeypatch.setattr(a, '_build_node', ReplayNode)
-    [business] = engine.run(monitor=True) if logged == 'plain' else engine.run()
+    [business] = engine.run(monitor=True) if logged == 'plain' else (engine.run(monitor=False) if logged is False else engine.run())
     assert native is None, 'fixture retained its unsendable simulator'
     assert business.broker is a.getbroker()
     assert isinstance(business.broker, NautilusBroker)

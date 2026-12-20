@@ -2,7 +2,7 @@
 
 安装：pip install "trade-learn[nautilus,tl-store]"；实际版本以 `pip show trade-learn tl-store` 为准，示例不写死版本号。
 把下面的个人账户、cTrader 应用/OAuth 与受限发送凭据换成你自己的。本文件不会改动任何 IAM 权限。
-`cerebro.run(monitor={...})` 写本机日志并发送到监控服务；只想写本机日志用 `monitor=True`，用 `tradelearn logs` 查看。
+实盘默认就写本机日志（不发送），用 `tradelearn logs` 查看，`monitor=False` 关闭；`cerebro.run(monitor={...})` 在写本机日志的同时发送到监控服务。
 """
 from tradelearn import engine as bt
 

@@ -71,7 +71,7 @@ def test_actual_native_source_uses_completed_live_resample_without_source_eof(tm
             try:native.dispose()
             finally:self.actor=None;native=None
     monkeypatch.setattr(value,'_build_node',ReplayNode)
-    [business]=engine.run()
+    [business]=engine.run(monitor=False)  # baseline: no local log
     frame=pd.DataFrame({k:prices for k in ('open','high','low','close')},index=pd.DatetimeIndex(stamps));frame['volume']=10.
     expected=golden(frame,compression,replay,clone,unit)
     if not replay:

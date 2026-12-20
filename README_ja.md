@@ -202,7 +202,7 @@ tradelearn doctor
 
 ## 戦略ログ
 
-ライブ実行（`NautilusStore`）では `cerebro.run(monitor=True)` で、注文・約定・口座・セッション終値を 1 行 1 レコードの JSONL としてローカルに書き出します（`monitor={...}` で監視サービスへの送信も可能）。通常の `bt.Strategy` に特別な基底クラスは不要です。`tradelearn logs` で表示します（既定は取引とエラーのみ、`--account` で口座の変化、`--raw` で生の JSONL）。ファイルの場所・命名・ローテーション規則とレコード例は[戦略ログ](docs/guides/strategy-logs.md)（中国語）を参照してください。
+ライブ実行（`NautilusStore`）では既定で、注文・約定・口座・セッション終値を 1 行 1 レコードの JSONL としてローカルに書き出します（設定不要。`monitor={...}` で監視サービスへ送信、`monitor=False` で無効化）。通常の `bt.Strategy` に特別な基底クラスは不要です。`tradelearn logs` で表示します（既定は取引とエラーのみ、`--account` で口座の変化、`--raw` で生の JSONL）。ファイルの場所・命名・ローテーション規則とレコード例は[戦略ログ](docs/guides/strategy-logs.md)（中国語）を参照してください。
 
 ## 投資研究パイプライン例
 

@@ -3,7 +3,7 @@
 安装：pip install "trade-learn[nautilus]"；实际版本以 `pip show trade-learn` 为准，示例不写死版本号。
 需要运行并开启 API 的 IB Gateway 或 TWS；下面的主机、端口、client id、账户都是占位符。
 适配器自己不写日志：订单、成交、账户、收盘由 TradeLearn 从 Nautilus 标准事件记录。
-`monitor=True` 只写本机策略日志，用 `tradelearn logs` 查看；要发送到监控服务，改成 `monitor={...}`（见 ctrader_monitor.py）。
+实盘默认只写本机策略日志，用 `tradelearn logs` 查看，`monitor=False` 关闭；要发送到监控服务，传 `monitor={...}`（见 ctrader_monitor.py）。
 字段名按固定的 nautilus_trader==2.0.0rc7 写成；这只是接线示意，没有在真实账户上验证过。
 """
 from nautilus_trader.adapters.interactive_brokers import (
@@ -39,4 +39,4 @@ if __name__ == "__main__":
     cerebro.setbroker(store.getbroker())
     cerebro.adddata(store.getdata("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL"))
     cerebro.addstrategy(MyStrategy)
-    cerebro.run(monitor=True)  # 本机日志；发送到监控服务改成 monitor={...}
+    cerebro.run()  # 默认写本机日志；发送到监控服务改成 monitor={...}，关闭用 monitor=False

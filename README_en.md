@@ -190,7 +190,7 @@ Reporter(strategy.stats).report("report.html")
 
 ## Strategy logs
 
-In live runs (`NautilusStore`), `cerebro.run(monitor=True)` writes orders, fills, account state and session closes as one-JSON-object-per-line local logs (`monitor={...}` also sends them to a monitoring service). A plain `bt.Strategy` needs no special base class. Read them with `tradelearn logs` (trades and errors by default; `--account` adds account changes, `--raw` prints the JSONL). File locations, naming and rolling rules, and record samples: [Strategy logs](docs/guides/strategy-logs.md).
+In live runs (`NautilusStore`), orders, fills, account state and session closes are written by default as one-JSON-object-per-line local logs, with no setup (`monitor={...}` also sends them to a monitoring service; `monitor=False` turns logging off). A plain `bt.Strategy` needs no special base class. Read them with `tradelearn logs` (trades and errors by default; `--account` adds account changes, `--raw` prints the JSONL). File locations, naming and rolling rules, and record samples: [Strategy logs](docs/guides/strategy-logs.md).
 
 ## Intended use
 
