@@ -366,6 +366,7 @@ class _RuntimeBridge:
         self._account_refresh.start()
         for symbol,mode in self._feeds.items():
             if mode=='tick':self.subscribe_quotes(self._instrument_ids[symbol])
+        for instrument_id in getattr(self,'_quote_instruments',()):self.subscribe_quotes(instrument_id)
         for bar_type in self._subscriptions:self.subscribe_bars(bar_type)
         for instrument_id in dict.fromkeys(self._instrument_ids.values()):
             # Status is optional venue knowledge: an adapter without it must not stop the strategy.
@@ -416,7 +417,41 @@ class _RuntimeBridge:
             if iid==bound:return symbol
         raise ValueError('unbound instrument event')
 
+    def native_now_ns(self):
+        """The native clock's current UTC ns (the domain of order events and quote ts_init)."""
+        clock=getattr(self,'_callback_clock',None)
+        return int((clock if clock is not None else self.clock).timestamp_ns())
+
+    def native_positions(self,symbol,owned_only=True):
+        """Open native positions of the instrument as ``[(position_id, 'LONG'|'SHORT', Decimal quantity)]``.
+        ``owned_only`` keeps this strategy's own positions of this account; False lists every account position of
+        the instrument (a hedging account can hold others', which a strategy may want to refuse to trade over)."""
+        self._assert_account_binding()
+        cache=_RuntimeBridge._read_cache(self)
+        identity=_RuntimeBridge._strategy_identity(self)
+        instrument=self._instrument_ids[symbol] if isinstance(symbol,str) and symbol in self._instrument_ids else symbol
+        found=cache.positions_open(instrument_id=instrument) if not owned_only else cache.positions_open(
+            instrument_id=instrument,strategy_id=identity)
+        return [(str(p.id),'LONG' if number(p.signed_qty)>0 else 'SHORT',abs(p.quantity.as_decimal()))
+                for p in found if str(p.account_id)==self._account_id and (not owned_only or p.strategy_id==identity)]
+
+    def native_quote(self,instrument_id):
+        """Latest cached QuoteTick as bid/ask/mid (None before the first quote); read-only, owner thread."""
+        from decimal import Decimal
+        if isinstance(instrument_id,str) and instrument_id in self._instrument_ids:
+            instrument_id=self._instrument_ids[instrument_id]
+        elif isinstance(instrument_id,str):
+            from nautilus_trader.model import InstrumentId
+            instrument_id=InstrumentId.from_str(instrument_id)
+        tick=_RuntimeBridge._read_cache(self).quote(instrument_id)
+        if tick is None:return None
+        bid,ask=Decimal(str(tick.bid_price)),Decimal(str(tick.ask_price))
+        return dict(bid=float(bid),ask=float(ask),mid=float((bid+ask)/2),ts_event=int(tick.ts_event),ts_init=int(tick.ts_init))
+
     def on_strategy_quote(self,quote):
+        symbol=next((s for s,bound in self._instrument_ids.items() if bound==quote.instrument_id),None)
+        if symbol is None or self._feeds.get(symbol)!='tick':
+            return  # Quote-only subscription: the native cache already holds it for native_quote().
         try:
             self.frontend.step_market(self._symbol(quote.instrument_id),quote,kind='tick')
         finally:
@@ -436,6 +471,7 @@ class _RuntimeBridge:
         if type(self.frontend.strategy).notify_cashvalue is CoreStrategy.notify_cashvalue:
             return
         values = self.account()  # One authoritative observation for both fields.
+        if isinstance(values,dict) and values.get('unavailable'):return  # No usable account state yet: nothing to notify.
         cash, equity = values.get('cash'), values.get('equity')
         if any(isinstance(value,bool) or value is None or not math.isfinite(float(value))
                for value in (cash,equity)):

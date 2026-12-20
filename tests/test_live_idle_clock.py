@@ -100,7 +100,7 @@ def test_native_clock_closes_observed_replay_without_new_bar(tmp_path,monkeypatc
                 self.actor=None
                 native=None
     monkeypatch.setattr(value,'_build_node',Node)
-    engine.run()
+    engine.run(monitor=False)  # clock/replay semantics baseline, independent of the (default-on) local log
     assert errors==[None]
     if sources[1] is not None:assert sources[1]==stamps[0].value  # Clock/quote arrival never replaces source bar time.
     assert stopped==[[]]

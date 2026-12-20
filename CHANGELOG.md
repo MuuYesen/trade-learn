@@ -7,7 +7,12 @@
 
 ## [Unreleased]
 
-### [0.5.2] 源码候选
+### [0.5.2] - 2026-12-20
+
+- 新交易日志格式：以 Nautilus 事件为准的 JSONL（无版本字段），新增 `tradelearn logs`、一致性检查、`rebalance_batch` 记录与 `log_rebalance`/`log_lifecycle`；实盘默认写本机日志（`monitor=False` 关闭，`monitor={...}` 发送）。
+- 监控注册握手失败改为后台退避重试，成功后从本地断点补发；重试期间本地日志有 95% 硬上限并记录诊断。
+- `NautilusStore(account_provider='native')` 用 AccountState 做通用账户投影；账户查询判定推送型/轮询型；新增 `broker.now_ns`/`quote_executable`/`getpositions`/`getquote`/`account_clock`。
+- 可复现构建：`scripts/finalize_wheel.py` 支持 `SOURCE_DATE_EPOCH`（固定成员时间和 SBOM 序列号/时间）。
 
 - 新增 `tradelearn.query.QueryClient`：用查询密钥按 `leafquant.sts.v1` 签名连接 LeafQuant 查询接口（`connect` / `describe` / `sql` / `records` / `files` / `download` / `metrics`），只读；签名复用 `leafquant_monitor` 既有的 STS 证明实现，无新依赖。文档见 `docs/guides/query-api.md`。
 - 新增 `tradelearn.core.costs.MeasuredCosts`：把实盘实测成本（单边滑点与手续费，基点）作为带版本号的回测成本参数，`configure(broker)` 一步写入滑点与手续费；同一版本号可回放历史成本，不改变引擎撮合语义。

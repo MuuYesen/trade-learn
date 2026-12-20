@@ -23,5 +23,5 @@ def test_examples_pin_no_version_and_say_so_in_chinese():
         import re
         assert "0.3.4" not in text and "0.2.1a8" not in text
         assert re.search(r"(trade-learn|tl-store)(\[[^\]]*\])?==", text) is None  # no trade-learn / tl-store pin
-        assert "pip show" in text and "cerebro.run(monitor=" in text
+        assert "pip show" in text and ("cerebro.run(monitor=" in text or ("cerebro.run()" in text and "monitor={...}" in text and "monitor=False" in text))
         assert any("一" <= c <= "鿿" for c in text)  # the guide text is Chinese

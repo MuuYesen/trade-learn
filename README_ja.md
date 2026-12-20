@@ -104,7 +104,7 @@ pip install "trade-learn[nautilus,tl-store]==0.3.5"
 pip install "trade-learn[research]==0.3.5"
 ```
 
-統一lockと必須CIは合格済みです。`[tl-store]`は公開`tl-store==0.2.1a8`、`[nautilus]`は公式`nautilus_trader==2.0.0rc7`に固定します。他のPython ABIではNAがmarkerで除外され、ブリッジは実行できません。CLIは`new/lab/doctor`とhelp/versionのみです。研究環境はJupyterLab、研究フロー Skill、ローカルMLflow記録を提供し、追加サービスを自動起動しません。
+統一lockと必須CIは合格済みです。`[tl-store]`は公開`tl-store==0.2.1`、`[nautilus]`は公式`nautilus_trader==2.0.0rc7`に固定します。他のPython ABIではNAがmarkerで除外され、ブリッジは実行できません。CLIは`new/lab/doctor`とhelp/versionのみです。研究環境はJupyterLab、研究フロー Skill、ローカルMLflow記録を提供し、追加サービスを自動起動しません。
 
 実wheelはMac arm64/Windows AMD64/Linux x64のCP310–314、Linux ARM64のCP313を対象とします。Linux CP313+Storea8+NA2rc7のfreshインストールとMac CP312研究実物を検証済みです。Storeの他OSビルド、自然venue、KQのWindows未実装/LinuxARM未検証は区別します。
 
@@ -202,7 +202,7 @@ tradelearn doctor
 
 ## 戦略ログ
 
-ライブ実行（`NautilusStore`）では `cerebro.run(monitor=True)` で、注文・約定・口座・セッション終値を 1 行 1 レコードの JSONL としてローカルに書き出します（`monitor={...}` で監視サービスへの送信も可能）。通常の `bt.Strategy` に特別な基底クラスは不要です。`tradelearn logs` で表示します（既定は取引とエラーのみ、`--account` で口座の変化、`--raw` で生の JSONL）。ファイルの場所・命名・ローテーション規則とレコード例は[戦略ログ](docs/guides/strategy-logs.md)（中国語）を参照してください。
+ライブ実行（`NautilusStore`）では既定で、注文・約定・口座・セッション終値を 1 行 1 レコードの JSONL としてローカルに書き出します（設定不要。`monitor={...}` で監視サービスへ送信、`monitor=False` で無効化）。通常の `bt.Strategy` に特別な基底クラスは不要です。`tradelearn logs` で表示します（既定は取引とエラーのみ、`--account` で口座の変化、`--raw` で生の JSONL）。ファイルの場所・命名・ローテーション規則とレコード例は[戦略ログ](docs/guides/strategy-logs.md)（中国語）を参照してください。
 
 ## 投資研究パイプライン例
 

@@ -50,6 +50,8 @@ def test_examples_contains_only_strategy_files() -> None:
         if path.name == ".DS_Store":
             continue
         relative = path.relative_to(ROOT / "examples").as_posix()
+        if relative == "live/guide-manifest.json":
+            continue  # generated from the live examples by scripts/export_guide_examples.py
         if path.suffix != ".py" or not (
             path.name == "__init__.py"
             or relative in helpers

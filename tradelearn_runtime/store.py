@@ -164,6 +164,9 @@ class NautilusStore:
             strategy_config = StrategyConfig(strategy_id=StrategyId('TL-001'))
         if not isinstance(strategy_config, StrategyConfig):
             raise TypeError('official StrategyConfig required')
+        if account_provider == 'native':
+            from .account_state import NativeAccountProvider
+            account_provider = NativeAccountProvider(account_id)
         if account_provider is not None and not callable(account_provider):
             raise TypeError('account_provider must be callable')
         self.config = config
@@ -308,6 +311,19 @@ class NautilusStore:
         self._feeds.append(feed)
         return feed
 
+    def subscribe_quotes(self, instrument_id):
+        """Also subscribe QuoteTick for an instrument; read it with ``broker.getquote(data_or_instrument_id)``.
+        Pricing logic stays in the strategy; this only makes bid/ask available."""
+        from nautilus_trader.model import InstrumentId
+        if self._used:
+            raise RuntimeError('cannot add subscriptions after Store start')
+        if isinstance(instrument_id, str):
+            instrument_id = InstrumentId.from_str(instrument_id)
+        quotes = self.__dict__.setdefault('_quote_instruments', [])
+        if instrument_id not in quotes:
+            quotes.append(instrument_id)
+        return instrument_id
+
     def get_notifications(self):
         result = []
         while self._notifications:
@@ -361,7 +377,7 @@ class NautilusStore:
         from nautilus_trader.live import LiveNodeBuilder
         return LiveNodeBuilder.from_config('TradeLearn', self.config,
             data_factories=self.data_factories, exec_factories=self.exec_factories
-        ).with_logging(self.get_logging_config()).build()
+        ).with_logging(self.get_logging_config(directory=str(self.state_path / 'diagnostics'))).build()
 
     def _prepare_runtime(self, runtime):
         from tradelearn.core.strategy_events import ObserverSpec
@@ -397,15 +413,24 @@ class NautilusStore:
         monitor = None
         sender_factory = None
         from tradelearn.strategy_logging.tradelearn import TradeLogStrategy
-        if self._local_monitor or self._remote_monitor is not None or issubclass(strategy_cls, TradeLogStrategy):
+        if getattr(self, '_monitor_disabled', False):
+            if issubclass(strategy_cls, TradeLogStrategy):
+                raise ValueError('monitor=False conflicts with a TradeLogStrategy, which always logs')
+        elif self._local_monitor or self._remote_monitor is not None or issubclass(strategy_cls, TradeLogStrategy):
             if 'monitor_config' in parameters or getattr(strategy_cls, 'monitor_config', None) is not None:
                 raise ValueError('Store owns monitoring context; custom monitor_config is unsupported')
             from leafquant_monitor import MonitorSettings
             from leafquant_monitor.tradelearn import TradeLogConfig
+            declared = getattr(self, '_monitor_declaration', None) or {}
+            polling = next((getattr(f, '_tradelearn_account_poll', None) for f in self.exec_factories.values()
+                            if getattr(f, '_tradelearn_account_poll', None) is not None), None)
             monitor = MonitorSettings(
-                source=self.account_id.split('-', 1)[0], strategy_id=str(self.strategy_config.strategy_id),
-                account_id=self.account_id, state_dir=str(self.state_path / 'logs'),
+                account_poll=polling,
+                source=declared.get('source') or self.account_id.split('-', 1)[0],
+                strategy_id=declared.get('strategy_id') or str(self.strategy_config.strategy_id),
+                account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
                 framework_strategy_id=str(self.strategy_config.strategy_id), framework_account_id=self.account_id)
+            first_log_run = not Path(monitor.state_dir).exists()
             if self._remote_monitor is not None:
                 from leafquant_monitor.bootstrap import MonitorBindingUnavailable
                 try:
@@ -415,7 +440,9 @@ class NautilusStore:
                     # same native recorder locally, without a remote sender.
                     import warnings
                     self._monitor_error = 'TRUSTED_MONITOR_BINDING_UNAVAILABLE'
-                    warnings.warn('trusted monitor binding unavailable; local logs retained, remote delivery disabled',
+                    self._binding_pending = monitor
+                    warnings.warn('trusted monitor binding unavailable; local logs retained, remote delivery disabled '
+                                  'until the binding is retried in the background',
                                   RuntimeWarning, stacklevel=2)
             # Provider runs after host construction; the native host owns the one
             # recorder/run_id. The business observer borrows it and starts no Sender.
@@ -465,6 +492,14 @@ class NautilusStore:
                      '_timeframe':data._timeframe,'_compression':data._compression}
             for symbol,data in bindings}
         host._feed_names = {symbol:data._name for symbol,data in bindings}
+        host._quote_instruments = tuple(getattr(self, '_quote_instruments', ()))
+        declared = getattr(self, '_monitor_declaration', None) or {}
+        if monitor is not None:
+            # Exchange calendar / benchmark are declared once on run(monitor=...), not by strategy class attributes.
+            if declared.get('calendar'):
+                host.monitor_calendar = declared['calendar']
+            if declared.get('benchmark'):
+                host.monitor_benchmark_instrument = declared['benchmark']
         host._source_bar_types = {symbol:data.bar_type for symbol,data in bindings}
         # Static factory capability is assembly metadata, never Store event forwarding.
         factory = next(iter(self.exec_factories.values()))
@@ -472,18 +507,43 @@ class NautilusStore:
         if groups is not None and type(groups) is not bool:
             raise TypeError('adapter linked-order capability must be boolean')
         host._adapter_supports_groups = groups
+        if monitor is not None and first_log_run:
+            self._announce_local_log(monitor.state_dir)
+        pending = getattr(self, '_binding_pending', None)
+        if monitor is not None and pending is not None:
+            # Handshake failed at start: keep logging locally, retry in the background (never blocks trading).
+            from leafquant_monitor.bootstrap import BindingRetry
+            host.logger._sender_pending = True
+            self._binding_retry = BindingRetry(self._remote_monitor, pending, host.logger.attach_sender).start()
         if monitor is not None:
             if self._monitor_error is not None:
-                host.logger.record('monitor_error', {'code': self._monitor_error,
-                                                    'remote_delivery': False})
+                host.logger.record('exception', {'operation': 'monitor_binding', 'exception_type': self._monitor_error,
+                                                 'remote_delivery': False})
             context = log_config.context
             context['run_id'] = host.logger.run_id
             context['environment'] = 'paper' if str(self.config.environment).lower() == 'sandbox' else 'live'
         return host
 
+    @staticmethod
+    def _announce_local_log(directory):
+        """Once, when the log directory is first created: where the trading log is and how to read or disable it."""
+        import sys
+        sys.stderr.write(
+            f"[TradeLearn] 实盘策略日志默认写在本机：{directory}\n"
+            "[TradeLearn] 查看：tradelearn logs " + str(directory) + "；不需要时在 cerebro.run(monitor=False) 关闭。"
+            " / Live trading logs are written locally (above); read them with `tradelearn logs`; "
+            "turn off with cerebro.run(monitor=False).\n")
+        sys.stderr.flush()
+
     def _run_cerebro(self, engine, run_kwargs):
         run_kwargs = dict(run_kwargs)
         remote = run_kwargs.pop('monitor', None)
+        if isinstance(remote, dict):
+            # Declarations ride beside the connection options: registered identity (as Sentinel registered it)
+            # and the session-close calendar/benchmark. Only the remaining keys are connection options.
+            names = ('source', 'strategy_id', 'account_id', 'calendar', 'benchmark')
+            self._monitor_declaration = {k: remote[k] for k in names if k in remote}
+            remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
         try:
             asyncio.get_running_loop()
@@ -491,11 +551,17 @@ class NautilusStore:
             pass
         else:
             raise RuntimeError('Cerebro.run requires a thread without a running event loop')
-        if remote is True:
+        if remote is False:
+            self._monitor_disabled = True  # explicit opt-out: nothing is written or sent
+        elif remote is None:
+            # Default: a live run writes the local trading log and sends nothing.
+            if self._driver is None:
+                self._local_monitor = True
+        elif remote is True:
             if self._driver is not None:
                 raise ValueError('local monitoring requires native host assembly')
             self._local_monitor = True
-        elif remote is not None:
+        else:
             from leafquant_monitor.bootstrap import MonitorConnection
             self._remote_monitor = MonitorConnection.from_options(remote)
         self._used = True
@@ -527,6 +593,9 @@ class NautilusStore:
                         logger.finish_delivery()
                     except BaseException as cleanup:
                         errors.append(cleanup)
+            retry = getattr(self, '_binding_retry', None)
+            if retry is not None:
+                retry.stop()
             if self._remote_monitor is not None:
                 try:
                     self._remote_monitor.close()
@@ -564,6 +633,9 @@ class NautilusStore:
             primary = error
             raise
         finally:
+            retry = getattr(self, '_binding_retry', None)
+            if retry is not None:
+                retry.stop()  # no sender may be attached to a logger that is being finished
             cleanup_errors = []
             if self._host is not None:
                 runtime = self._host.frontend

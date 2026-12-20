@@ -161,6 +161,7 @@ class _Recorder:
 
 
 def test_logger_spills_only_after_native_recorder_confirms_durability(tmp_path):
+    pytest.importorskip("nautilus_trader")  # real Nautilus events
     from types import SimpleNamespace
 
     class QueuedRecorder(_Recorder):
@@ -285,6 +286,7 @@ def test_cold_index_memory_does_not_grow_with_spilled_keys():
 
 
 def test_logger_identity_maps_stay_flat_per_order_with_spill(tmp_path):
+    pytest.importorskip("nautilus_trader")  # real Nautilus events
     import gc
     import json
     import tracemalloc

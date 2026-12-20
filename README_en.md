@@ -104,7 +104,7 @@ pip install "trade-learn[nautilus,tl-store]==0.3.5"
 pip install "trade-learn[research]==0.3.5"
 ```
 
-The unified lock is resolved and CI-qualified. `[tl-store]` pins public `tl-store==0.2.1a8`; `[nautilus]` pins official `nautilus_trader==2.0.0rc7`. Other Python versions skip NA through metadata markers and cannot run the bridge. The base import is inert. Research includes JupyterLab, a research workflow Skill and local MLflow recording; the CLI exposes only `new/lab/doctor`, help and version, without extra service orchestration.
+The unified lock is resolved and CI-qualified. `[tl-store]` pins public `tl-store==0.2.1`; `[nautilus]` pins official `nautilus_trader==2.0.0rc7`. Other Python versions skip NA through metadata markers and cannot run the bridge. The base import is inert. Research includes JupyterLab, a research workflow Skill and local MLflow recording; the CLI exposes only `new/lab/doctor`, help and version, without extra service orchestration.
 
 Real TL wheels cover macOS arm64/Windows AMD64/Linux x64 CP310–314 and Linux ARM64 CP313. Fresh Linux CP313+Storea8+NA2rc7 installation, RECORD/native/pip-check and the actual Mac CP312 research wheel (reused dependency environment) have been qualified. Other Store platform builds and natural venue behavior are separate. KQ Windows integration is unimplemented and Linux ARM remains unverified; this is not a claim that TL itself lacks those OS targets.
 
@@ -190,7 +190,7 @@ Reporter(strategy.stats).report("report.html")
 
 ## Strategy logs
 
-In live runs (`NautilusStore`), `cerebro.run(monitor=True)` writes orders, fills, account state and session closes as one-JSON-object-per-line local logs (`monitor={...}` also sends them to a monitoring service). A plain `bt.Strategy` needs no special base class. Read them with `tradelearn logs` (trades and errors by default; `--account` adds account changes, `--raw` prints the JSONL). File locations, naming and rolling rules, and record samples: [Strategy logs](docs/guides/strategy-logs.md).
+In live runs (`NautilusStore`), orders, fills, account state and session closes are written by default as one-JSON-object-per-line local logs, with no setup (`monitor={...}` also sends them to a monitoring service; `monitor=False` turns logging off). A plain `bt.Strategy` needs no special base class. Read them with `tradelearn logs` (trades and errors by default; `--account` adds account changes, `--raw` prints the JSONL). File locations, naming and rolling rules, and record samples: [Strategy logs](docs/guides/strategy-logs.md).
 
 ## Intended use
 

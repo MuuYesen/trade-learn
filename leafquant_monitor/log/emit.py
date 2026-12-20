@@ -10,7 +10,7 @@ import json
 
 # Kinds that are never written: positions are derived from fills + position_report, the framework cache
 # snapshot is replaced by account_state / position_report, and the submit/context records are merged into order_intent.
-DROPPED = frozenset({'position_opened', 'position_changed', 'position_closed', 'instrument_status', 'clock_calibration'})
+DROPPED = frozenset({'position_opened', 'position_changed', 'position_closed', 'clock_calibration'})
 
 
 def without_nulls(value):

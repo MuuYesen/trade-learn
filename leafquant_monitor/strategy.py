@@ -72,7 +72,6 @@ class TradeLogStrategy(Strategy):
         self._monitor_last_account_ns = None
         self._monitor_last_account_snapshot_ns = None
         self._monitor_close_observer = None
-        self._monitor_last_query_marker, self._monitor_last_query_ns, self._monitor_query_factor = None, None, 1
         self._monitor_last_close_poll_ns = 0
         self._monitor_benchmark_closes, self._monitor_benchmark_requested = {}, set()
         self._monitor_account_query_pending = False
@@ -86,16 +85,29 @@ class TradeLogStrategy(Strategy):
         # Official 2.0.0rc7 exposes strategy_id; no inherited id property exists.
         return self._monitor_strategy_id
 
-    def _observation_error(self, exc):
+    def _observation_error(self, exc, operation=None):
         self.monitor_error = type(exc).__name__
-        # Error category only; payload, configuration and credentials stay private.
-        logging.getLogger(__name__).error('monitor observation failed category=%s', self.monitor_error)
+        # Category plus where it was raised (operation, innermost frame function:line); never the message,
+        # payload, configuration or credentials.
+        frame = None
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        if tb is not None:
+            code = tb.tb_frame.f_code
+            frame = f'{code.co_filename.rsplit("/", 1)[-1]}:{code.co_name}:{tb.tb_lineno}'
+        name = getattr(operation, '__qualname__', None) or getattr(operation, '__name__', None)
+        logging.getLogger(__name__).error('monitor observation failed category=%s operation=%s at=%s',
+                                          self.monitor_error, name, frame)
 
     def _observe(self, operation, *args, **kwargs):
         try:
             return operation(*args, **kwargs)
         except Exception as exc:
-            self._observation_error(exc)
+            if getattr(operation, '__qualname__', '').endswith('record') and args and isinstance(args[0], str):
+                self._observation_error(exc, f'{operation.__qualname__}[{args[0]}]')
+            else:
+                self._observation_error(exc, operation)
             return None
 
     def _business(self, name, *args):
@@ -160,26 +172,29 @@ class TradeLogStrategy(Strategy):
         self._monitor_clock.set_timer(self._monitor_timer,
             timedelta(seconds=self.logger.settings.heartbeat_seconds), callback=self._monitor_tick)
 
+    def _account_detector(self):
+        """The single account-query decision of this host (shared with the native account refresh)."""
+        detector = self.__dict__.get('_account_push_detector')
+        if detector is None:
+            from .account_push import AccountPushDetector
+            settings = self.logger.settings
+            detector = self._account_push_detector = AccountPushDetector(
+                settings.account_poll, settings.account_push_grace_seconds)
+        return detector
+
     def _account_query_due(self, observed, period):
-        """Poll the adapter for its account only when asked to and only as often as it can answer: an adapter that
-        pushes its account (official IB) is configured ``account_poll=False``; for the others the interval doubles (up
-        to 15 minutes) while queries produce no new account state, and resets when one does."""
-        if not self.logger.settings.account_poll:
-            return False
+        """Poll the adapter for its account only when it does not push one itself (see ``AccountPushDetector``;
+        ``account_poll`` None = automatic, True/False force it)."""
+        return self._account_detector().due(observed, self._account_marker(), period)
+
+    def _account_marker(self):
         from nautilus_trader.model import AccountId
         try:
             settings = self.logger.settings
             account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
-            marker = getattr(getattr(account, 'last_event', None), 'ts_init', None)
+            return getattr(getattr(account, 'last_event', None), 'ts_init', None)
         except Exception:
-            marker = None
-        if self._monitor_last_query_marker is not None:
-            if marker == self._monitor_last_query_marker:
-                self._monitor_query_factor = min(self._monitor_query_factor * 2, max(1, 900 * 10**9 // period))
-            else:
-                self._monitor_query_factor = 1
-        self._monitor_last_query_marker = marker
-        return observed - (self._monitor_last_query_ns or 0) >= period * self._monitor_query_factor
+            return None
 
     def _request_monitor_account(self):
         # Logging owns this configured observation request, never user strategy glue.
@@ -345,7 +360,8 @@ class TradeLogStrategy(Strategy):
                 if (self._monitor_last_account_ns is None or observed - self._monitor_last_account_ns >= period):
                     if self._account_query_due(observed, period):
                         self._request_monitor_account()
-                        self._monitor_last_query_ns = observed
+                        if not getattr(getattr(self, '_account_refresh', None), 'active', False):
+                            self._account_detector().queried(observed, self._account_marker(), period)
                     self._monitor_last_account_ns = observed
                 # Atomic snapshot of the official cache; written only on change plus the 60 s heartbeat.
                 self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed)
@@ -373,14 +389,28 @@ class TradeLogStrategy(Strategy):
         self._monitor_market[key] = dict(kind=kind, source_ts_ns=getattr(item, 'ts_event', None),
             observed_ts_ns=observed, observed_mono_ns=monotonic, **prices)
 
+    MARKET_HEALTH_HEARTBEAT_NS = 60 * 1_000_000_000
+
     def _market_summary(self, observed):
+        # Write on state change plus a 60 s heartbeat. The change key excludes the
+        # per-tick callback timestamp (it moves on every quote); it keeps whether a
+        # callback was seen at all and whether the feed has gone quiet (> 3 ticks).
+        quiet_ns = 3 * self.logger.settings.heartbeat_seconds * 1_000_000_000
+        last = self.__dict__.setdefault('_monitor_market_written', {})
         for key in sorted(self._monitor_market.keys() | self._monitor_expected_market.keys()):
             row = dict(self._monitor_market.get(key, {}))
             session, subscribed = self._monitor_expected_market.get(key, (None, None))
+            callback = row.get('observed_ts_ns')
+            state = (session, subscribed, row.get('kind'), callback is not None,
+                     callback is not None and observed - callback > quiet_ns)
+            previous = last.get(key)
+            if previous and previous[0] == state and observed - previous[1] < self.MARKET_HEALTH_HEARTBEAT_NS:
+                continue
             fields = dict(row, instrument_id=key, session_active=session,
-                subscription_expected=subscribed, last_callback_ts_ns=row.get('observed_ts_ns'))
+                subscription_expected=subscribed, last_callback_ts_ns=callback)
             self.logger.record('market_health', fields, source_ts_ns=row.get('source_ts_ns'),
                                observed_ts_ns=observed)
+            last[key] = (state, observed)
 
     def _market_origin(self, kind, item):
         # First SDK callback boundary, before cache/serialization/business work.

@@ -203,6 +203,23 @@ class Strategy:
             self._positions[data] = Position()
         return self._positions[data]
 
+    def log_lifecycle(self, phase: str, *, state: str | None = None, reason: str | None = None) -> None:
+        """Record a run-level phase in the trading log: ``startup_flatten`` or ``fatal_stop`` (``state`` engaged or
+        released, ``reason`` optional). Live runs with monitoring only; a no-op elsewhere."""
+        writer = getattr(self.broker, "log_lifecycle", None)
+        if writer is not None:
+            writer(phase, state=state, reason=reason)
+
+    def log_rebalance(self, batch_id: str, phase: str, **facts: Any) -> None:
+        """Record one rebalance-batch fact in the trading log (live runs with monitoring; a no-op elsewhere).
+
+        ``phase`` is started|selling|buying|completed|aborted; terminal phases need ``outcome_id`` and
+        ``status`` (succeeded|partial|failed). Optional: ``reason``, ``targets_count``, ``orders``.
+        """
+        writer = getattr(self.broker, "log_rebalance", None)
+        if writer is not None:
+            writer(batch_id, phase, **facts)
+
     def getposition(self, data: Any = None) -> Position:
         data = self._resolve_data(data)
         if self.broker and hasattr(self.broker, "getposition"):
