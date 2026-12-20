@@ -9,6 +9,7 @@
 
 ### [0.5.2] 源码候选
 
+- 新增 `tradelearn.query.QueryClient`：用查询密钥按 `leafquant.sts.v1` 签名连接 LeafQuant 查询接口（`connect` / `describe` / `sql` / `records` / `files` / `download` / `metrics`），只读；签名复用 `leafquant_monitor` 既有的 STS 证明实现，无新依赖。文档见 `docs/guides/query-api.md`。
 - 新增 `tradelearn.core.costs.MeasuredCosts`：把实盘实测成本（单边滑点与手续费，基点）作为带版本号的回测成本参数，`configure(broker)` 一步写入滑点与手续费；同一版本号可回放历史成本，不改变引擎撮合语义。
 
 ### [0.5.1] 源码候选
