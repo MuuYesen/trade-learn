@@ -241,3 +241,36 @@ def test_rebalance_batch_records_decode_render_and_terminals_need_outcome(tmp_pa
     with pytest.raises(InvalidRecord, match="phase"):
         logger.log_rebalance("B3", "paused")
         decoder.feed(recorder.lines[-1])
+
+
+def test_order_margin_and_adapter_coverage_markers_are_written_in_their_own_forms(tmp_path):
+    """MT5: the opening margin estimate links to its fill by ``fill_id``; coverage markers are ``ext`` (name + fields)."""
+    logger, recorder = _logger(tmp_path)
+    logger.record("order_margin", dict(client_order_id="C1", fill_id="T1", instrument_id="BTCUSD.MT5", margin="0.93",
+                                       margin_ccy="USD", method="mt5_order_calc_margin",
+                                       calculated_at_ns=1_797_000_000_300_000_000, side="BUY", qty="0.01",
+                                       qty_unit="BTC", price="46388.33", quote_ccy="USD"))
+    logger.record("ext", dict(name="mt5_deal_coverage", fields=dict(
+        period_start_ms=1, period_end_ms=2, complete=True, trade_deals_proven=True, trade_deal_count=0, unset=None)))
+    decoder = Decoder()
+    records = [decoder.feed(line) for line in recorder.lines]
+    assert [r.kind for r in records] == ["run_start", "order_margin", "ext"]
+    assert records[1].payload["fill_id"] == "T1" and records[1].payload["margin"] == "0.93"
+    assert records[2].payload["name"] == "mt5_deal_coverage"
+    assert records[2].payload["fields"]["trade_deals_proven"] is True and "unset" not in records[2].payload["fields"]
+    logger.close()
+
+
+def test_order_margin_with_an_unknown_field_is_refused_by_the_one_decoder(tmp_path):
+    """The writer does not judge a payload; the one decoder (``extra: deny``) is what every reader and the checker use."""
+    from leafquant_monitor.log import InvalidRecord
+
+    logger, recorder = _logger(tmp_path)
+    logger.record("order_margin", dict(client_order_id="C1", fill_id="T1", instrument_id="BTCUSD.MT5", margin="0.93",
+                                       margin_ccy="USD", method="mt5_order_calc_margin",
+                                       calculated_at_ns=1_797_000_000_300_000_000, secret="x"))
+    decoder = Decoder()
+    decoder.feed(recorder.lines[0])
+    with pytest.raises(InvalidRecord):
+        decoder.feed(recorder.lines[1])
+    logger.close()
