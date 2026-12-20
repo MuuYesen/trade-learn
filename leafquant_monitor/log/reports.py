@@ -40,3 +40,51 @@ def account_state_dict(account_state):
     """``AccountState.to_dict`` of the account's last event (nulls removed)."""
     from nautilus_trader.model import AccountState
     return without_nulls(AccountState.to_dict(account_state))
+
+
+FACTS_KEY = 'account_facts'
+
+
+def split_account_facts(state_dict):
+    """Take the adapter's structured account facts out of an ``AccountState.to_dict`` (they travel in ``info`` under
+    ``account_facts``, never as part of the official body). Returns ``(state_without_facts, facts_or_None)``."""
+    info = state_dict.get('info')
+    if not isinstance(info, dict) or FACTS_KEY not in info:
+        return state_dict, None
+    facts = info[FACTS_KEY]
+    rest = {k: v for k, v in info.items() if k != FACTS_KEY}
+    out = {k: v for k, v in state_dict.items() if k != 'info'}
+    if rest:
+        out['info'] = rest
+    return out, facts
+
+
+def facts_snapshot(facts, *, account_id, ts_init):
+    """``(positions, ext)`` of one ``account_snapshot`` from the adapter's account facts: position reports built from
+    the broker's account-wide positions (the official report class), plus the closed ``ext`` keys."""
+    from decimal import Decimal
+    from nautilus_trader.model import InstrumentId, PositionId, PositionSide, PositionStatusReport, Quantity
+    account = facts.get('account') or {}
+    ccy = account.get('currency')
+    ext = {'account': {k: account.get(k) for k in ('equity', 'balance', 'available_margin', 'margin_used',
+                                                  'unrealized_pnl', 'margin_position_initial')}}
+    complete = bool(facts.get('positions_complete'))
+    reports, valuations, total = [], {}, Decimal(0)
+    for item in facts.get('positions', []) if complete else []:
+        side = {'BUY': PositionSide.LONG, 'LONG': PositionSide.LONG, 'SELL': PositionSide.SHORT,
+                'SHORT': PositionSide.SHORT}[item['side']]
+        report = PositionStatusReport(
+            account_id=account_id, instrument_id=InstrumentId.from_str(item['instrument']), position_side=side,
+            quantity=Quantity.from_str(item['qty']), ts_last=facts.get('positions_ts_ns') or ts_init, ts_init=ts_init,
+            venue_position_id=PositionId(item['position_id']) if item.get('position_id') else None,
+            avg_px_open=Decimal(item['avg_price']) if item.get('avg_price') else None)
+        reports.append(without_nulls(PositionStatusReport.to_dict(report)))
+        valuations[item['instrument']] = {k: item.get(k) for k in (
+            'market_value', 'valuation', 'mark_price', 'avg_price', 'qty_unit', 'unrealized_pnl', 'position_id')}
+        total += Decimal(item['market_value'])
+    if complete:
+        ext['gross_exposure'] = {'value': account.get('gross_exposure') or format(total, 'f'),
+                                 'method': facts.get('positions_method'), 'ccy': ccy,
+                                 'ts': facts.get('positions_ts_ns')}
+        ext['positions'] = valuations or None
+    return {'complete': complete, 'reports': reports}, without_nulls(ext)

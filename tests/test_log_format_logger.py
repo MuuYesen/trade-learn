@@ -37,10 +37,11 @@ def _logger(tmp_path):
     return TradeLogger(settings, recorder=recorder), recorder
 
 
-def _account_state(equity="1000.00", ts=1_797_000_000_000_000_000):
+def _account_state(equity="1000.00", ts=1_797_000_000_000_000_000, facts=None):
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str(f"{equity} USD"), Money.from_str("0.00 USD"), Money.from_str(f"{equity} USD"))
-    return AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd)
+    return AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd,
+                        {"account_facts": facts} if facts else None)
 
 
 def _cache(state):
@@ -127,4 +128,26 @@ def test_startup_flatten_is_a_lifecycle_phase_and_its_orders_are_traceable(tmp_p
     assert phases == [("startup_flatten", "engaged"), ("startup_flatten", "released")]
     ids = {r.payload.get("client_order_id") for r in records if r.kind in ("order_intent", "order_filled", "fill_detail")}
     assert ids == {"FLAT-1"}
+    logger.close()
+
+
+def test_adapter_account_facts_become_positions_valuation_and_exposure_not_part_of_the_official_body(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    facts = {"version": 2, "account": {"currency": "USD", "equity": "946.55", "available_margin": "945.61",
+                                       "margin_used": "0.94", "balance": "946.59", "unrealized_pnl": "-0.04"},
+             "account_ts_ns": 1_797_000_000_000_000_000, "positions_complete": True,
+             "positions_ts_ns": 1_797_000_000_000_000_001, "positions_method": "open_price",
+             "positions": [{"instrument": "BTCUSD.CTRADER", "side": "BUY", "qty": "0.010", "avg_price": "47122.56",
+                            "market_value": "471.22560", "position_id": "2183885137", "mark_price": "47118.14",
+                            "valuation": {"method": "open_price", "ccy": "USD", "ts": 1_797_000_000_000_000_001}}]}
+    cache = _cache(_account_state(facts=facts))
+    assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
+    decoder = Decoder()
+    snap = next(r for r in map(decoder.feed, recorder.lines) if r.kind == "account_snapshot")
+    assert "account_facts" not in json.dumps(snap.payload["state"])
+    assert snap.payload["positions"]["complete"] is True
+    assert snap.payload["positions"]["reports"][0]["position_side"] == "LONG"
+    assert snap.ext["account"]["equity"] == "946.55" and snap.ext["gross_exposure"]["method"] == "open_price"
+    assert snap.ext["gross_exposure"]["value"] == "471.22560"
+    assert snap.ext["positions"]["BTCUSD.CTRADER"]["market_value"] == "471.22560"
     logger.close()

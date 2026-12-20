@@ -598,25 +598,32 @@ class TradeLogger:
         account = cache.account(native_account)
         if account is None or getattr(account, 'last_event', None) is None:
             return None
-        state = reports.account_state_dict(account.last_event)
+        state, facts = reports.split_account_facts(reports.account_state_dict(account.last_event))
         actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
-        positions = cache.positions_open(strategy_id=actor, account_id=native_account)
         orders = cache.orders_open(strategy_id=actor, account_id=native_account)
-        position_reports = [reports.position_report(p, account_id=native_account, ts_init=observed_ts_ns) for p in positions]
         order_reports = [reports.order_report(o, account_id=native_account, ts_init=observed_ts_ns) for o in orders]
-        payload = dict(state=state, positions=dict(complete=True, reports=position_reports),
-                       open_orders=dict(complete=True, reports=order_reports))
+        if facts is not None:
+            # The adapter states the account-wide positions and their valuation itself (broker truth).
+            positions_block, ext = reports.facts_snapshot(facts, account_id=native_account, ts_init=observed_ts_ns)
+            position_reports = positions_block['reports']
+        else:
+            positions = cache.positions_open(strategy_id=actor, account_id=native_account)
+            position_reports = [reports.position_report(p, account_id=native_account, ts_init=observed_ts_ns)
+                                for p in positions]
+            positions_block, ext = dict(complete=True, reports=position_reports), None
+        payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
         # report_id/ts_init are fresh per sample and must not make an unchanged account look changed
         def stable(rows):
             return [{k: v for k, v in row.items() if k not in ('report_id', 'ts_init')} for row in rows]
-        fingerprint = json.dumps([state, stable(position_reports), stable(order_reports)], sort_keys=True,
+        fingerprint = json.dumps([state, stable(position_reports), stable(order_reports), ext, positions_block['complete']],
+                                 sort_keys=True,
                                  separators=(',', ':'), ensure_ascii=False)
         last = self._last_snapshot
         if (not force and last is not None and last[0] == fingerprint
                 and observed_ts_ns - last[1] < ACCOUNT_HEARTBEAT_NS):
             return None
         record_id = self._emit('account_snapshot', payload, observed_ts_ns=observed_ts_ns,
-                               source_ts_ns=state.get('ts_event'))
+                               source_ts_ns=state.get('ts_event'), ext=ext)
         self._last_snapshot = (fingerprint, observed_ts_ns)
         return record_id
 
