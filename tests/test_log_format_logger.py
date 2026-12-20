@@ -106,3 +106,25 @@ def test_order_intent_precedes_events_and_carries_reference_and_clocks(tmp_path)
     fill = next(r for r in records if r.kind == "order_filled")
     assert fill.ext["order_reference"]["price"] == "100.25"
     logger.close()
+
+
+def test_startup_flatten_is_a_lifecycle_phase_and_its_orders_are_traceable(tmp_path):
+    """restart -> startup flatten -> the closing fill is traceable through the standard order flow."""
+    logger, recorder = _logger(tmp_path)
+    logger.log_lifecycle("startup_flatten", state="engaged", reason="inherited position")
+    logger.log_order_intent(dict(client_order_id="FLAT-1", instrument_id="BTCUSD.CTRADER", side="SELL", quantity="0.01",
+                                 submit_mono_ns=10, submit_utc_ns=1_797_000_000_000_000_000),
+                            dispatch=dict(nautilus_api_entry_mono_ns=12, nautilus_api_entry_utc_ns=1_797_000_000_000_000_100))
+    logger.record_event("order_filled", order_filled("FLAT-1", "T-FLAT"))
+    logger.log_fill_detail(trade_id="T-FLAT", client_order_id="FLAT-1", instrument_id="BTCUSD.CTRADER",
+                           realized=dict(status="complete", position_effect="CLOSE", amount="-0.19", ccy="USD"))
+    logger.log_lifecycle("startup_flatten", state="released")
+    decoder = Decoder()
+    records = [decoder.feed(line) for line in recorder.lines]
+    assert [r.kind for r in records if r.kind != "run_start"] == [
+        "lifecycle", "order_intent", "order_filled", "fill_detail", "lifecycle"]
+    phases = [(r.payload["phase"], r.payload.get("state")) for r in records if r.kind == "lifecycle"]
+    assert phases == [("startup_flatten", "engaged"), ("startup_flatten", "released")]
+    ids = {r.payload.get("client_order_id") for r in records if r.kind in ("order_intent", "order_filled", "fill_detail")}
+    assert ids == {"FLAT-1"}
+    logger.close()

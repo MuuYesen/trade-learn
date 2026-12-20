@@ -344,6 +344,13 @@ class TradeLogger:
             payload['rev'] = rev
         return self._emit('fill_detail', payload, observed_ts_ns=observed_ts_ns)
 
+    def log_lifecycle(self, phase, *, state=None, reason=None, observed_ts_ns=None):
+        """A run-level phase the runtime reaches: ``startup_flatten`` (the runtime closes inherited positions at start;
+        ``state`` engaged -> released) or ``fatal_stop`` (the safety latch; engaged -> released). The orders of a startup
+        flatten are ordinary Nautilus orders and leave their own intent/event/fill_detail records."""
+        payload = dict(phase=phase, state=state, reason=reason)
+        return self._emit('lifecycle', payload, observed_ts_ns=observed_ts_ns)
+
     def take_tl_entry(self):
         """The TradeLearn decision entry of the order now being submitted (once), or None for SDK-origin orders."""
         entry, self._pending_tl_entry = self._pending_tl_entry, None
