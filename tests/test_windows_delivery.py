@@ -67,7 +67,7 @@ def test_real_recorder_to_mock_queue_requires_complete_receipt_before_gc(tmp_pat
     logger.close()
     raw=next((tmp_path/'segments').glob('*.log'));original=raw.read_bytes()
     records=[json.loads(line) for line in original.decode().splitlines()]
-    assert [r['kind'] for r in records]==['run_start','lifecycle'] and records[1]['p']['state']=='started'
+    assert [r['kind'] for r in records]==['run_start','lifecycle'] and records[1]['p']['phase']=='started'
     assert fact==f"{records[1]['run']}:{records[1]['seq']}"
     queue=Queue();receipts=Receipts();sender=SegmentSender(settings,queue,'queue',receipt_client=receipts)
     try:
