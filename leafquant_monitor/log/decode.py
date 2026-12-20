@@ -25,10 +25,6 @@ class InvalidRecord(ValueError):
     """The line does not satisfy the format file."""
 
 
-class LegacyRecord(InvalidRecord):
-    """The line is in the legacy format (2026-12 and earlier: carries ``schema_version``); hand it to the legacy module."""
-
-
 @dataclass(frozen=True)
 class Record:
     kind: str
@@ -131,7 +127,7 @@ def _parse(line):
     if not isinstance(obj, dict):
         raise InvalidRecord("not an object")
     if "schema_version" in obj:
-        raise LegacyRecord("legacy format line")
+        raise InvalidRecord("old-format line (schema_version): not accepted; migrate it with the one-off migration")
     env = FORMAT["envelope"]
     for key, spec in env.items():
         if key not in obj:

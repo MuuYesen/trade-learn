@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from leafquant_monitor.log import Decoder, InvalidRecord, LegacyRecord, FORMAT, decode_line, run_start_of
+from leafquant_monitor.log import Decoder, InvalidRecord, FORMAT, decode_line, run_start_of
 
 SAMPLES = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "standard.jsonl"
 
@@ -32,7 +32,7 @@ def test_record_without_run_start_is_rejected():
 
 
 @pytest.mark.parametrize("mutate,match", [
-    (lambda d: d.update(schema_version=1), "legacy"),
+    (lambda d: d.update(schema_version=1), "unknown keys"),
     (lambda d: d.update(extra=1), "unknown keys"),
     (lambda d: d["p"].update(c=None), "null keys"),
     (lambda d: d["p"].pop("c"), "required"),
@@ -128,11 +128,10 @@ def test_account_snapshot_is_one_atomic_record():
     assert decoder.feed(json.dumps(incomplete)).payload["open_orders"]["complete"] is False
 
 
-def test_legacy_lines_are_recognised_by_structure():
-    legacy = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo" / "mt5-legacy.jsonl"
-    with pytest.raises(LegacyRecord):
-        Decoder().feed(legacy.read_text().splitlines()[0])
-    assert issubclass(LegacyRecord, InvalidRecord)
+def test_an_old_format_line_is_simply_invalid():
+    with pytest.raises(InvalidRecord, match="schema_version"):
+        Decoder().feed('{"schema_version":1,"source":"MT5","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}')
+
 
 
 def test_broker_daily_is_reserved_with_closed_flow_kinds():

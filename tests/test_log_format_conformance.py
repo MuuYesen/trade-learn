@@ -18,8 +18,8 @@ def test_a_wellformed_run_reports_the_gaps_it_really_has():
 
 
 def test_identity_legacy_lines_and_old_kinds_are_failures():
-    legacy = (DEMO.parent / "mt5-legacy.jsonl").read_text().splitlines()[:2]
-    assert any("legacy-format" in f for f in check(legacy, require_account=False, require_delays=False))
+    legacy = ['{"schema_version":1,"source":"MT5","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}']
+    assert any("schema_version" in f for f in check(legacy, require_account=False, require_delays=False))
     wrong = check(_lines(), source="IBKR", require_account=False, require_delays=False)
     assert any("run_start source" in f for f in wrong)
 
