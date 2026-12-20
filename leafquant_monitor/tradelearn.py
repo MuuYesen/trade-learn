@@ -167,7 +167,9 @@ def _assemble(strategy):
         '0.2.9', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7rc1',
         '0.4.0', '0.4.1', '0.4.2', '0.4.3', '0.4.4', '0.4.5', '0.4.6', '0.4.7', '0.5.0', '0.5.1', '0.5.2',
     )
-    if tradelearn.__version__ not in supported or OBSERVER_API_VERSION != 1:
+    import re
+    version_ok = tradelearn.__version__ in supported or re.fullmatch(r'0\.5\.2rc\d+', tradelearn.__version__)
+    if not version_ok or OBSERVER_API_VERSION != 1:
         raise RuntimeError(f"TradeLearn {', '.join(supported)} with observer API v1 required")
     config = getattr(strategy, 'monitor_config', None)
     if not isinstance(config, TradeLogConfig):
