@@ -24,8 +24,8 @@ def test_fill_text_uses_notification_delay_words_and_never_computes_delays():
     assert "【订单成交】" in plain and "买入" in plain or "卖出" in plain
     assert "延迟" not in plain  # a local view cannot compute them: no rows, not NA noise
     unknown = render_record(fill, timing={}).text  # the service view with a missing value keeps the rows
-    assert "决策延迟：NA" in unknown and "确认延迟：NA" in unknown and "成交延迟：NA" in unknown
-    timed = render_record(fill, timing={"decision_ms": "1.2", "confirmed_ms": "30", "reported_ms": 41}).text
+    assert "决策延迟：NA" in unknown and "应答延迟：NA" in unknown and "成交延迟：NA" in unknown
+    timed = render_record(fill, timing={"decision_ms": "1.2", "response_ms": "30", "reported_ms": 41}).text
     assert "决策延迟：1.2 ms" in timed and "成交延迟：41 ms" in timed
 
 

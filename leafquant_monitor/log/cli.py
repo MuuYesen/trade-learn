@@ -9,6 +9,7 @@ import time
 
 from .decode import InvalidRecord, LegacyRecord, decode_line
 from .render import render_record, should_show
+from .timing import TimingIndex
 
 DEFAULT_ROOT = Path('.tradelearn/nautilus')
 
@@ -47,17 +48,28 @@ def show(lines, *, account=False, market=False, show_all=False, raw=False, run=N
             continue
         if isinstance(obj, dict) and obj.get('kind') == 'run_start' and 'schema_version' not in obj:
             run_starts[obj.get('run')] = obj.get('p')
-    printed = 0
+    index, decoded = TimingIndex(), []
     for line in lines:
         try:
-            record = decode_line(line, run_starts.get(json.loads(line).get('run')) if line.startswith('{') else None)
+            obj = json.loads(line) if line.startswith('{') else None
+            record = decode_line(line, run_starts.get(obj.get('run')) if obj else None)
         except LegacyRecord:
+            decoded.append((line, 'legacy', None))
+            continue
+        except (InvalidRecord, ValueError) as exc:
+            decoded.append((line, 'invalid', exc))
+            continue
+        index.feed(record)
+        decoded.append((line, 'ok', record))
+    printed = 0
+    for line, state, record in decoded:
+        if state == 'legacy':
             if show_all or raw:
                 print('[旧格式] ' + line[:300], file=out)
                 printed += 1
             continue
-        except (InvalidRecord, ValueError) as exc:
-            print(f'[不合规] {exc}', file=out)
+        if state == 'invalid':
+            print(f'[不合规] {record}', file=out)
             printed += 1
             continue
         if run is not None and record.run != run:
@@ -67,7 +79,8 @@ def show(lines, *, account=False, market=False, show_all=False, raw=False, run=N
         if raw:
             print(line, file=out)
         else:
-            print(render_record(record).text + '\n', file=out)
+            timing = index.for_fill(record) if record.kind == 'order_filled' else None
+            print(render_record(record, timing=timing).text + '\n', file=out)
         printed += 1
     return printed
 

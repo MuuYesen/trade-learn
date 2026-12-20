@@ -15,6 +15,7 @@ def _run(**kw):
 def test_default_view_shows_trades_not_bars_or_account_changes():
     text = _run()
     assert "【订单成交】" in text and "JST" in text and "【K线】" not in text and "【账户快照】" not in text
+    assert "决策延迟：" in text and "应答延迟：" in text and "成交延迟：" in text  # computed locally from the log itself
 
 
 def test_account_and_market_are_opt_in_and_all_shows_everything():
