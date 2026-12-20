@@ -22,6 +22,7 @@ class SessionCloseObserver:
         ``benchmark_close(day) -> dict | None`` returns an already received benchmark close of a session day and
         ``request_benchmark(day)`` asks for it (asynchronously) — both None when no benchmark is declared."""
         self._scheduler = SessionClose(calendar, Path(state_dir))
+        self.timezone = self._scheduler.calendar.tz
         self._emit, self._account, self._clock = emit, account_scalars, clock
         self._benchmark, self._request = benchmark_close, request_benchmark
         self.seq = None

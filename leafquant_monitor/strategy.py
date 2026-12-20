@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 import asyncio
+from pathlib import Path
 from datetime import timedelta
 import logging
 import os
@@ -34,6 +35,10 @@ from tradelearn.core.observation_clock import CLOCK_DOMAIN, monotonic_ns
 
 class TradeLogStrategy(Strategy):
     monitor_clock_domain = CLOCK_DOMAIN
+    # Optional close observation of a resident node: the exchange calendar of the traded session (e.g. 'XNYS') and,
+    # if the benchmark's daily close is wanted, its instrument id; both None = no session_close is written.
+    monitor_calendar = None
+    monitor_benchmark_instrument = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -66,6 +71,9 @@ class TradeLogStrategy(Strategy):
         self._monitor_running = False
         self._monitor_last_account_ns = None
         self._monitor_last_account_snapshot_ns = None
+        self._monitor_close_observer = None
+        self._monitor_last_close_poll_ns = 0
+        self._monitor_benchmark_closes, self._monitor_benchmark_requested = {}, set()
         self._monitor_account_query_pending = False
         self._monitor_account_query_handle = None
         self._monitor_market = {}
@@ -177,6 +185,79 @@ class TradeLogStrategy(Strategy):
         except Exception as exc:
             self._observation_error(exc)
 
+    def _close_account_scalars(self):
+        """Closing account scalars of the official cache and the clock of the state they come from, or None."""
+        from .log import reports
+        from nautilus_trader.model import AccountId
+        settings = self.logger.settings
+        account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
+        event = getattr(account, 'last_event', None)
+        if event is None:
+            return None
+        state, facts = reports.split_account_facts(reports.account_state_dict(event))
+        if facts is not None and facts.get('account'):
+            scalars = {k: v for k, v in facts['account'].items() if v is not None}
+            scalars['ccy'] = scalars.pop('currency', None) or state.get('base_currency')
+        else:
+            balances = state.get('balances') or []
+            base = next((b for b in balances if b.get('currency') == state.get('base_currency')), None) or (balances[0] if balances else None)
+            if base is None:
+                return None
+            scalars = dict(equity=base['total'], margin_used=base['locked'], available_margin=base['free'], ccy=base['currency'])
+        if not scalars.get('ccy'):
+            return None
+        return scalars, state['ts_event']
+
+    def _benchmark_close(self, day):
+        return self._monitor_benchmark_closes.get(day)
+
+    def _request_benchmark(self, day):
+        """Ask Nautilus' standard daily-bar request for the benchmark; the answer arrives in on_historical_data."""
+        from datetime import datetime, timedelta, timezone
+        from nautilus_trader.model import BarType
+        if day in self._monitor_benchmark_requested:
+            return
+        self._monitor_benchmark_requested.add(day)
+        bar_type = BarType.from_str(f'{self.monitor_benchmark_instrument}-1-DAY-LAST-EXTERNAL')
+        moment = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
+        self.request_bars(bar_type, start=moment - timedelta(days=2), end=moment + timedelta(days=2))
+
+    def on_historical_data(self, data):
+        self._observe(self._capture_benchmark, data)
+        return self._business('on_strategy_historical_data', data)
+
+    def _capture_benchmark(self, data):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        if self.monitor_benchmark_instrument is None or self._monitor_close_observer is None:
+            return
+        bar_type = getattr(data, 'bar_type', None)
+        if bar_type is None or str(getattr(bar_type, 'instrument_id', '')) != str(self.monitor_benchmark_instrument):
+            return
+        zone = ZoneInfo(str(self._monitor_close_observer.timezone))
+        day = datetime.fromtimestamp((data.ts_event - 1) / 1e9, zone).date().isoformat()
+        self._monitor_benchmark_closes[day] = dict(instrument_id=str(self.monitor_benchmark_instrument),
+                                                   close=str(data.close), source='request_bars',
+                                                   observed_ts_ns=self._wall_ns())
+
+    def _poll_session_close(self, observed):
+        if self.monitor_calendar is None:
+            return
+        if self._monitor_close_observer is None:
+            from .log.session_close_observer import SessionCloseObserver
+            self._monitor_benchmark_closes, self._monitor_benchmark_requested = {}, set()
+            self.logger.writer.update_identity(calendar=self.monitor_calendar)
+            wants_benchmark = self.monitor_benchmark_instrument is not None
+            self._monitor_close_observer = SessionCloseObserver(
+                self.monitor_calendar, Path(self.logger.settings.state_dir) / 'session-close',
+                emit=lambda kind, payload, ts=None: self.logger._emit(kind, payload, source_ts_ns=ts),
+                account_scalars=self._close_account_scalars,
+                benchmark_close=self._benchmark_close if wants_benchmark else None,
+                request_benchmark=self._request_benchmark if wants_benchmark else None)
+        if observed - self._monitor_last_close_poll_ns >= 30 * 10**9:
+            self._monitor_last_close_poll_ns = observed
+            self._monitor_close_observer.poll()
+
     def _stop_monitor(self):
         self._monitor_running = False
         if self._monitor_account_query_handle is not None:
@@ -244,6 +325,7 @@ class TradeLogStrategy(Strategy):
                 self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed)
             except Exception as exc:
                 self._observation_error(exc)
+        self._observe(self._poll_session_close, observed)
         self._observe(self._market_summary, observed)
 
     def expect_market(self, instrument_id, *, session_active, subscription_expected):
