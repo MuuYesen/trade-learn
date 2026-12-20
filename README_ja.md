@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="PyPI version">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python versions">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/release-0.3.5-blue?style=flat-square" alt="Source version">
+  <img src="https://img.shields.io/badge/release-0.5.2-blue?style=flat-square" alt="Source version">
   <a href="https://discord.gg/JbqZ7p33ra"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -95,13 +95,15 @@
 
 ## インストール
 
-正式版[0.3.5](https://pypi.org/project/trade-learn/0.3.5/)は公開済みです。固定ソースは`v0.3.5`/`250a0678`、16wheelとsdistの17ファイルを検証済みで、Linux fresh資格は569項目合格です。Mac公開wheelの実行コード/nativeは検証済み実物と同一です。[Releaseの範囲](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5)を参照してください。旧配布物は変更しません。
+正式版[0.5.2](https://pypi.org/project/trade-learn/0.5.2/)は公開済みです。固定ソースは`v0.5.2`、16wheelとsdistの17ファイルを検証済みで、Linux fresh資格は569項目合格です。Mac公開wheelの実行コード/nativeは検証済み実物と同一です。[Releaseの範囲](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5)を参照してください。旧配布物は変更しません。
 
 ```bash
-pip install trade-learn==0.3.5
+pip install trade-learn==0.5.2
 # 公式NA/cTraderにはCPython3.13または3.14が必要です。
-pip install "trade-learn[nautilus,tl-store]==0.3.5"
-pip install "trade-learn[research]==0.3.5"
+pip install "trade-learn[nautilus,tl-store]==0.5.2"
+# uv を使う場合は --prerelease=allow が必要です（NautilusTrader がプレリリース 2.0.0rc7 に固定されているため。pip では不要）
+uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
+pip install "trade-learn[research]==0.5.2"
 ```
 
 統一lockと必須CIは合格済みです。`[tl-store]`は公開`tl-store==0.2.1`、`[nautilus]`は公式`nautilus_trader==2.0.0rc7`に固定します。他のPython ABIではNAがmarkerで除外され、ブリッジは実行できません。CLIは`new/lab/doctor`とhelp/versionのみです。研究環境はJupyterLab、研究フロー Skill、ローカルMLflow記録を提供し、追加サービスを自動起動しません。
@@ -112,7 +114,7 @@ pip install "trade-learn[research]==0.3.5"
 
 ## クイックスタート
 
-以下は指標とレポートを使用します。先に `trade-learn[research]==0.3.5` をインストールしてください。
+以下は指標とレポートを使用します。先に `trade-learn[research]==0.5.2` をインストールしてください。
 
 **Lite — 最短パス**（迅速な検証、教育、ターゲットウェイト戦略に最適）：
 

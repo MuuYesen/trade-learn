@@ -106,11 +106,13 @@
 当前正式版本为 [0.3.5](https://pypi.org/project/trade-learn/0.3.5/)，发行源码固定为 `v0.3.5`/`250a0678`。16个真实wheel和sdist的17公开文件均已核SHA；Linux公网全新组合569项通过，Mac公开wheel的代码/native与已验实物一致。完整范围见[Release说明](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5)。旧版本及其固定字节保留。
 
 ```bash
-pip install trade-learn==0.3.5
+pip install trade-learn==0.5.2
 # 官方NA/cTrader组合需要CPython3.13或3.14及匹配平台wheel
-pip install "trade-learn[nautilus,tl-store]==0.3.5"
+pip install "trade-learn[nautilus,tl-store]==0.5.2"
+# 使用 uv 时需加 --prerelease=allow：NautilusTrader 精确钉预发布版 2.0.0rc7（pip 不需要）
+uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
 # 研究工具、JupyterLab、本地MLflow
-pip install "trade-learn[research]==0.3.5"
+pip install "trade-learn[research]==0.5.2"
 ```
 
 | 安装组 | 当前契约 |
@@ -128,7 +130,7 @@ TL0.3.5真实构建范围为Mac arm64、Windows AMD64、Linux x64的CP310–314�
 
 ## 快速上手
 
-以下快速上手示例调用 TradingView、TDX 指标和报表，请先安装 `pip install "trade-learn[research]==0.3.5"`。单标的时间序列因子评估见 [Research 指南](./docs/guides/research.md)。
+以下快速上手示例调用 TradingView、TDX 指标和报表，请先安装 `pip install "trade-learn[research]==0.5.2"`。单标的时间序列因子评估见 [Research 指南](./docs/guides/research.md)。
 
 **Lite——最短路径**（适合快速验证、教学、多资产目标权重）：
 
