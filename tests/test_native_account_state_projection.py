@@ -49,8 +49,8 @@ def test_ambiguous_or_missing_account_state_raises_instead_of_guessing():
     with pytest.raises(ValueError, match="no AccountState"):
         project_account_state(NS(last_event=None, base_currency=None))
     cache = NS(account=lambda account_id: None)
-    with pytest.raises(ValueError, match="no native account"):
-        NativeAccountProvider("IB-DU1")(cache)
+    # No state yet: the provider reports "unavailable" instead of failing the run.
+    assert NativeAccountProvider("IB-DU1")(cache) == dict(cash=None, equity=None, unavailable=True)
 
 
 def test_broker_exposes_the_account_clock_and_the_full_snapshot():
@@ -146,3 +146,102 @@ def test_store_run_declares_identity_calendar_benchmark_and_serves_account_clock
     assert declared[0] == ("IBKR", "ibkr-sheet", "XNYS", "SPY.ARCA")
     assert seen and seen[0][0]["ts_init"] > 0 and seen[0][1]["bid"] == 999.5 and seen[0][1]["mid"] == 1000.0
     assert seen[0][2] == 1000000.0
+
+
+def test_an_empty_account_state_keeps_the_last_valid_projection_marked_stale():
+    # IB error 322 (account summary requests exceeded) leaves an AccountState with balances=[].
+    good, empty = account([balance(1000, 800)]), account([])
+    current = {"value": good}
+    provider = NativeAccountProvider("IB-DU1")
+    cache = NS(account=lambda account_id: current["value"])
+    assert provider(cache)["equity"] == 1000.0 and "stale" not in provider(cache)
+    current["value"] = empty
+    kept = provider(cache)
+    assert kept["equity"] == 1000.0 and kept["cash"] == 800.0 and kept["stale"] is True
+    fresh = NativeAccountProvider("IB-DU1")  # never had a valid state
+    assert fresh(cache) == dict(cash=None, equity=None, unavailable=True)
+
+
+def test_one_detector_decides_for_push_type_and_polling_adapters():
+    from leafquant_monitor.account_push import AccountPushDetector
+    s = 10**9
+    period = 30 * s
+    # push-type (official IB): a state appears by itself during the grace period -> never queried
+    push = AccountPushDetector(None, 60)
+    assert push.due(1 * s, None, period) is False       # nothing yet, still in grace
+    assert push.due(5 * s, "state-1", period) is False  # adapter pushed on its own
+    assert push.due(500 * s, "state-1", period) is False and push.due(5000 * s, "state-2", period) is False
+    # polling adapter: no push in grace -> queried with back-off while queries change nothing
+    poll = AccountPushDetector(None, 60)
+    assert poll.due(1 * s, None, period) is False and poll.due(61 * s, None, period) is True
+    poll.queried(61 * s, None, period)
+    assert poll.due(90 * s, None, period) is False and poll.due(91 * s, None, period) is True
+    poll.queried(91 * s, None, period)  # the first query changed nothing: interval doubles
+    assert poll.due(121 * s, None, period) is False and poll.due(151 * s, None, period) is True
+    poll.queried(151 * s, None, period)  # doubles again
+    assert poll.due(211 * s, None, period) is False and poll.due(271 * s, None, period) is True
+    poll.queried(271 * s, None, period)
+    assert poll.due(301 * s, "answered", period) is True  # a new state arrived: back-off is over
+    # explicit overrides
+    assert AccountPushDetector(False).due(10**12, None, period) is False
+    assert AccountPushDetector(True).due(100 * s, None, period) is True
+
+
+def _refresh_host(account_events, provider_account_id="IB-DU1"):
+    """A host double for NativeAccountRefresh: a clock, a cache whose account has a movable last_event, and
+    a recording query_account (the official IB adapter would answer an unanswered query with error 322)."""
+    queries, clock = [], NS(now=0)
+    state = {"event": account_events[0]}
+    account_obj = NS(id=provider_account_id, last_event=None)
+
+    def sync():
+        account_obj.last_event = state["event"]
+
+    sync()
+    clock.timestamp_ns = lambda: clock.now
+    clock.timer_names = lambda: []
+    clock.set_timer = lambda *a, **k: None
+    clock.set_time_alert_ns = lambda *a, **k: None
+    clock.cancel_timer = lambda *a, **k: None
+    cache = NS(account=lambda account_id: account_obj)
+    host = NS(_offline_test=False, _stopping=False, _account_id=provider_account_id,
+              _callback_cache=cache, _callback_clock=clock, _worker_error=None, frontend=None,
+              _failure_callback=None, query_account=lambda account_id: queries.append(clock.now),
+              _account_provider=NativeAccountProvider(provider_account_id),
+              account=lambda: host._account_provider(cache),
+              logger=NS(settings=NS(account_seconds=30)))
+    return host, clock, queries, state, sync
+
+
+def _state(event_id, ts_init, balances=None):
+    return NS(event_id=event_id, ts_init=ts_init, ts_event=ts_init,
+              balances=[balance(100, 80)] if balances is None else balances, margins=[])
+
+
+def test_native_refresh_never_queries_an_adapter_that_pushes_and_survives_an_unanswered_query():
+    import asyncio
+    from tradelearn_runtime.account_refresh import NativeAccountRefresh
+    s = 10**9
+
+    async def run(pushing):
+        host, clock, queries, state, sync = _refresh_host([_state("e1", 1)])
+        refresh = NativeAccountRefresh(host)
+        refresh.loop = asyncio.get_running_loop()
+        refresh.clock, refresh.cache = clock, host._callback_cache
+        refresh.handle = None
+        refresh._prepare = refresh._prepare  # activation path for the native provider
+        refresh.active = True
+        if not pushing:
+            host._callback_cache.account(None).last_event = None  # no AccountState from the adapter
+        for second in range(0, 300, 5):
+            clock.now = second * s
+            refresh._run()
+            if refresh.pending is not None and second % 10 == 0:
+                refresh.pending = None  # the adapter never answered (error 322): the query just expires
+        return queries, host._worker_error
+
+    queries, error = asyncio.run(run(pushing=True))
+    assert queries == [] and error is None  # push-type: grace period saw a state, never queried
+
+    queries, error = asyncio.run(run(pushing=False))
+    assert error is None and 1 <= len(queries) <= 6  # polling adapter: queried, with back-off, never fatal

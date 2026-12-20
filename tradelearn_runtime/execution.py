@@ -453,6 +453,7 @@ class _RuntimeBridge:
         if type(self.frontend.strategy).notify_cashvalue is CoreStrategy.notify_cashvalue:
             return
         values = self.account()  # One authoritative observation for both fields.
+        if isinstance(values,dict) and values.get('unavailable'):return  # No usable account state yet: nothing to notify.
         cash, equity = values.get('cash'), values.get('equity')
         if any(isinstance(value,bool) or value is None or not math.isfinite(float(value))
                for value in (cash,equity)):

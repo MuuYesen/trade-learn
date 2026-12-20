@@ -72,7 +72,6 @@ class TradeLogStrategy(Strategy):
         self._monitor_last_account_ns = None
         self._monitor_last_account_snapshot_ns = None
         self._monitor_close_observer = None
-        self._monitor_last_query_marker, self._monitor_last_query_ns, self._monitor_query_factor = None, None, 1
         self._monitor_last_close_poll_ns = 0
         self._monitor_benchmark_closes, self._monitor_benchmark_requested = {}, set()
         self._monitor_account_query_pending = False
@@ -160,30 +159,20 @@ class TradeLogStrategy(Strategy):
         self._monitor_clock.set_timer(self._monitor_timer,
             timedelta(seconds=self.logger.settings.heartbeat_seconds), callback=self._monitor_tick)
 
+    def _account_detector(self):
+        """The single account-query decision of this host (shared with the native account refresh)."""
+        detector = self.__dict__.get('_account_push_detector')
+        if detector is None:
+            from .account_push import AccountPushDetector
+            settings = self.logger.settings
+            detector = self._account_push_detector = AccountPushDetector(
+                settings.account_poll, settings.account_push_grace_seconds)
+        return detector
+
     def _account_query_due(self, observed, period):
-        """Poll the adapter for its account only when it does not push one itself. ``account_poll`` None (default)
-        decides automatically: an account state that appears within ``account_push_grace_seconds`` of start with no
-        query from us means the adapter pushes (official IB) and polling stays off; otherwise the interval doubles
-        (up to 15 minutes) while queries produce no new account state, and resets when one does. True/False override."""
-        configured = self.logger.settings.account_poll
-        if configured is False:
-            return False
-        if configured is None:
-            started = self.__dict__.setdefault('_monitor_poll_started_ns', observed)
-            if self.__dict__.get('_monitor_adapter_pushes'):
-                return False
-            if observed - started < self.logger.settings.account_push_grace_seconds * 10**9:
-                if self._account_marker() is not None:
-                    self._monitor_adapter_pushes = True
-                return False
-        marker = self._account_marker()
-        if self._monitor_last_query_marker is not None:
-            if marker == self._monitor_last_query_marker:
-                self._monitor_query_factor = min(self._monitor_query_factor * 2, max(1, 900 * 10**9 // period))
-            else:
-                self._monitor_query_factor = 1
-        self._monitor_last_query_marker = marker
-        return observed - (self._monitor_last_query_ns or 0) >= period * self._monitor_query_factor
+        """Poll the adapter for its account only when it does not push one itself (see ``AccountPushDetector``;
+        ``account_poll`` None = automatic, True/False force it)."""
+        return self._account_detector().due(observed, self._account_marker(), period)
 
     def _account_marker(self):
         from nautilus_trader.model import AccountId
@@ -358,7 +347,8 @@ class TradeLogStrategy(Strategy):
                 if (self._monitor_last_account_ns is None or observed - self._monitor_last_account_ns >= period):
                     if self._account_query_due(observed, period):
                         self._request_monitor_account()
-                        self._monitor_last_query_ns = observed
+                        if not getattr(getattr(self, '_account_refresh', None), 'active', False):
+                            self._account_detector().queried(observed, self._account_marker(), period)
                     self._monitor_last_account_ns = observed
                 # Atomic snapshot of the official cache; written only on change plus the 60 s heartbeat.
                 self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed)

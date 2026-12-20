@@ -377,7 +377,7 @@ class NautilusStore:
         from nautilus_trader.live import LiveNodeBuilder
         return LiveNodeBuilder.from_config('TradeLearn', self.config,
             data_factories=self.data_factories, exec_factories=self.exec_factories
-        ).with_logging(self.get_logging_config()).build()
+        ).with_logging(self.get_logging_config(directory=str(self.state_path / 'diagnostics'))).build()
 
     def _prepare_runtime(self, runtime):
         from tradelearn.core.strategy_events import ObserverSpec
@@ -422,7 +422,10 @@ class NautilusStore:
             from leafquant_monitor import MonitorSettings
             from leafquant_monitor.tradelearn import TradeLogConfig
             declared = getattr(self, '_monitor_declaration', None) or {}
+            polling = next((getattr(f, '_tradelearn_account_poll', None) for f in self.exec_factories.values()
+                            if getattr(f, '_tradelearn_account_poll', None) is not None), None)
             monitor = MonitorSettings(
+                account_poll=polling,
                 source=declared.get('source') or self.account_id.split('-', 1)[0],
                 strategy_id=declared.get('strategy_id') or str(self.strategy_config.strategy_id),
                 account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),

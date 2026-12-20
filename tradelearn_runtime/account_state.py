@@ -20,25 +20,44 @@ def _number(money):
     return float(money.as_decimal()) if hasattr(money, 'as_decimal') else float(money)
 
 
+class AccountUnavailable(ValueError):
+    """The account has no usable AccountState (none yet, or an empty/failed one); never a reason to stop the run."""
+
+
 class NativeAccountProvider:
-    """``account_provider='native'`` on the Store resolves to this callable (``provider(cache, portfolio)``)."""
+    """``account_provider='native'`` on the Store resolves to this callable (``provider(cache, portfolio)``).
+
+    An AccountState with no balances (the adapter's failed or rate-limited account query, e.g. IB error 322) is not
+    projected: the last valid projection is kept and returned marked ``stale``; with none yet the projection is
+    reported unavailable (cash/equity ``None``). Reading ``getcash`` then raises "unavailable" at the reader, the run
+    itself continues."""
 
     def __init__(self, account_id):
         self.account_id = str(account_id)
+        self.last_valid = None
 
     def __call__(self, cache, portfolio=None):
         from nautilus_trader.model import AccountId
         account = cache.account(AccountId(self.account_id))
-        if account is None:
-            raise ValueError('no native account in the cache yet; wait for the adapter AccountState')
-        return project_account_state(account)
+        try:
+            if account is None:
+                raise AccountUnavailable('no native account in the cache yet; wait for the adapter AccountState')
+            snapshot = project_account_state(account)
+        except AccountUnavailable:
+            if self.last_valid is not None:
+                return dict(self.last_valid, stale=True)
+            return dict(cash=None, equity=None, unavailable=True)
+        self.last_valid = snapshot
+        return snapshot
 
 
 def project_account_state(account):
     state = getattr(account, 'last_event', None)
     if state is None:
-        raise ValueError('native account has no AccountState yet')
+        raise AccountUnavailable('native account has no AccountState yet')
     balances = list(state.balances)
+    if not balances:
+        raise AccountUnavailable('AccountState carries no balances (failed or empty account query)')
     base = getattr(account, 'base_currency', None)
     if base is not None:
         chosen = [b for b in balances if b.total.currency == base]
@@ -47,7 +66,7 @@ def project_account_state(account):
     else:
         raise ValueError('account has several balances and no base currency; an explicit provider is required')
     if len(chosen) != 1:
-        raise ValueError('account has no single balance in its account currency')
+        raise AccountUnavailable('account has no single balance in its account currency')
     balance = chosen[0]
     currency = balance.total.currency
     margins = [m for m in getattr(state, 'margins', ()) or () if getattr(m, 'currency', currency) == currency]
