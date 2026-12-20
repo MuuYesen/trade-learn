@@ -130,6 +130,10 @@ class _Run:
 
 
 def _fill_detail(state, record, trade, client_order_id, instrument_id, realized, attempt):
+    done = state.__dict__.setdefault('details_done', set())
+    if trade in done:
+        return  # one detail per execution, whatever number of native fill revisions or replays carried it
+    done.add(trade)
     attempt(state, record, 'fill_detail', record['observed_ts_ns'],
             {'trade_id': trade, 'client_order_id': client_order_id, 'instrument_id': instrument_id, 'realized': realized},
             ts=record.get('source_ts_ns'))
@@ -169,17 +173,21 @@ def convert(lines, *, run_suffix):
             raise ValueError('convert() takes legacy-format records only')
     native = {(r['fields'].get('client_order_id'), r['kind']) for r in records if r['kind'] in NAUTILUS}
     native_trades = {r['fields'].get('trade_id') for r in records if r['kind'] == 'order_filled' and r['fields'].get('trade_id')}
+    revisions = {}
     realized = {}   # trade id -> ext.realized, from the legacy fill_fact (preferred) or native mt5_deal
     deals = {}
     for r in records:
         f = r.get('fields', {})
         if r['kind'] == 'fill_fact':
-            realized[f['fill_id']] = _realized_from_fill_fact(f)
+            if f['fill_id'] not in realized or f.get('rev', 0) >= revisions.get(f['fill_id'], 0):
+                realized[f['fill_id']] = _realized_from_fill_fact(f)  # the highest revision of the fill's fee/PnL wins
+                revisions[f['fill_id']] = f.get('rev', 0)
         elif r['kind'] == 'mt5_deal':
             deals[str(f['ticket'])] = f
     for ticket, f in deals.items():
         realized.setdefault(ticket, _realized_from_deal(f))
     fill_fact_trades = {r['fields']['fill_id'] for r in records if r['kind'] == 'fill_fact'}
+    synthesized = set()
     out, runs = [], {}
 
     def emit(state, kind, obs, payload, **kw):
@@ -390,8 +398,10 @@ def convert(lines, *, run_suffix):
             attempt(state, record, kind, obs, payload, ts=ts, mono=mono)
         elif kind in ('fill_fact', 'mt5_deal'):
             trade = f['fill_id'] if kind == 'fill_fact' else str(f['ticket'])
-            if trade in native_trades or (kind == 'mt5_deal' and trade in fill_fact_trades):
-                continue  # the same execution is already a native order_filled (or a fill_fact synthesized below)
+            if (trade in native_trades or (kind == 'mt5_deal' and trade in fill_fact_trades)
+                    or (record['run_id'], trade) in synthesized):
+                continue  # already a native order_filled, or one synthesized for this execution (revisions, replays)
+            synthesized.add((record['run_id'], trade))
             _synthesize_fill(state, record, kind, f, trade, realized.get(trade), attempt, run_facts[record['run_id']])
         else:
             carry(state, record)  # mt5_deal_coverage, account_flow_coverage, position_*, clock_calibration, instrument_status

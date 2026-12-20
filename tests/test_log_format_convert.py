@@ -132,3 +132,22 @@ def test_run_suffix_is_required_and_restricted():
             convert(_legacy("mt5")[:1], run_suffix=bad)
     with _pytest.raises(TypeError):
         convert(_legacy("mt5")[:1])
+
+
+def test_a_fill_without_a_native_event_is_synthesized_once_even_with_revisions_and_replays():
+    def fill_fact(rev, fee):
+        return json.dumps({"schema_version": 1, "source": "MT5", "strategy_id": "s", "account_id": "a", "run_id": "r",
+                           "record_id": f"r:{rev + 1}", "kind": "fill_fact", "source_ts_ns": 1_797_000_000_000_000_000,
+                           "observed_ts_ns": 1_797_000_000_000_000_100 + rev, "observed_mono_ns": 5 + rev,
+                           "fields": {"account_id": "a", "fill_id": "T9", "client_order_id": "C9", "venue_order_id": "V9",
+                                      "instrument": "BTCUSD.MT5", "side": "BUY", "qty": "0.01", "qty_unit": "BTC",
+                                      "price": "100.0", "quote_ccy": "USD", "event_ts_ns": 1_797_000_000_000_000_000,
+                                      "recorded_ns": 1_797_000_000_000_000_100, "rev": rev, "fee": fee,
+                                      "fee_ccy": "USD", "fee_gross_paid": fee, "fee_gross_rebate": "0",
+                                      "fee_status": "final", "pnl_status": "not_applicable",
+                                      "position_effect": "OPEN"}})
+    out = [json.loads(line) for line in convert([fill_fact(0, "0.10"), fill_fact(1, "0.12"), fill_fact(1, "0.12")],
+                                               run_suffix="d1")]
+    assert [r["kind"] for r in out].count("order_filled") == 1
+    details = [r for r in out if r["kind"] == "fill_detail"]
+    assert len(details) == 1 and details[0]["p"]["realized"]["fee_gross_paid"] == "0.12"
