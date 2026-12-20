@@ -339,7 +339,8 @@ class TradeLogger:
                 logging.getLogger(__name__).warning('local log retention check failed (%s)', type(error).__name__)
 
     # Kinds written as they are (non-null fields); the others are mapped by ``record`` below.
-    _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception'})
+    _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception',
+                               'instrument_status'})
 
     def record(self, kind, fields, *, source_ts_ns=None, observed_ts_ns=None, observed_mono_ns=None):
         """Single entry for facts the strategy layer observes; maps each onto the trading log format."""

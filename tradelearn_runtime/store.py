@@ -474,8 +474,8 @@ class NautilusStore:
         host._adapter_supports_groups = groups
         if monitor is not None:
             if self._monitor_error is not None:
-                host.logger.record('monitor_error', {'code': self._monitor_error,
-                                                    'remote_delivery': False})
+                host.logger.record('exception', {'operation': 'monitor_binding', 'exception_type': self._monitor_error,
+                                                 'remote_delivery': False})
             context = log_config.context
             context['run_id'] = host.logger.run_id
             context['environment'] = 'paper' if str(self.config.environment).lower() == 'sandbox' else 'live'
