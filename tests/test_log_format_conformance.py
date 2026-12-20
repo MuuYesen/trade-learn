@@ -11,7 +11,7 @@ def _lines():
 
 
 def test_a_wellformed_run_reports_the_gaps_it_really_has():
-    failures = check(_lines(), source="MT5", account_id="53177800")
+    failures = check(_lines(), source="MT5", account_id="99000001")
     # the converted five-minute window has orders whose intent/response lie outside it: reported, never ignored
     assert any("without an order_intent" in f or "no fill has" in f or "without an OrderAccepted" in f for f in failures)
     assert not any(f.startswith("line ") for f in failures)  # but every line is valid

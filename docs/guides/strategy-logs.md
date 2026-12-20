@@ -26,7 +26,7 @@ cerebro.run(monitor={...})           # 写本机日志，并按给定的受限�
 每行是一个 JSON 对象，没有版本字段，不重复身份（策略、账户、来源只在每个运行的 `run_start` 里写一次，并每小时重写）：
 
 ```json
-{"run":"ef5fadf4…","seq":28,"kind":"order_filled","obs":1797670136426690272,"ts":1797670136327000000,"mono":1460717319258100,"p":{"type":"OrderFilled","instrument_id":"BTCUSD.MT5","client_order_id":"M1797670136003707769118","trade_id":"1757187055","order_side":"SELL","last_qty":"0.01","last_px":"47098.99","currency":"USD","commission":"0.00 USD",…}}
+{"run":"ef5fadf4…","seq":28,"kind":"order_filled","obs":1797670136426690272,"ts":1797670136327000000,"mono":1460717319258100,"p":{"type":"OrderFilled","instrument_id":"BTCUSD.MT5","client_order_id":"M1797670136003707769118","trade_id":"9100000055","order_side":"SELL","last_qty":"0.01","last_px":"47098.99","currency":"USD","commission":"0.00 USD",…}}
 ```
 
 - `run`/`seq`：运行 ID 与运行内递增序号；`kind`：记录类型；`obs`：本进程观测时间（UTC 纳秒）；`ts`：事件自身时间；`mono`：单调时钟（只用于计算延迟）。
@@ -63,9 +63,9 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 成交延迟：417.127 ms
 费用：0.00 USD
 订单：M1797670136003707769118
-交易所订单：2183885153
-成交：1757187055
-持仓：2183885137
+交易所订单：9000000153
+成交：9100000055
+持仓：9000000137
 ```
 
 “决策/应答/成交延迟”由 `leafquant_monitor.log.timing` 按《指标与计算口径》的三项延迟（共用提交起点）直接从日志里的 `order_intent` 与订单事件时钟算出，本机和监控服务用的是同一份实现；时钟域未声明（转换自旧格式的数据）、缺应答事件、终点早于起点时显示 `NA（原因）`，不猜。旧格式（2026-12 之前）的行显示为 `[旧格式]`，不合规的行显示 `[不合规]` 和原因，不会被静默跳过。

@@ -27,7 +27,7 @@ if __name__ == "__main__":
     store = bt.stores.NautilusStore(config=MT5StoreConfig(
         market_data=MT5DataConfig(profile=market, token="YOUR_READ_ONLY_GATEWAY_TOKEN"),
         execution=MT5ExecutionConfig(
-            profile=execution, token="YOUR_EXECUTION_GATEWAY_TOKEN", margin_mode=2, magic=531778001,
+            profile=execution, token="YOUR_EXECUTION_GATEWAY_TOKEN", margin_mode=2, magic=990000011,
             currency="USD", intent_path=Path("/var/lib/tradelearn/mt5-intents.sqlite")),
         node_config=LiveNodeConfig(),  # 补上你的 trader id 与对账设置
         state_dir=Path("/var/lib/tradelearn/mt5"),

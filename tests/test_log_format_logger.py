@@ -138,7 +138,7 @@ def test_adapter_account_facts_become_positions_valuation_and_exposure_not_part_
              "account_ts_ns": 1_797_000_000_000_000_000, "positions_complete": True,
              "positions_ts_ns": 1_797_000_000_000_000_001, "positions_method": "open_price",
              "positions": [{"instrument": "BTCUSD.CTRADER", "side": "BUY", "qty": "0.010", "avg_price": "47122.56",
-                            "market_value": "471.22560", "position_id": "2183885137", "mark_price": "47118.14",
+                            "market_value": "471.22560", "position_id": "9000000137", "mark_price": "47118.14",
                             "valuation": {"method": "open_price", "ccy": "USD", "ts": 1_797_000_000_000_000_001}}]}
     cache = _cache(_account_state(facts=facts))
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
