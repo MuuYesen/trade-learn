@@ -1,5 +1,8 @@
 """Offline import boundary tests; exercise actual public facade; optional NA facade has an explicit isolated stub."""
 import importlib, sys, types, unittest
+# C extensions cannot be loaded twice in one process: load them before setUp snapshots sys.modules, or the
+# patch.dict restore would drop them and the next test would fail to re-import them.
+import numpy, pandas  # noqa: F401
 from pathlib import Path
 from unittest.mock import patch
 

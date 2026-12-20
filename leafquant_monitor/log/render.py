@@ -1,7 +1,8 @@
 """The only renderer of the trading log format (console, ``tradelearn logs``, Ledger log page share it).
 
 Presentation only: it never computes timing or economic values from raw clocks. Delay values come from the Monitor's
-verified lookup (``timing``), words match the notifications (决策延迟 / 确认延迟 / 成交延迟). Times are Tokyo time.
+verified lookup (``timing``), words match the notifications (决策延迟 / 确认延迟 / 成交延迟); without ``timing`` (a local
+view) the delay rows are not shown at all, with ``timing`` a missing value shows ``NA``. Times are Tokyo time.
 """
 from __future__ import annotations
 
@@ -84,9 +85,10 @@ def render_record(record: Record, *, timing: dict | None = None) -> Rendered:
         _take(rows, "价格", p, "last_px", "price")
         _take(rows, "类型", p, "order_type", translate=True)
         if kind == "order_filled":
-            rows.append("决策延迟：" + _ms((timing or {}).get("decision_ms")))
-            rows.append("确认延迟：" + _ms((timing or {}).get("confirmed_ms")))
-            rows.append("成交延迟：" + _ms((timing or {}).get("reported_ms")))
+            if timing is not None:  # delays come from the monitoring service; a local view without them shows no rows
+                rows.append("决策延迟：" + _ms(timing.get("decision_ms")))
+                rows.append("确认延迟：" + _ms(timing.get("confirmed_ms")))
+                rows.append("成交延迟：" + _ms(timing.get("reported_ms")))
             if p.get("commission"):
                 rows.append(f"费用：{p['commission']}")
             _take(rows, "流动性", p, "liquidity_side", translate=True)

@@ -127,6 +127,7 @@ EVENT_FIELDS = ('client_order_id', 'venue_order_id', 'trade_id', 'instrument_id'
 
 
 ACCOUNT_HEARTBEAT_NS = 60 * 1_000_000_000
+BUDGET_CHECK_EVERY = 256
 
 
 class TradeLogger:
@@ -165,6 +166,8 @@ class TradeLogger:
         self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
         self._last_snapshot = None   # (fingerprint, observed_ns) of the last written account_snapshot
+        self._budget_checks = 0
+        self._budget_warned = False
         self._pending_tl_entry = None  # TradeLearn decision entry of the order being submitted (set by TL observer)
         self._instruments = {}
         self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted)
@@ -302,7 +305,34 @@ class TradeLogger:
             self._error = ('storage: recorder disk limit exceeded'
                            if rejection_code == 'RECORDER_DISK_BUDGET_EXHAUSTED' else 'RuntimeError')
             raise
+        self._budget_checks += 1
+        if self._budget_checks % BUDGET_CHECK_EVERY == 1:
+            self._enforce_local_budget()
         return f'{self.run_id}:{self.writer.seq}'
+
+    def _enforce_local_budget(self):
+        """Local-only logs roll (oldest sealed segment first); with a sender nothing unconfirmed is deleted. Either way
+        the strategy is never stopped by a full log directory: the first time it is reached, one WARNING says so."""
+        from . import local_retention
+        try:
+            directory = Path(self.settings.state_dir) / 'segments'
+            budget = self.settings.max_disk_bytes
+            if local_retention.usage(directory) < local_retention.HIGH * budget:
+                return
+            if self.sender is None:
+                from .recovery import RecoveryIndex
+                index = RecoveryIndex.standard(self.settings)
+                removed, _ = local_retention.prune_oldest_sealed(directory, budget, preserve=index.preserve)
+                note = 'oldest sealed segments are removed' if removed else 'no sealed segment to remove yet'
+            else:
+                note = 'unconfirmed segments are kept; sending must catch up'
+            if not self._budget_warned:
+                self._budget_warned = True
+                logging.getLogger(__name__).warning('local strategy log is near its %d byte budget: %s', budget, note)
+        except Exception as error:  # retention is housekeeping and must never raise into trading
+            if not self._budget_warned:
+                self._budget_warned = True
+                logging.getLogger(__name__).warning('local log retention check failed (%s)', type(error).__name__)
 
     # Kinds written as they are (non-null fields); the others are mapped by ``record`` below.
     _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception'})
