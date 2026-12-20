@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from leafquant_monitor.log import Decoder
-from leafquant_monitor.log.convert import convert
+from leafquant_monitor.log.convert import convert, scan_executions
 
 DEMO = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo"
 
@@ -151,3 +151,52 @@ def test_a_fill_without_a_native_event_is_synthesized_once_even_with_revisions_a
     assert [r["kind"] for r in out].count("order_filled") == 1
     details = [r for r in out if r["kind"] == "fill_detail"]
     assert len(details) == 1 and details[0]["p"]["realized"]["fee_gross_paid"] == "0.12"
+
+
+# ------------------------------------------------------------------ one execution recorded in different files of a day (12-20 MT5 migration)
+def _fills(out):
+    """{trade_id: [seq, ...]} of the converted order_filled records."""
+    result = collections.defaultdict(list)
+    for line in out:
+        record = json.loads(line)
+        if record["kind"] == "order_filled":
+            result[record["p"].get("trade_id")].append(record["seq"])
+    return result
+
+
+def _split_at_the_fill_fact():
+    """The demo day cut so that the native order_filled of trade 9100000108 (line 58) is in the FIRST file and its legacy fill_fact
+    (line 65) in the SECOND - the way the sealed files of a real day split an execution (one order_filled each, differing content)."""
+    lines = _legacy("mt5")
+    return lines[:62], lines[62:]
+
+
+def test_an_execution_in_two_files_is_converted_twice_without_the_day_scan_and_once_with_it():
+    first, second = _split_at_the_fill_fact()
+    alone_first, alone_second = _fills(convert(first, run_suffix="a")), _fills(convert(second, run_suffix="b"))
+    assert "9100000108" in alone_first and "9100000108" in alone_second   # the defect: two order_filled for one execution
+    scans = [scan_executions(first), scan_executions(second)]
+    known = (scans[0][0] | scans[1][0], scans[0][1] | scans[1][1])
+    with_first, with_second = _fills(convert(first, run_suffix="a", known_executions=known)), _fills(convert(second, run_suffix="b", known_executions=known))
+    assert "9100000108" in with_first and "9100000108" not in with_second   # the native one stays, the fill_fact is dropped (no merge)
+    assert len(with_first["9100000108"]) == 1
+
+
+def test_a_fill_fact_without_any_native_order_filled_in_the_day_is_still_converted():
+    first, second = _split_at_the_fill_fact()
+    known = tuple(a | b for a, b in zip(scan_executions(first), scan_executions(second)))
+    alone = _fills(convert(first, run_suffix="a"))
+    with_day = _fills(convert(first, run_suffix="a", known_executions=known))
+    assert "9100000040" in alone and with_day["9100000040"] == alone["9100000040"]   # fill_fact only: converted as before, same seq
+
+
+def test_the_converted_day_has_no_two_order_filled_of_the_same_execution_and_known_executions_changes_nothing_else():
+    first, second = _split_at_the_fill_fact()
+    scans = [scan_executions(first), scan_executions(second)]
+    known = (scans[0][0] | scans[1][0], scans[0][1] | scans[1][1])
+    out = [convert(first, run_suffix="a", known_executions=known), convert(second, run_suffix="b", known_executions=known)]
+    all_fills = collections.Counter(t for part in out for t, seqs in _fills(part).items() for _ in seqs)
+    assert max(all_fills.values()) == 1
+    # one file of the day on its own (nothing recorded elsewhere) converts byte for byte like before
+    everything = _legacy("mt5")
+    assert convert(everything, run_suffix="d1", known_executions=scan_executions(everything)) == convert(everything, run_suffix="d1")

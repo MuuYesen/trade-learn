@@ -164,7 +164,16 @@ def _synthesize_fill(state, record, kind, f, trade, extra, attempt, facts):
         _fill_detail(state, record, trade, body['client_order_id'], body['instrument_id'], extra, attempt)
 
 
-def convert(lines, *, run_suffix):
+def scan_executions(lines):
+    """``(native_trades, fill_fact_trades)`` of one legacy file: the trade ids that have a native ``order_filled`` and the ids that have
+    a ``fill_fact``. A day is converted file by file, but one execution can be recorded in different files (a fill_fact in one, the
+    native order_filled in another); ``convert(..., known_executions=<union of the day's scans>)`` then converts each execution once."""
+    records = [json.loads(line) for line in lines if line.strip()]
+    native = {r['fields'].get('trade_id') for r in records if r['kind'] == 'order_filled' and r['fields'].get('trade_id')}
+    return native, {r['fields']['fill_id'] for r in records if r['kind'] == 'fill_fact'}
+
+
+def convert(lines, *, run_suffix, known_executions=None):
     if not isinstance(run_suffix, str) or re.fullmatch(r'[A-Za-z0-9._-]{1,64}', run_suffix) is None:
         raise ValueError('run_suffix (a segment id such as the day or the file id) is required')
     records = [json.loads(line) for line in lines if line.strip()]
@@ -173,6 +182,8 @@ def convert(lines, *, run_suffix):
             raise ValueError('convert() takes legacy-format records only')
     native = {(r['fields'].get('client_order_id'), r['kind']) for r in records if r['kind'] in NAUTILUS}
     native_trades = {r['fields'].get('trade_id') for r in records if r['kind'] == 'order_filled' and r['fields'].get('trade_id')}
+    if known_executions is not None:  # executions recorded in the other files of the same day: the native order_filled is authoritative
+        native_trades |= known_executions[0]
     revisions = {}
     realized = {}   # trade id -> ext.realized, from the legacy fill_fact (preferred) or native mt5_deal
     deals = {}
@@ -187,6 +198,8 @@ def convert(lines, *, run_suffix):
     for ticket, f in deals.items():
         realized.setdefault(ticket, _realized_from_deal(f))
     fill_fact_trades = {r['fields']['fill_id'] for r in records if r['kind'] == 'fill_fact'}
+    if known_executions is not None:
+        fill_fact_trades |= known_executions[1]
     synthesized = set()
     out, runs = [], {}
 
