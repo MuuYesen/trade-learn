@@ -76,3 +76,36 @@ def test_a_late_benchmark_and_its_final_revision_are_written_as_higher_revs(tmp_
     clock["now"] = utc(19, 21)
     obs.poll(clock["now"])
     assert len(out) == 3                                        # unchanged value: nothing more is written
+
+
+def _observer_in(tmp_path, out, clock, bench):
+    return SessionCloseObserver(
+        "XNYS", tmp_path, emit=lambda kind, payload, **kw: out.append(payload),
+        account_scalars=lambda: (dict(equity="100", ccy="USD"), ns(clock["now"])),
+        benchmark_close=lambda day: bench["value"], request_benchmark=lambda day: None, clock=lambda: clock["now"])
+
+
+def test_rev_continues_across_a_restart_and_is_never_outranked_by_an_older_run(tmp_path):
+    out, clock, bench = [], {"now": utc(18, 16)}, {"value": None}
+    first = _observer_in(tmp_path, out, clock, bench)
+    first.poll(clock["now"])                                     # run 1: rev 0 without benchmark
+    clock["now"] = utc(18, 40)
+    bench["value"] = dict(instrument_id="SPX.CBOE", close="7302.84", source="request_bars")
+    first.poll(clock["now"])                                     # run 1: rev 1
+    # the process restarts: a new observer on the same state directory
+    clock["now"] = utc(19, 0)
+    bench["value"] = dict(instrument_id="SPX.CBOE", close="7301.33", source="request_bars")
+    second = _observer_in(tmp_path, out, clock, bench)
+    second.poll(clock["now"])                                    # run 2 keeps refining: rev 2, not 0 or 1 again
+    assert [p.get("rev", 0) for p in out] == [0, 1, 2]
+    assert out[-1]["benchmark"]["close"] == "7301.33"
+
+
+def test_a_close_rewritten_after_a_crash_before_its_receipt_gets_a_higher_rev(tmp_path):
+    out, clock, bench = [], {"now": utc(18, 1)}, {"value": dict(instrument_id="SPX.CBOE", close="1", source="request_bars")}
+    first = _observer_in(tmp_path, out, clock, bench)
+    first.poll(clock["now"])
+    (tmp_path / "close-XNYS-2026-11-27.recorded").unlink()      # the receipt was lost with the crash
+    again = _observer_in(tmp_path, out, clock, bench)
+    again.poll(clock["now"])
+    assert [p.get("rev", 0) for p in out][:2] == [0, 1]
