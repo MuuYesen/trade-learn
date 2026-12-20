@@ -67,22 +67,23 @@ def _post(path, value, deadline):
         connection.close()
 
 
-def _sign(credentials, challenge):
+def _sign(credentials, challenge, deny=_deny):
+    """Sign the fixed STS GetCallerIdentity challenge; `deny` is raised for anything unexpected (shared with tradelearn.query)."""
     if (not isinstance(credentials,dict) or set(credentials)!={'access_key_id','secret_access_key'}
             or not re.fullmatch(r'AKIA[A-Z0-9]{16}',str(credentials.get('access_key_id','')))
             or any(not isinstance(v,str) or not v or len(v)>4096 or re.search(r'[\x00-\x20\x7f]',v) for v in credentials.values())):
-        _deny()
+        deny()
     if (not isinstance(challenge,dict) or set(challenge)!={'protocol','challenge_id','expires_in','method','url','body','region','headers'}
             or challenge['protocol']!='leafquant.sts.v1' or type(challenge['expires_in']) is not int or challenge['expires_in']!=60
             or not re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}',str(challenge['challenge_id']))
             or challenge['method']!='POST' or challenge['url']!='https://'+_STS_HOST+'/'
             or challenge['body']!=_STS_BODY or challenge['region']!='ap-southeast-1'):
-        _deny()
+        deny()
     headers=challenge['headers']
     if (not isinstance(headers,dict) or set(headers)!={'host','content-type','x-leafquant-context'}
             or headers['host']!=_STS_HOST or headers['content-type']!='application/x-www-form-urlencoded; charset=utf-8'
             or not re.fullmatch(r'[a-f0-9]{64}',str(headers['x-leafquant-context']))):
-        _deny()
+        deny()
     date=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     headers={**headers,'x-amz-date':date}
     names=';'.join(sorted(headers))
