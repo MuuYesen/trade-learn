@@ -1,26 +1,23 @@
 """Exact (type-preserving) trade statistics from realised PnL values or their composed totals.
 
 Unlike :mod:`tradelearn.metrics.trade`, which works on float pandas series, these functions keep
-``Decimal``
-inputs as ``Decimal`` so committed accounting values never change type or lose digits; floats and
-ints stay
-floats. Standard library only. An undefined ratio (empty group, zero denominator) is ``None``,
-never zero.
+``Decimal`` inputs as ``Decimal`` so committed accounting values never change type or lose digits;
+floats and ints stay floats. Standard library only. An undefined ratio (empty group, zero
+denominator) is ``None``, never zero.
 """
 
 from decimal import Decimal
 
 
 def _finite(value):
-    if isinstance(value, bool) or value is None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         raise ValueError("PnL values must be finite numbers")
-    try:
-        if value != value or value in (float("inf"), float("-inf")):
-            raise ValueError("PnL values must be finite numbers")
-        if isinstance(value, Decimal) and not value.is_finite():
-            raise ValueError("PnL values must be finite numbers")
-    except TypeError:
-        raise ValueError("PnL values must be finite numbers") from None
+    if isinstance(value, Decimal):
+        finite = value.is_finite()  # also covers quiet and signalling NaN without comparing them
+    else:
+        finite = isinstance(value, int) or value - value == 0  # inf and nan give nan here
+    if not finite:
+        raise ValueError("PnL values must be finite numbers")
     return value
 
 
@@ -80,6 +77,8 @@ def quantile_exact(values, q):
         return None
     if len(ordered) == 1:
         return ordered[0]
+    if isinstance(ordered[0], Decimal):
+        q = Decimal(str(q))  # a float fraction cannot multiply a Decimal
     position = (len(ordered) - 1) * q
     low = int(position)
     if low + 1 >= len(ordered):

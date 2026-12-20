@@ -66,7 +66,9 @@ def test_real_recorder_to_mock_queue_requires_complete_receipt_before_gc(tmp_pat
     fact=logger.record('lifecycle',{'state':'started'})
     logger.close()
     raw=next((tmp_path/'segments').glob('*.log'));original=raw.read_bytes()
-    assert json.loads(original)==fact
+    records=[json.loads(line) for line in original.decode().splitlines()]
+    assert [r['kind'] for r in records]==['run_start','lifecycle'] and records[1]['p']['state']=='started'
+    assert fact==f"{records[1]['run']}:{records[1]['seq']}"
     queue=Queue();receipts=Receipts();sender=SegmentSender(settings,queue,'queue',receipt_client=receipts)
     try:
         sender.send_once()
@@ -178,7 +180,7 @@ def test_native_publisher_can_replace_sidecar_while_python_reader_pins_old_inode
         assert current['publication_sequence']>old['publication_sequence']
         assert current['published_length']>old['published_length']
         state=json.loads(logger.recorder.status())
-        assert state['durable']==2 and state['error'] is None
+        assert state['durable']==3 and state['error'] is None  # run_start, first, second
     finally:
         if fd is not None:os.close(fd)
         logger.close()
