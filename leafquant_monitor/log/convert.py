@@ -164,13 +164,45 @@ def _synthesize_fill(state, record, kind, f, trade, extra, attempt, facts):
         _fill_detail(state, record, trade, body['client_order_id'], body['instrument_id'], extra, attempt)
 
 
+def _realized_map(records):
+    """``(realized, revisions)``: trade id -> the realized of its fill_detail, from the legacy fill_fact (the highest revision of the fill's fee/PnL wins,
+    preferred) or the native mt5_deal; ``revisions`` holds the revision of the fill_fact behind each entry (a deal-only entry has none)."""
+    revisions, realized, deals = {}, {}, {}
+    for r in records:
+        f = r.get('fields', {})
+        if r['kind'] == 'fill_fact':
+            if f['fill_id'] not in realized or f.get('rev', 0) >= revisions.get(f['fill_id'], 0):
+                realized[f['fill_id']] = _realized_from_fill_fact(f)
+                revisions[f['fill_id']] = f.get('rev', 0)
+        elif r['kind'] == 'mt5_deal':
+            deals[str(f['ticket'])] = f
+    for ticket, f in deals.items():
+        realized.setdefault(ticket, _realized_from_deal(f))
+    return realized, revisions
+
+
 def scan_executions(lines):
-    """``(native_trades, fill_fact_trades)`` of one legacy file: the trade ids that have a native ``order_filled`` and the ids that have
-    a ``fill_fact``. A day is converted file by file, but one execution can be recorded in different files (a fill_fact in one, the
-    native order_filled in another); ``convert(..., known_executions=<union of the day's scans>)`` then converts each execution once."""
+    """``(native_trades, fill_fact_trades, realized)`` of one legacy file: the trade ids that have a native ``order_filled``, the ids that
+    have a ``fill_fact`` and ``{trade id: (revision, realized)}`` (revision -1: from a mt5_deal only). A day is converted file by
+    file, but one execution can be recorded in different files (a fill_fact in one, the native order_filled in another);
+    ``convert(..., known_executions=<merge_executions of the day's scans>)`` then converts each execution once and the native
+    order_filled gets the fee/PnL of its fill_fact wherever that was recorded."""
     records = [json.loads(line) for line in lines if line.strip()]
     native = {r['fields'].get('trade_id') for r in records if r['kind'] == 'order_filled' and r['fields'].get('trade_id')}
-    return native, {r['fields']['fill_id'] for r in records if r['kind'] == 'fill_fact'}
+    realized, revisions = _realized_map(records)
+    return native, {r['fields']['fill_id'] for r in records if r['kind'] == 'fill_fact'}, \
+        {trade: (revisions.get(trade, -1), value) for trade, value in realized.items()}
+
+
+def merge_executions(known, scan):
+    """Fold one file's ``scan_executions`` into the day's (``known`` may be None); the highest fill_fact revision of a trade wins."""
+    if known is None:
+        return scan[0], scan[1], dict(scan[2])
+    merged = dict(known[2])
+    for trade, (revision, value) in scan[2].items():
+        if trade not in merged or revision > merged[trade][0]:
+            merged[trade] = (revision, value)
+    return known[0] | scan[0], known[1] | scan[1], merged
 
 
 def convert(lines, *, run_suffix, known_executions=None):
@@ -184,19 +216,12 @@ def convert(lines, *, run_suffix, known_executions=None):
     native_trades = {r['fields'].get('trade_id') for r in records if r['kind'] == 'order_filled' and r['fields'].get('trade_id')}
     if known_executions is not None:  # executions recorded in the other files of the same day: the native order_filled is authoritative
         native_trades |= known_executions[0]
-    revisions = {}
-    realized = {}   # trade id -> ext.realized, from the legacy fill_fact (preferred) or native mt5_deal
-    deals = {}
-    for r in records:
-        f = r.get('fields', {})
-        if r['kind'] == 'fill_fact':
-            if f['fill_id'] not in realized or f.get('rev', 0) >= revisions.get(f['fill_id'], 0):
-                realized[f['fill_id']] = _realized_from_fill_fact(f)  # the highest revision of the fill's fee/PnL wins
-                revisions[f['fill_id']] = f.get('rev', 0)
-        elif r['kind'] == 'mt5_deal':
-            deals[str(f['ticket'])] = f
-    for ticket, f in deals.items():
-        realized.setdefault(ticket, _realized_from_deal(f))
+    realized, revisions = _realized_map(records)   # trade id -> ext.realized, from the legacy fill_fact (preferred) or native mt5_deal
+    if known_executions is not None:   # the fee/PnL of a fill_fact recorded in another file of the day
+        for trade, (revision, value) in known_executions[2].items():
+            if trade not in realized or (revision > revisions.get(trade, -1)):
+                realized[trade] = value
+                revisions[trade] = revision
     fill_fact_trades = {r['fields']['fill_id'] for r in records if r['kind'] == 'fill_fact'}
     if known_executions is not None:
         fill_fact_trades |= known_executions[1]

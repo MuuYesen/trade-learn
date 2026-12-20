@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from leafquant_monitor.log import Decoder
-from leafquant_monitor.log.convert import convert, scan_executions
+from leafquant_monitor.log.convert import convert, merge_executions, scan_executions
 
 DEMO = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo"
 
@@ -175,8 +175,7 @@ def test_an_execution_in_two_files_is_converted_twice_without_the_day_scan_and_o
     first, second = _split_at_the_fill_fact()
     alone_first, alone_second = _fills(convert(first, run_suffix="a")), _fills(convert(second, run_suffix="b"))
     assert "9100000108" in alone_first and "9100000108" in alone_second   # the defect: two order_filled for one execution
-    scans = [scan_executions(first), scan_executions(second)]
-    known = (scans[0][0] | scans[1][0], scans[0][1] | scans[1][1])
+    known = merge_executions(merge_executions(None, scan_executions(first)), scan_executions(second))
     with_first, with_second = _fills(convert(first, run_suffix="a", known_executions=known)), _fills(convert(second, run_suffix="b", known_executions=known))
     assert "9100000108" in with_first and "9100000108" not in with_second   # the native one stays, the fill_fact is dropped (no merge)
     assert len(with_first["9100000108"]) == 1
@@ -184,7 +183,7 @@ def test_an_execution_in_two_files_is_converted_twice_without_the_day_scan_and_o
 
 def test_a_fill_fact_without_any_native_order_filled_in_the_day_is_still_converted():
     first, second = _split_at_the_fill_fact()
-    known = tuple(a | b for a, b in zip(scan_executions(first), scan_executions(second)))
+    known = merge_executions(merge_executions(None, scan_executions(first)), scan_executions(second))
     alone = _fills(convert(first, run_suffix="a"))
     with_day = _fills(convert(first, run_suffix="a", known_executions=known))
     assert "9100000040" in alone and with_day["9100000040"] == alone["9100000040"]   # fill_fact only: converted as before, same seq
@@ -192,11 +191,52 @@ def test_a_fill_fact_without_any_native_order_filled_in_the_day_is_still_convert
 
 def test_the_converted_day_has_no_two_order_filled_of_the_same_execution_and_known_executions_changes_nothing_else():
     first, second = _split_at_the_fill_fact()
-    scans = [scan_executions(first), scan_executions(second)]
-    known = (scans[0][0] | scans[1][0], scans[0][1] | scans[1][1])
+    known = merge_executions(merge_executions(None, scan_executions(first)), scan_executions(second))
     out = [convert(first, run_suffix="a", known_executions=known), convert(second, run_suffix="b", known_executions=known)]
     all_fills = collections.Counter(t for part in out for t, seqs in _fills(part).items() for _ in seqs)
     assert max(all_fills.values()) == 1
     # one file of the day on its own (nothing recorded elsewhere) converts byte for byte like before
     everything = _legacy("mt5")
     assert convert(everything, run_suffix="d1", known_executions=scan_executions(everything)) == convert(everything, run_suffix="d1")
+
+
+def _details(out):
+    """{trade_id: [realized, ...]} of the converted fill_detail records."""
+    result = collections.defaultdict(list)
+    for line in out:
+        record = json.loads(line)
+        if record["kind"] == "fill_detail":
+            result[record["p"]["trade_id"]].append(record["p"]["realized"])
+    return result
+
+
+def test_fee_and_pnl_of_a_dropped_fill_fact_are_kept_as_one_fill_detail_wherever_the_files_split():
+    """Trade 9100000108 has a native order_filled (line 58) and a fill_fact (line 65). The realized fee/PnL of the fill_fact lives in
+    the trade's fill_detail (never in ext.realized), once per trade_id, in the same file, across files and in either order."""
+    lines = _legacy("mt5")
+    whole = _details(convert(lines, run_suffix="d1"))
+    assert len(whole["9100000108"]) == 1 and whole["9100000108"][0]            # the reference: same file
+    for cut in (62, 60, 66):                    # fill_fact after / before the native order_filled, and around them
+        first, second = lines[:cut], lines[cut:]
+        known = merge_executions(merge_executions(None, scan_executions(first)), scan_executions(second))
+        out = convert(first, run_suffix="a", known_executions=known) + convert(second, run_suffix="b", known_executions=known)
+        details = _details(out)
+        assert details["9100000108"] == whole["9100000108"], cut                # fee and pnl not lost, not changed
+        assert all(len(v) == 1 for v in details.values()), cut                  # one fill_detail per trade_id
+        assert all("realized" not in json.loads(line).get("ext", {}) for line in out)
+        assert set(details) == set(whole)
+
+
+def test_a_fill_fact_without_any_native_order_filled_keeps_its_fill_detail():
+    lines = _legacy("mt5")
+    without_native = [l for l in lines if not (json.loads(l)["kind"] == "order_filled" and json.loads(l)["fields"].get("trade_id") == "9100000108")]
+    known = merge_executions(None, scan_executions(without_native))
+    out = convert(without_native, run_suffix="a", known_executions=known)
+    assert len(_details(out)["9100000108"]) == 1 and _fills(out)["9100000108"]          # synthesized fill + its detail
+
+
+def test_merge_executions_keeps_the_highest_revision_of_a_trade():
+    low = ({"T"}, {"T"}, {"T": (0, {"fee": "1"})})
+    high = (set(), {"T"}, {"T": (3, {"fee": "2"})})
+    assert merge_executions(merge_executions(None, low), high)[2]["T"] == (3, {"fee": "2"})
+    assert merge_executions(merge_executions(None, high), low)[2]["T"] == (3, {"fee": "2"})
