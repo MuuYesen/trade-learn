@@ -538,6 +538,35 @@
       },
       "extra": "allow",
       "doc": "品种交易状态变化（Nautilus InstrumentStatus 的 action/is_trading 等）；每次变化写一条，策略业务代码不需要参与"
+    },
+    "rebalance_batch": {
+      "required": {
+        "batch_id": "str",
+        "phase": "str"
+      },
+      "optional": {
+        "reason": "str",
+        "targets_count": "int",
+        "orders": "list",
+        "outcome_id": "str",
+        "status": "str"
+      },
+      "enum": {
+        "phase": [
+          "started",
+          "selling",
+          "buying",
+          "completed",
+          "aborted"
+        ],
+        "status": [
+          "succeeded",
+          "partial",
+          "failed"
+        ]
+      },
+      "extra": "allow",
+      "doc": "调仓类策略的批次事实（任何策略通用）。同一 batch_id 依次 started→selling→buying→completed|aborted（先卖后买；只买/只卖的批次可省略对应阶段）；completed/aborted 是终态，必须带 outcome_id 与 status（succeeded|partial|failed），aborted 的失败原因写 reason；orders 为该阶段发出的 client_order_id，可与 order_intent 联结；targets_count 在 started 时给出目标数量。读方映射旧事实：started→rebalance_started，selling/buying→rebalance_phase(sell/buy)，completed/aborted→terminal(outcome_id,status)。"
     }
   },
   "ext_keys": {

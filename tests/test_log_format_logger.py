@@ -221,3 +221,23 @@ def test_market_health_is_written_on_change_plus_a_60s_heartbeat():
     fake._monitor_expected_market["A.X"] = (False, True)  # session flips: written at once
     S._market_summary(fake, 200 * second)
     assert len(rows) >= 2 and rows[-1]["session_active"] is False
+
+
+def test_rebalance_batch_records_decode_render_and_terminals_need_outcome(tmp_path):
+    from leafquant_monitor.log import InvalidRecord, render_record
+    logger, recorder = _logger(tmp_path)
+    logger.log_rebalance("B1", "started", targets_count=3, reason="signal")
+    logger.log_rebalance("B1", "selling", orders=["C-1", "C-2"])
+    logger.log_rebalance("B1", "completed", outcome_id="O-1", status="partial")
+    decoder = Decoder()
+    records = [decoder.feed(line) for line in recorder.lines]
+    batch = [r for r in records if r.kind == "rebalance_batch"]
+    assert [r.payload["phase"] for r in batch] == ["started", "selling", "completed"]
+    assert batch[1].payload["orders"] == ["C-1", "C-2"] and batch[2].payload["status"] == "partial"
+    assert render_record(batch[0]).text.startswith("【调仓批次】")
+    with pytest.raises(InvalidRecord, match="outcome_id"):
+        logger.log_rebalance("B2", "aborted", status="failed", reason="gateway down")
+        decoder.feed(recorder.lines[-1])
+    with pytest.raises(InvalidRecord, match="phase"):
+        logger.log_rebalance("B3", "paused")
+        decoder.feed(recorder.lines[-1])

@@ -164,6 +164,9 @@ class NautilusStore:
             strategy_config = StrategyConfig(strategy_id=StrategyId('TL-001'))
         if not isinstance(strategy_config, StrategyConfig):
             raise TypeError('official StrategyConfig required')
+        if account_provider == 'native':
+            from .account_state import NativeAccountProvider
+            account_provider = NativeAccountProvider(account_id)
         if account_provider is not None and not callable(account_provider):
             raise TypeError('account_provider must be callable')
         self.config = config
@@ -308,6 +311,19 @@ class NautilusStore:
         self._feeds.append(feed)
         return feed
 
+    def subscribe_quotes(self, instrument_id):
+        """Also subscribe QuoteTick for an instrument; read it with ``broker.getquote(data_or_instrument_id)``.
+        Pricing logic stays in the strategy; this only makes bid/ask available."""
+        from nautilus_trader.model import InstrumentId
+        if self._used:
+            raise RuntimeError('cannot add subscriptions after Store start')
+        if isinstance(instrument_id, str):
+            instrument_id = InstrumentId.from_str(instrument_id)
+        quotes = self.__dict__.setdefault('_quote_instruments', [])
+        if instrument_id not in quotes:
+            quotes.append(instrument_id)
+        return instrument_id
+
     def get_notifications(self):
         result = []
         while self._notifications:
@@ -402,9 +418,11 @@ class NautilusStore:
                 raise ValueError('Store owns monitoring context; custom monitor_config is unsupported')
             from leafquant_monitor import MonitorSettings
             from leafquant_monitor.tradelearn import TradeLogConfig
+            declared = getattr(self, '_monitor_declaration', None) or {}
             monitor = MonitorSettings(
-                source=self.account_id.split('-', 1)[0], strategy_id=str(self.strategy_config.strategy_id),
-                account_id=self.account_id, state_dir=str(self.state_path / 'logs'),
+                source=declared.get('source') or self.account_id.split('-', 1)[0],
+                strategy_id=declared.get('strategy_id') or str(self.strategy_config.strategy_id),
+                account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
                 framework_strategy_id=str(self.strategy_config.strategy_id), framework_account_id=self.account_id)
             if self._remote_monitor is not None:
                 from leafquant_monitor.bootstrap import MonitorBindingUnavailable
@@ -465,6 +483,14 @@ class NautilusStore:
                      '_timeframe':data._timeframe,'_compression':data._compression}
             for symbol,data in bindings}
         host._feed_names = {symbol:data._name for symbol,data in bindings}
+        host._quote_instruments = tuple(getattr(self, '_quote_instruments', ()))
+        declared = getattr(self, '_monitor_declaration', None) or {}
+        if monitor is not None:
+            # Exchange calendar / benchmark are declared once on run(monitor=...), not by strategy class attributes.
+            if declared.get('calendar'):
+                host.monitor_calendar = declared['calendar']
+            if declared.get('benchmark'):
+                host.monitor_benchmark_instrument = declared['benchmark']
         host._source_bar_types = {symbol:data.bar_type for symbol,data in bindings}
         # Static factory capability is assembly metadata, never Store event forwarding.
         factory = next(iter(self.exec_factories.values()))
@@ -484,6 +510,12 @@ class NautilusStore:
     def _run_cerebro(self, engine, run_kwargs):
         run_kwargs = dict(run_kwargs)
         remote = run_kwargs.pop('monitor', None)
+        if isinstance(remote, dict):
+            # Declarations ride beside the connection options: registered identity (as Sentinel registered it)
+            # and the session-close calendar/benchmark. Only the remaining keys are connection options.
+            names = ('source', 'strategy_id', 'account_id', 'calendar', 'benchmark')
+            self._monitor_declaration = {k: remote[k] for k in names if k in remote}
+            remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
         try:
             asyncio.get_running_loop()

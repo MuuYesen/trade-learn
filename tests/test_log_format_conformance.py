@@ -34,3 +34,18 @@ def test_intent_must_precede_the_first_order_event():
     intent["seq"] = max(r["seq"] for r in rows) + 1
     swapped = [json.dumps(r) for r in rows if r is not intent] + [json.dumps(intent)]
     assert any("written after its first event" in f for f in check(swapped, require_account=False, require_delays=False))
+
+
+def test_a_rebalance_batch_phase_after_its_terminal_is_flagged():
+    from leafquant_monitor.log.conformance import check
+    import json
+    from pathlib import Path
+    lines = (Path(__file__).resolve().parents[1] / "leafquant_monitor/log/samples/standard.jsonl").read_text().splitlines()
+    first = json.loads(lines[0])
+    def row(seq, phase, **extra):
+        return json.dumps(dict(run=first["run"], seq=seq, kind="rebalance_batch", obs=first["obs"] + seq,
+                               mono=seq, p=dict(batch_id="B", phase=phase, **extra)))
+    batch = [row(900 + i, ph, **ex) for i, (ph, ex) in enumerate(
+        [("started", {}), ("completed", dict(outcome_id="O", status="succeeded")), ("buying", {})])]
+    failures = check([lines[0], *batch], require_account=False, require_delays=False)
+    assert any("after its terminal phase" in f for f in failures)

@@ -73,3 +73,33 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 ## 示例
 
 `examples/live/` 下有 cTrader、MT5（tl-store）、IBKR（官方 IB 适配器）三个示例。示例不写死版本号：安装用 `pip install "trade-learn[nautilus,tl-store]"`，实际版本以 `pip show trade-learn tl-store` 为准。
+
+## 通过 Store 声明身份、收盘日历与基准
+
+`Cerebro.run(monitor={...})` 除连接参数外接受登记声明，不需要子类属性：
+
+| 键 | 含义 |
+|---|---|
+| `source` / `strategy_id` / `account_id` | 登记身份（以 Sentinel 登记为准）；缺省才取 Store 账户与策略 ID。`run_start.source` 用它，不再取 venue/client 键 |
+| `calendar` | 交易所日历（如 `XNYS`），用于收盘观察与 `session_close` |
+| `benchmark` | 基准品种 ID，收盘时经标准日线请求取得 |
+
+只写声明、不写 `endpoint`/`credentials` 时仅在本地记录。
+
+## 账户读取与报价（任何适配器通用）
+
+- `NautilusStore(..., account_provider='native')`：用适配器发布的 Nautilus `AccountState` 作标准投影。币种取账户 `base_currency`（多币种且无基础币种时报错，不猜）；`equity`=该币种 `total`，`cash`=`free`，`margin_init`/`margin_maint`=已报告保证金之和；不从持仓或报价推算。
+- `broker.account_clock`：最近一次 `AccountState` 的 `{ts_event, ts_init}`（无则 `None`），用于判断“卖出成交后账户是否已更新”；`broker.getaccount()` 返回完整快照副本。
+- `store.subscribe_quotes(instrument_id)` + `broker.getquote(data或品种)`：订阅买卖盘报价并读取最近一笔 `{bid, ask, mid, ts_event, ts_init}`（首笔前为 `None`）。只提供数据，定价口径仍由策略决定。
+
+## 调仓批次 `rebalance_batch`
+
+调仓类策略在批次的每个阶段调用 `self.log_rebalance(batch_id, phase, ...)`（回测与未开监控时为空操作）：
+
+| `phase` | 含义 | 附带字段 |
+|---|---|---|
+| `started` | 批次开始 | `targets_count`、`reason` |
+| `selling` / `buying` | 卖出 / 买入阶段 | `orders`（该阶段发出的 client_order_id） |
+| `completed` / `aborted` | 终态 | **必须**带 `outcome_id` 与 `status`（`succeeded`/`partial`/`failed`）；`aborted` 的原因写 `reason` |
+
+`aborted` 就是失败终态（不写 `status=succeeded`）。终态之后同一 `batch_id` 不再写阶段，一致性检查会标出。读方映射：`started`→调仓开始，`selling`→`sell`、`buying`→`buy` 阶段，`completed`/`aborted`→终态（`outcome_id`、`status`）。

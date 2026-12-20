@@ -24,14 +24,14 @@ NAMES = {
     "order_rejected": "订单被拒", "order_canceled": "订单撤销", "order_expired": "订单过期",
     "order_updated": "订单修改", "order_filled": "订单成交", "order_notify": "订单通知",
     "account_snapshot": "账户快照", "session_close": "收盘记录", "heartbeat": "心跳", "market_health": "行情健康",
-    "risk_check": "风控检查", "signal": "信号", "calculation": "计算", "exception": "异常", "lifecycle": "运行状态",
+    "risk_check": "风控检查", "signal": "信号", "calculation": "计算", "exception": "异常", "lifecycle": "运行状态", "rebalance_batch": "调仓批次",
     "ext": "扩展信息", "broker_daily": "券商日结", "fill_detail": "成交明细", "order_margin": "开仓保证金估计",
 }
 ENUMS = {"BUY": "买入", "SELL": "卖出", "MARKET": "市价", "LIMIT": "限价", "STOP_MARKET": "止损市价",
          "STOP_LIMIT": "止损限价", "TAKER": "吃单", "MAKER": "挂单", "LONG": "多", "SHORT": "空", "FLAT": "空仓"}
 TRADE_KINDS = {"order_intent", "order_initialized", "order_submitted", "order_accepted", "order_filled",
                "order_canceled", "order_expired", "order_updated", "order_rejected", "order_denied", "signal",
-               "risk_check", "session_close", "lifecycle", "run_start"}
+               "risk_check", "session_close", "lifecycle", "run_start", "rebalance_batch"}
 ERROR_KINDS = {"exception", "order_rejected", "order_denied"}
 
 

@@ -344,7 +344,7 @@ class TradeLogger:
 
     # Kinds written as they are (non-null fields); the others are mapped by ``record`` below.
     _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception',
-                               'instrument_status'})
+                               'instrument_status', 'rebalance_batch'})
 
     def record(self, kind, fields, *, source_ts_ns=None, observed_ts_ns=None, observed_mono_ns=None):
         """Single entry for facts the strategy layer observes; maps each onto the trading log format."""
@@ -389,6 +389,15 @@ class TradeLogger:
         flatten are ordinary Nautilus orders and leave their own intent/event/fill_detail records."""
         payload = dict(phase=phase, state=state, reason=reason)
         return self._emit('lifecycle', payload, observed_ts_ns=observed_ts_ns)
+
+    def log_rebalance(self, batch_id, phase, *, reason=None, targets_count=None, orders=None, outcome_id=None,
+                      status=None, observed_ts_ns=None):
+        """One rebalance-batch fact (any rebalancing strategy): phase started|selling|buying|completed|aborted. The
+        terminal phases need ``outcome_id`` and ``status`` (succeeded|partial|failed); ``orders`` are the
+        client_order_ids sent in this phase."""
+        payload = dict(batch_id=str(batch_id), phase=phase, reason=reason, targets_count=targets_count,
+                       orders=None if orders is None else [str(o) for o in orders], outcome_id=outcome_id, status=status)
+        return self._emit('rebalance_batch', payload, observed_ts_ns=observed_ts_ns)
 
     def take_tl_entry(self):
         """The TradeLearn decision entry of the order now being submitted (once), or None for SDK-origin orders."""

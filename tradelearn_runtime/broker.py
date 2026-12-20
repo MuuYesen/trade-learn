@@ -561,6 +561,34 @@ class NautilusBroker:
             raise ValueError(f'account {name} unavailable')
         return float(value)
 
+    def log_rebalance(self, batch_id, phase, **facts):
+        """Write a ``rebalance_batch`` record through the host's trading logger (no-op without monitoring)."""
+        logger = getattr(self.gateway, 'logger', None)
+        if logger is not None:
+            logger.log_rebalance(batch_id, phase, **facts)
+
+    def getquote(self, data):
+        """Latest bid/ask/mid of a quote-subscribed instrument (``Store.subscribe_quotes``); None before the first."""
+        self._check_thread()
+        key = getattr(data, '_symbol', None) or getattr(data, '_name', None) or data
+        return self.gateway.native_quote(key)
+
+    def get_account_clock(self):
+        """``{'ts_event','ts_init'}`` of the latest AccountState (None if the account source has no clock), so a
+        strategy can tell the account was updated after an execution."""
+        self._check_thread()
+        values = self._account_values()
+        if 'account_ts_init' not in values:
+            return None
+        return {'ts_event': values.get('account_ts_event'), 'ts_init': values['account_ts_init']}
+
+    account_clock = property(get_account_clock)
+
+    def getaccount(self):
+        """The full authoritative account snapshot (cash, equity, margins, clock) as a plain dict copy."""
+        self._check_thread()
+        return dict(self._account_values())
+
     def getcash(self): return self._money('cash')
     get_cash=getcash
     def getvalue(self, datas=None, mkt=False, lever=False):

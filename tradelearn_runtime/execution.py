@@ -366,6 +366,7 @@ class _RuntimeBridge:
         self._account_refresh.start()
         for symbol,mode in self._feeds.items():
             if mode=='tick':self.subscribe_quotes(self._instrument_ids[symbol])
+        for instrument_id in getattr(self,'_quote_instruments',()):self.subscribe_quotes(instrument_id)
         for bar_type in self._subscriptions:self.subscribe_bars(bar_type)
         for instrument_id in dict.fromkeys(self._instrument_ids.values()):
             # Status is optional venue knowledge: an adapter without it must not stop the strategy.
@@ -416,7 +417,23 @@ class _RuntimeBridge:
             if iid==bound:return symbol
         raise ValueError('unbound instrument event')
 
+    def native_quote(self,instrument_id):
+        """Latest cached QuoteTick as bid/ask/mid (None before the first quote); read-only, owner thread."""
+        from decimal import Decimal
+        if isinstance(instrument_id,str) and instrument_id in self._instrument_ids:
+            instrument_id=self._instrument_ids[instrument_id]
+        elif isinstance(instrument_id,str):
+            from nautilus_trader.model import InstrumentId
+            instrument_id=InstrumentId.from_str(instrument_id)
+        tick=_RuntimeBridge._read_cache(self).quote(instrument_id)
+        if tick is None:return None
+        bid,ask=Decimal(str(tick.bid_price)),Decimal(str(tick.ask_price))
+        return dict(bid=float(bid),ask=float(ask),mid=float((bid+ask)/2),ts_event=int(tick.ts_event),ts_init=int(tick.ts_init))
+
     def on_strategy_quote(self,quote):
+        symbol=next((s for s,bound in self._instrument_ids.items() if bound==quote.instrument_id),None)
+        if symbol is None or self._feeds.get(symbol)!='tick':
+            return  # Quote-only subscription: the native cache already holds it for native_quote().
         try:
             self.frontend.step_market(self._symbol(quote.instrument_id),quote,kind='tick')
         finally:
