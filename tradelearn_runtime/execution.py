@@ -417,6 +417,24 @@ class _RuntimeBridge:
             if iid==bound:return symbol
         raise ValueError('unbound instrument event')
 
+    def native_now_ns(self):
+        """The native clock's current UTC ns (the domain of order events and quote ts_init)."""
+        clock=getattr(self,'_callback_clock',None)
+        return int((clock if clock is not None else self.clock).timestamp_ns())
+
+    def native_positions(self,symbol,owned_only=True):
+        """Open native positions of the instrument as ``[(position_id, 'LONG'|'SHORT', Decimal quantity)]``.
+        ``owned_only`` keeps this strategy's own positions of this account; False lists every account position of
+        the instrument (a hedging account can hold others', which a strategy may want to refuse to trade over)."""
+        self._assert_account_binding()
+        cache=_RuntimeBridge._read_cache(self)
+        identity=_RuntimeBridge._strategy_identity(self)
+        instrument=self._instrument_ids[symbol] if isinstance(symbol,str) and symbol in self._instrument_ids else symbol
+        found=cache.positions_open(instrument_id=instrument) if not owned_only else cache.positions_open(
+            instrument_id=instrument,strategy_id=identity)
+        return [(str(p.id),'LONG' if number(p.signed_qty)>0 else 'SHORT',abs(p.quantity.as_decimal()))
+                for p in found if str(p.account_id)==self._account_id and (not owned_only or p.strategy_id==identity)]
+
     def native_quote(self,instrument_id):
         """Latest cached QuoteTick as bid/ask/mid (None before the first quote); read-only, owner thread."""
         from decimal import Decimal

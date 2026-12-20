@@ -440,7 +440,9 @@ class NautilusStore:
                     # same native recorder locally, without a remote sender.
                     import warnings
                     self._monitor_error = 'TRUSTED_MONITOR_BINDING_UNAVAILABLE'
-                    warnings.warn('trusted monitor binding unavailable; local logs retained, remote delivery disabled',
+                    self._binding_pending = monitor
+                    warnings.warn('trusted monitor binding unavailable; local logs retained, remote delivery disabled '
+                                  'until the binding is retried in the background',
                                   RuntimeWarning, stacklevel=2)
             # Provider runs after host construction; the native host owns the one
             # recorder/run_id. The business observer borrows it and starts no Sender.
@@ -507,6 +509,12 @@ class NautilusStore:
         host._adapter_supports_groups = groups
         if monitor is not None and first_log_run:
             self._announce_local_log(monitor.state_dir)
+        pending = getattr(self, '_binding_pending', None)
+        if monitor is not None and pending is not None:
+            # Handshake failed at start: keep logging locally, retry in the background (never blocks trading).
+            from leafquant_monitor.bootstrap import BindingRetry
+            host.logger._sender_pending = True
+            self._binding_retry = BindingRetry(self._remote_monitor, pending, host.logger.attach_sender).start()
         if monitor is not None:
             if self._monitor_error is not None:
                 host.logger.record('exception', {'operation': 'monitor_binding', 'exception_type': self._monitor_error,
@@ -585,6 +593,9 @@ class NautilusStore:
                         logger.finish_delivery()
                     except BaseException as cleanup:
                         errors.append(cleanup)
+            retry = getattr(self, '_binding_retry', None)
+            if retry is not None:
+                retry.stop()
             if self._remote_monitor is not None:
                 try:
                     self._remote_monitor.close()
@@ -622,6 +633,9 @@ class NautilusStore:
             primary = error
             raise
         finally:
+            retry = getattr(self, '_binding_retry', None)
+            if retry is not None:
+                retry.stop()  # no sender may be attached to a logger that is being finished
             cleanup_errors = []
             if self._host is not None:
                 runtime = self._host.frontend

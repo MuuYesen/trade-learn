@@ -107,11 +107,15 @@ def test_store_run_declares_identity_calendar_benchmark_and_serves_account_clock
                          (k + 1) * 10**9, (k + 1) * 10**9) for k in range(3)])
     native.add_data([QuoteTick(instrument.id, Price.from_str("999.5"), Price.from_str("1000.5"),
                                Quantity.from_str("1"), Quantity.from_str("1"), 10**9 - 1, 10**9 - 1)])
-    seen, declared = [], []
+    seen, declared, api = [], [], []
 
     class Business(bt.Strategy):
         def next(self):
             host = self.broker.gateway
+            api.append((self.broker.now_ns(), self.broker.quote_executable(self.data, 10**18),
+                        self.broker.quote_executable(self.data, 0), self.broker.getpositions(self.data),
+                        self.broker.getpositions(self.data, owned_only=False)))
+            self.log_lifecycle("startup_flatten", state="engaged", reason="test")
             seen.append((self.broker.account_clock, self.broker.getquote(self.data), self.broker.getcash()))
             declared.append((host.logger.settings.source, host.logger.settings.strategy_id,
                              host.monitor_calendar, host.monitor_benchmark_instrument))
@@ -143,6 +147,8 @@ def test_store_run_declares_identity_calendar_benchmark_and_serves_account_clock
     monkeypatch.setattr(value, "_build_node", ReplayNode)
     engine.run(monitor={"source": "IBKR", "strategy_id": "ibkr-sheet", "account_id": "DU1",
                         "calendar": "XNYS", "benchmark": "SPY.ARCA"})
+    now, fresh_enough, too_old, owned, everyone = api[0]
+    assert now > 0 and fresh_enough is True and too_old is False and owned == [] and everyone == []
     assert declared[0] == ("IBKR", "ibkr-sheet", "XNYS", "SPY.ARCA")
     assert seen and seen[0][0]["ts_init"] > 0 and seen[0][1]["bid"] == 999.5 and seen[0][1]["mid"] == 1000.0
     assert seen[0][2] == 1000000.0

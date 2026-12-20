@@ -185,6 +185,19 @@ class TradeLogger:
                            else BackgroundSender(settings, flush=self.flush))
             self.sender.start()
 
+    def attach_sender(self, settings, sender_factory):
+        """Start the sender of a binding verified after this logger was created (the registration handshake failed
+        at start and was retried in the background). The local segments are shipped from the persisted breakpoint."""
+        if self.sender is not None:
+            return
+        if not callable(sender_factory) or settings.sender_config is None:
+            raise ValueError('trusted sender factory requires explicit sender configuration')
+        sender = sender_factory(settings, flush=self.flush)
+        sender.start()
+        self.settings = settings
+        self.sender = sender
+        self._sender_pending = False
+
     @staticmethod
     def _execution_key(fields):
         values = tuple(fields.get(name) for name in ('instrument_id', 'client_order_id', 'trade_id'))
@@ -327,13 +340,13 @@ class TradeLogger:
                 return
             if local_retention.usage(directory) < local_retention.HIGH * budget:
                 return
-            if self.sender is None:
+            if self.sender is None and not getattr(self, '_sender_pending', False):
                 from .recovery import RecoveryIndex
                 index = RecoveryIndex.standard(self.settings)
                 removed, _ = local_retention.prune_oldest_sealed(directory, budget, preserve=index.preserve)
                 note = 'oldest sealed segments are removed' if removed else 'no sealed segment to remove yet'
             else:
-                note = 'unconfirmed segments are kept; sending must catch up'
+                note = 'unconfirmed segments are kept; sending must catch up (or the binding must succeed)'
             if not self._budget_warned:
                 self._budget_warned = True
                 logging.getLogger(__name__).warning('local strategy log is near its %d byte budget: %s', budget, note)
