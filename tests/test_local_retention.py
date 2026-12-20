@@ -95,6 +95,8 @@ def _segments(directory, count, size):
 
 
 def _pending_logger(tmp_path, budget):
+    import pytest
+    pytest.importorskip("nautilus_trader")  # the logger helper lives in a nautilus-only test module
     from dataclasses import replace
     from tests.test_log_format_logger import _logger
     logger, recorder = _logger(tmp_path)

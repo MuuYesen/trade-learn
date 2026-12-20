@@ -5,8 +5,9 @@ from pathlib import Path
 
 
 def test_legacy_query_package_is_removed() -> None:
-    """The old query facade should not ship as a user API."""
+    """The old query facade (query.py, tec/MyTT) is gone; tradelearn.query is only the read-only QueryClient."""
     repo_root = Path(__file__).resolve().parents[3]
+    package = repo_root / "tradelearn" / "query"
 
-    assert not (repo_root / "tradelearn" / "query").exists()
-    assert importlib.util.find_spec("tradelearn.query") is None
+    assert not (package / "query.py").exists() and not (package / "tec").exists()
+    assert sorted(p.name for p in package.glob("*.py")) == ["__init__.py", "_client.py"]

@@ -50,6 +50,7 @@ def test_delays_back_off_to_a_cap():
 
 
 def test_logger_attaches_a_sender_after_the_fact_and_keeps_segments_until_then(tmp_path):
+    pytest.importorskip("nautilus_trader")
     from dataclasses import replace
     from tests.test_log_format_logger import _logger
     logger, _ = _logger(tmp_path)

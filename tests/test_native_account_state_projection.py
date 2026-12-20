@@ -44,6 +44,7 @@ def test_projection_uses_base_currency_total_and_free_and_the_state_clock():
 
 
 def test_ambiguous_or_missing_account_state_raises_instead_of_guessing():
+    pytest.importorskip("nautilus_trader")
     with pytest.raises(ValueError, match="several balances"):
         project_account_state(account([balance(1, 1), balance(2, 2, "EUR")], base=None))
     with pytest.raises(ValueError, match="no AccountState"):
@@ -155,6 +156,7 @@ def test_store_run_declares_identity_calendar_benchmark_and_serves_account_clock
 
 
 def test_an_empty_account_state_keeps_the_last_valid_projection_marked_stale():
+    pytest.importorskip("nautilus_trader")
     # IB error 322 (account summary requests exceeded) leaves an AccountState with balances=[].
     good, empty = account([balance(1000, 800)]), account([])
     current = {"value": good}
@@ -225,6 +227,7 @@ def _state(event_id, ts_init, balances=None):
 
 
 def test_native_refresh_never_queries_an_adapter_that_pushes_and_survives_an_unanswered_query():
+    pytest.importorskip("nautilus_trader")
     import asyncio
     from tradelearn_runtime.account_refresh import NativeAccountRefresh
     s = 10**9
@@ -260,6 +263,7 @@ def _position(pid, signed, qty, strategy, account="IB-DU1"):
 
 
 def test_getpositions_lists_long_and_short_and_owned_only_separates_foreign_ones():
+    pytest.importorskip("nautilus_trader")
     from tradelearn_runtime.execution import _RuntimeBridge
     mine, theirs = "S-001", "OTHER-001"
     book = [_position("P-LONG", 0.5, 0.5, mine), _position("P-SHORT", -0.25, 0.25, mine),
