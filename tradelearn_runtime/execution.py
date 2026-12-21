@@ -118,7 +118,7 @@ class _RuntimeBridge:
         else:
             from leafquant_monitor.strategy import TradeLogStrategy
             if not isinstance(self, TradeLogStrategy):
-                raise TypeError('monitor settings need a logging host: build it with create_execution_host(...) or subclass get_execution_host_class(logging_enabled=True), not the bare ExecutionHost')
+                raise TypeError('monitor settings require logging: enable it via cerebro.run(monitor=...) instead of instantiating ExecutionHost directly')
             expected = monitor.framework_account_id or monitor.account_id
             if self._account_id is None or self._account_id != expected:
                 raise ValueError('monitor differs from native bridge account binding')
