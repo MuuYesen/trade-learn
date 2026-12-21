@@ -116,6 +116,9 @@ class _RuntimeBridge:
             if recorder is not None or sender_factory is not None:
                 raise ValueError('recorder and sender require explicit monitor settings')
         else:
+            from leafquant_monitor.strategy import TradeLogStrategy
+            if not isinstance(self, TradeLogStrategy):
+                raise TypeError('monitor settings need a logging host: build it with create_execution_host(...) or subclass get_execution_host_class(logging_enabled=True), not the bare ExecutionHost')
             expected = monitor.framework_account_id or monitor.account_id
             if self._account_id is None or self._account_id != expected:
                 raise ValueError('monitor differs from native bridge account binding')

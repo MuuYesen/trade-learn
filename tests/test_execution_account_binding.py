@@ -72,3 +72,13 @@ def test_exchange_venues_route_through_the_account_issuer_when_they_have_no_acco
     accounts.clear()                                                         # nor no route at all
     with pytest.raises(ValueError, match='account'):
         value._assert_account_binding()
+
+
+def test_bare_host_refuses_monitor_with_a_clear_error(tmp_path):
+    from leafquant_monitor import MonitorSettings
+    from nautilus_trader.trading import StrategyConfig
+    from tradelearn.engine import Strategy
+    monitor=MonitorSettings('TEST','s','a',str(tmp_path),framework_strategy_id='TL-001',framework_account_id='SIM-001')
+    with pytest.raises(TypeError,match='create_execution_host'):
+        ExecutionHost(StrategyConfig(strategy_id=StrategyId('TL-001')),business_cls=Strategy,feeds={},instruments={},
+                      monitor=monitor,account_id='SIM-001',offline_test=True)
