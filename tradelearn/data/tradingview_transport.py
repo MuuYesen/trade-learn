@@ -161,7 +161,7 @@ class TradingViewTransport:
                     if resource is not None:
                         try:
                             resource.close()
-                        except Exception:  # silent-except: teardown close; the request outcome is already reported
+                        except Exception:  # silent-except: teardown close, outcome reported
                             pass
                 slots.release()
                 finished.set()
@@ -348,7 +348,7 @@ class TradingViewTransport:
             if ws is not None:
                 try:
                     ws.close(timeout=0)
-                except Exception:  # silent-except: teardown close; the request outcome is already reported
+                except Exception:  # silent-except: teardown close, outcome reported
                     pass
 
     def history_window(

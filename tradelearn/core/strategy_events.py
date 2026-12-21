@@ -338,7 +338,7 @@ def _record_failure(state, subscription, event, error, source="observer"):
                 RuntimeWarning,
                 stacklevel=3,
             )
-        except BaseException:  # silent-except: warning hooks must never replace the business exception
+        except BaseException:  # silent-except: hooks never replace the failure
             pass  # Warning hooks/filters must never replace a business exception.
     return failure
 
