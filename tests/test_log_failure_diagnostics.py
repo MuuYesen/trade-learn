@@ -2,6 +2,8 @@ import errno
 import logging
 from types import SimpleNamespace
 
+import pytest
+
 from leafquant_monitor.bootstrap import BindingRetry, MonitorBindingUnavailable
 from leafquant_monitor.sender import BackgroundSender
 
@@ -42,6 +44,7 @@ def test_binding_retry_counts_timeouts_and_warns_once(caplog):
 
 
 def test_unsent_discard_reports_both_data_loss_and_failed_recording(tmp_path, monkeypatch, caplog):
+    pytest.importorskip('nautilus_trader')  # the logger fixture of the format tests needs the Nautilus runtime
     from tests.test_log_format_logger import _logger
 
     logger, recorder = _logger(tmp_path)
@@ -86,6 +89,7 @@ def test_notification_evidence_failure_is_counted_and_submission_unaffected():
 
 
 def test_account_marker_failure_is_counted_and_returns_none():
+    pytest.importorskip('nautilus_trader')
     from leafquant_monitor.strategy import TradeLogStrategy
 
     strategy = SimpleNamespace(logger=SimpleNamespace(settings=None))  # settings=None -> AttributeError inside the read
