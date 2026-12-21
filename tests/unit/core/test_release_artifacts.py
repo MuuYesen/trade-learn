@@ -109,7 +109,7 @@ def test_release_flags_remap_paths_and_preserve_existing_compiler_flags(tmp_path
 
 
 def test_wheel_finalizer_extend_hook_adds_members_into_record_and_report(tmp_path):
-    """A sibling package (tl-store's corresponding-source kit) reuses this finalizer instead of a second copy."""
+    """tl-store's corresponding-source kit reuses this finalizer, not a second copy."""
     from scripts.finalize_wheel import finalize
 
     name = "tl_store-0.2.2-cp313-cp313-manylinux_2_34_x86_64.whl"
@@ -124,9 +124,10 @@ def test_wheel_finalizer_extend_hook_adds_members_into_record_and_report(tmp_pat
         assert dist_info == prefix and "tl_store/_native.so" in members
         return {dist_info + "/corresponding-source/KIT": b"kit"}, {"recipient_source": {"files": 1}}
 
-    out = finalize(source, tmp_path / "final" / name, source_date_epoch=1_797_000_000, extend=extend)
+    final = tmp_path / "final" / name
+    out = finalize(source, final, source_date_epoch=1_797_000_000, extend=extend)
     assert out["recipient_source"] == {"files": 1}
-    with ZipFile(tmp_path / "final" / name) as wheel:
+    with ZipFile(final) as wheel:
         assert wheel.read(prefix + "/corresponding-source/KIT") == b"kit"
         record = wheel.read(prefix + "/RECORD").decode()
         assert prefix + "/corresponding-source/KIT," in record

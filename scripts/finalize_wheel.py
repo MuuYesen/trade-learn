@@ -66,9 +66,11 @@ def finalize(source: Path, destination: Path, source_date_epoch=None, extend=Non
     timestamps and a
     deterministic SBOM, so the same commit built twice gives the same sha256.
 
-    ``extend(members, dist_info)`` lets a sibling package (tl-store's corresponding-source kit) add or check
-    members before RECORD is written; it returns the members to add and the report entry of its own checks, so
-    the wheel rewriting stays one implementation shared by every repository that publishes wheels."""
+    ``extend(members, dist_info)`` lets a sibling package (tl-store's corresponding-source
+    kit) add or check members before RECORD is written; it returns the members to add and
+    the report entry of its own checks, so the wheel rewriting stays one implementation
+    shared by every repository that publishes wheels.
+    """
     epoch = _epoch(source_date_epoch)
     if source.name != destination.name:
         raise ValueError("wheel name/version/platform tags must remain unchanged")
