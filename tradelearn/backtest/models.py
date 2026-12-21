@@ -415,7 +415,9 @@ class Order:
             "stop_limit": cls.StopLimit,
             "stop_trail": cls.StopTrail,
             "stop_trail_limit": cls.StopTrailLimit,
-        }.get(request.order_type, cls.Market)
+        }.get(request.order_type)
+        if exectype is None:
+            raise NotImplementedError(f"order type {request.order_type!r} is not supported by the OHLCV backend")
         price = (
             request.stop_price
             if request.order_type in ("stop", "stop_limit", "stop_trail", "stop_trail_limit")
