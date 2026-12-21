@@ -256,7 +256,10 @@ class TradeLogStrategy(Strategy):
         from nautilus_trader.model import BarType
         bar_type = BarType.from_str(f'{self.monitor_benchmark_instrument}-1-DAY-LAST-EXTERNAL')
         moment = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
-        self.request_bars(bar_type, start=moment - timedelta(days=2), end=moment + timedelta(days=2))
+        # Nautilus refuses a request window that ends in the future ("end was > now"): a close day of today or
+        # yesterday must be clipped to the clock's now (floored to the microsecond so rounding never exceeds it).
+        now = datetime.fromtimestamp(self._wall_ns() // 1_000 / 1_000_000, timezone.utc)
+        self.request_bars(bar_type, start=moment - timedelta(days=2), end=min(moment + timedelta(days=2), now))
 
     def on_historical_data(self, data):
         self._observe(self._capture_benchmark, data)
