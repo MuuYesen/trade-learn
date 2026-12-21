@@ -14,13 +14,25 @@ CompactFillBatch = tuple[
 ]
 _ORDER_TYPE_TO_RUST = {
     Order.Market: "market",
-    Order.Close: "market",
+    Order.Close: "close",
     Order.Limit: "limit",
     Order.Stop: "stop",
     Order.StopLimit: "stop_limit",
     Order.StopTrail: "stop_trail",
     Order.StopTrailLimit: "stop_trail_limit",
 }
+
+
+def rust_order_type(exectype: int) -> str:
+    """Native order-type name for a BT exectype; unsupported types fail loudly."""
+    try:
+        return _ORDER_TYPE_TO_RUST[exectype]
+    except (KeyError, TypeError):
+        known = Order.ExecTypes
+        name = known[exectype] if isinstance(exectype, int) and 0 <= exectype < len(known) else repr(exectype)
+        raise NotImplementedError(
+            f"order exectype {name} is not supported by the OHLCV backend"
+        ) from None
 
 
 class _CommissionInfoView:

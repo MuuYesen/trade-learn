@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 from tradelearn.backtest._broker_helpers import (
     _EMPTY_ORDER_BUFFER,
-    _ORDER_TYPE_TO_RUST,
     CompactFillBatch,
     OrderPayload,
     _CommissionInfoView,
@@ -19,6 +18,7 @@ from tradelearn.backtest._broker_helpers import (
     is_compact_fill_batch,
     iter_rust_fills,
     project_fill_trade,
+    rust_order_type,
 )
 from tradelearn.backtest.models import ExecutedInfo, Order, Position, Trade, _notify_order
 from tradelearn.backtest.strategy import Strategy as CoreStrategy
@@ -916,7 +916,7 @@ class RustBroker:
         self._control_updates[id(order)] = order
         if getattr(order, '_bt_dates', False) and self._order_deadlines.get(id(order)) is not None:
             self._target_expiry_updates.add(rust_ref)
-        if (order.exectype == Order.Market and getattr(order, '_bt_dates', False)
+        if (order.exectype in (Order.Market, Order.Close) and getattr(order, '_bt_dates', False)
                 and order.created.dt is not None):
             from .clock import bt_date_upper_tick,bt_date_rank
             self._market_eligibility_updates[rust_ref] = (bt_date_rank(order.created.dt) if getattr(order.data,'_native_delivery_views',False)
@@ -1039,7 +1039,7 @@ class RustBroker:
         price: float | None,
     ) -> tuple[str, str, str, float, float | None, float | None]:
         symbol = self._rust_symbol(order.data)
-        ot_str = _ORDER_TYPE_TO_RUST.get(order.exectype, "market")
+        ot_str = rust_order_type(order.exectype)
         limit_price = None
         stop_price = None
         if order.exectype == Order.Limit:
@@ -1074,6 +1074,7 @@ class RustBroker:
         **kwargs,
     ) -> Order:
         """Core submission entry point called by Strategy.buy/sell."""
+        rust_order_type(exectype or Order.Market)
         if 'post_only' in kwargs:
             if type(kwargs['post_only']) is not bool:
                 raise TypeError('post_only must be boolean')
@@ -1119,6 +1120,7 @@ class RustBroker:
         exectype: Any,
     ) -> Order:
         """Fast path for facade orders without optional Backtrader metadata."""
+        rust_order_type(exectype or Order.Market)
         self._order_count += 1
         is_buy = side == Order.Buy
         actual_size = float(size if size is not None else 1.0)
@@ -1290,7 +1292,7 @@ class RustBroker:
         if getattr(owner, "_bt_minperiods", False):
             # The Engine front normalized BT dates/durations to ordinal days.
             # Market never expires, and numeric0 is distinct from timedelta DAY.
-            if order.exectype == Order.Market or not valid:
+            if order.exectype in (Order.Market, Order.Close) or not valid:
                 return None
             from .clock import bt_date_upper_tick,bt_date_rank
             return bt_date_rank(valid) if getattr(order.data,'_native_delivery_views',False) else bt_date_upper_tick(valid, self._clock_unit)
@@ -1612,7 +1614,7 @@ class RustBroker:
         """Mirror market orders the Rust matcher dropped because they could not fill."""
         pending_size = strategy._pending_size
         for order in self._orders:
-            if order.status != Order.Accepted or order.exectype != Order.Market:
+            if order.status != Order.Accepted or order.exectype not in (Order.Market, Order.Close):
                 continue
             if int(order.ref) in filled_order_refs:
                 continue
