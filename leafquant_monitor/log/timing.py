@@ -15,7 +15,7 @@ different, end before start, missing evidence). ``legacy_unspecified`` runs (con
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from .decode import Record
 
@@ -130,13 +130,13 @@ class TimingIndex:
         elif record.kind == 'order_filled' and p.get('trade_id'):
             try:
                 quantity = Decimal(p['last_qty'])
-            except Exception:
+            except (InvalidOperation, TypeError, ValueError):
                 quantity = None
             order.fills.setdefault(p['trade_id'], (quantity, record.mono))
         elif record.kind == 'order_notify' and p.get('trade_ids'):
             try:
                 cumulative = Decimal(p['cumulative_filled_qty']) if p.get('cumulative_filled_qty') else None
-            except Exception:
+            except (InvalidOperation, TypeError, ValueError):
                 cumulative = None
             if p.get('status') in ('3', '4', 'PARTIALLY_FILLED', 'FILLED'):
                 order.receipts.append((record.mono, list(p['trade_ids']), None if cumulative is None else abs(cumulative)))

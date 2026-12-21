@@ -416,27 +416,27 @@ def _strategy_timestamp(strategy: Any) -> pd.Timestamp:
     if callable(current_datetime):
         try:
             return pd.Timestamp(current_datetime())
-        except Exception:
+        except (TypeError, ValueError, IndexError, AttributeError):
             pass
     data = getattr(strategy, "data", None)
     now = getattr(data, "now", None)
     if now is not None:
         try:
             return pd.Timestamp(now)
-        except Exception:
+        except (TypeError, ValueError):
             pass
     datetime_line = getattr(data, "datetime", None)
     if datetime_line is not None:
         try:
             return pd.Timestamp(datetime_line[0])
-        except Exception:
+        except (TypeError, ValueError, IndexError):
             pass
     index = getattr(data, "index", None)
     if index is not None:
         try:
             position = max(0, len(data) - 1)
             return pd.Timestamp(index[position])
-        except Exception:
+        except (TypeError, ValueError, IndexError):
             pass
     return pd.NaT
 
@@ -520,7 +520,7 @@ def _select_weight_timestamp(
 def _same_date(value: Any, timestamp: pd.Timestamp) -> bool:
     try:
         return pd.Timestamp(value).date() == pd.Timestamp(timestamp).date()
-    except Exception:
+    except (TypeError, ValueError):
         return False
 
 

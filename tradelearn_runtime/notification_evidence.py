@@ -11,6 +11,8 @@ def notification_evidence(order):
             cumulative_filled_qty=str(order.filled_qty), trade_ids=[str(t) for t in trades])
     except Exception:
         # Optional observation failures must not change submission/projection policy.
+        from leafquant_monitor._diagnostics import PROCESS
+        PROCESS.report('notification_evidence_failed')
         return None
 
 

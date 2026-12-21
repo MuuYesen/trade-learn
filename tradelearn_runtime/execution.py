@@ -374,7 +374,9 @@ class _RuntimeBridge:
         for instrument_id in dict.fromkeys(self._instrument_ids.values()):
             # Status is optional venue knowledge: an adapter without it must not stop the strategy.
             try:self.subscribe_instrument_status(instrument_id)
-            except Exception:pass
+            except Exception:
+                from leafquant_monitor._diagnostics import PROCESS
+                PROCESS.report('instrument_status_subscribe_failed')
 
     def on_strategy_stop(self):
         self._stopping=True
@@ -1259,7 +1261,7 @@ def _release_exception_native_owners(error):
         for attribute in ('__cause__', '__context__'):
             try:
                 pending.append(BaseException.__dict__[attribute].__get__(current))
-            except BaseException:
+            except (KeyError, TypeError, AttributeError):
                 pass
         trace = BaseException.__dict__["__traceback__"].__get__(current)
         while trace is not None:
