@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+- 新增 backtrader 兼容性清单测试（`tests/unit/engine/test_bt_compat_matrix.py`，清单在 `bt_compat_matrix.py`）：对官方 backtrader 的 `Order.ExecTypes`、有效期常量、`Cerebro` 参数、`Strategy` 下单/目标/括号单参数、`BackBroker` 公开方法逐项自省，每项必须是「对照测试 / 调用即报错 / 不适用」之一，官方多出的项会使测试失败；`docs/guides/engine.md` 的「BT 兼容性清单」由同一份清单生成。
+- `engine.Cerebro().broker` 上未实现的 BackBroker 方法（`set_slippage_*`、`set_filler`、`set_coo`、`set_shortcash`、`set_checksubmit`、`set_eosbar`、`set_int2pnl`、`set_fund_history`、`add_order_history`、`get_leverage`、`get_value_lever`）改为抛 `NotImplementedError` 并说明替代做法，不再是裸 `AttributeError`。
+- StopTrail/StopTrailLimit 缺 `trailamount`/`trailpercent` 时下单即抛 `ValueError`；此前订单被接受后永远不会成交。
+- `buy/sell/close` 的额外关键字参数保存到 `order.info`（与 backtrader 一致），此前被静默丢弃。
+- `buy_bracket/sell_bracket` 的 `oargs` 里再给 `valid`/`trailamount`/`trailpercent` 时覆盖同名参数（与 backtrader 一致），此前抛 `TypeError`。
+
 ### [0.5.3]
 
 - 新增 Close 订单类型（`exectype=Order.Close`）：提交后在下一根有效 K 线的收盘价成交，与 backtrader 一致，不受 `trade_on_close` 影响。此前 Close 被静默当作市价单在下一根开盘成交。

@@ -19,6 +19,25 @@ from tradelearn.engine.base import _G, LineRoot, LineSeries, Params, MetaParams,
 from tradelearn.engine.datafeed import DataFeed
 from tradelearn.engine.sizers import Sizer
 
+#: Keywords the shared broker consumes itself; any other buy/sell keyword is stored on ``order.info``.
+_ORDER_CONTROL_KEYS = frozenset(
+    {"pricelimit", "valid", "oco", "parent", "transmit", "trailamount", "trailpercent", "info", "tag",
+     "client_oid", "post_only"}
+)
+
+
+def _require_order_prices(exectype, controls):
+    """Reject trailing orders that carry no trail distance; the matcher would never fill them."""
+    if (exectype in (Order.StopTrail, Order.StopTrailLimit)
+            and controls.get("trailamount") is None and controls.get("trailpercent") is None):
+        raise ValueError(f"{Order.ExecTypes[exectype]} orders require trailamount or trailpercent")
+
+
+def _bracket_main_args(valid, trailamount, trailpercent, oargs):
+    """Main-order arguments of a bracket; entries in ``oargs`` override the named ones, as in Backtrader."""
+    named = dict(valid=valid, trailamount=trailamount, trailpercent=trailpercent)
+    return {**{key: value for key, value in named.items() if value is not None}, **dict(oargs or {})}
+
 
 class Strategy(_BaseStrategy, LineRoot):
     """Backtrader-compatible Strategy that maintains data context."""
@@ -202,6 +221,11 @@ class Strategy(_BaseStrategy, LineRoot):
                 controls[name] = value
         if not transmit:
             controls["transmit"] = transmit
+        _require_order_prices(exectype, controls)
+        extra = {key: controls.pop(key) for key in tuple(controls) if key not in _ORDER_CONTROL_KEYS}
+        if extra:
+            # Backtrader keeps unknown buy/sell keywords on ``order.info``.
+            controls["info"] = {**extra, **dict(controls.get("info") or {})}
         return super()._submit_order_observed(entry_clock, side, self._resolve_data(data), size, price, exectype, **controls)
 
     def _resolve_data(self, data=None):
@@ -236,12 +260,9 @@ class Strategy(_BaseStrategy, LineRoot):
             limitprice=limitprice,
             pricelimit=plimit,
             exectype=exectype,
-            valid=valid,
-            trailamount=trailamount,
-            trailpercent=trailpercent,
             stopexec=stopexec,
             limitexec=limitexec,
-            oargs=oargs,
+            oargs=_bracket_main_args(valid, trailamount, trailpercent, oargs),
             stopargs=stopargs,
             limitargs=limitargs,
             **kwargs,
@@ -274,12 +295,9 @@ class Strategy(_BaseStrategy, LineRoot):
             limitprice=limitprice,
             pricelimit=plimit,
             exectype=exectype,
-            valid=valid,
-            trailamount=trailamount,
-            trailpercent=trailpercent,
             stopexec=stopexec,
             limitexec=limitexec,
-            oargs=oargs,
+            oargs=_bracket_main_args(valid, trailamount, trailpercent, oargs),
             stopargs=stopargs,
             limitargs=limitargs,
             **kwargs,

@@ -98,8 +98,8 @@ class Cerebro:
         self.stats_mode = stats_mode
         self.optreturn = bool(kwargs.pop("optreturn", True))
         self.kwargs = kwargs
-        from tradelearn.backtest.broker import RustBroker
-        self.setbroker(RustBroker(cash=10000.0,match_mode=match_mode))
+        from tradelearn.engine.broker import BackBroker
+        self.setbroker(BackBroker(cash=10000.0,match_mode=match_mode))
         self.broker.configure_matching(
             trade_on_close=self.trade_on_close,
             slippage=slippage or FixedSlippage(),

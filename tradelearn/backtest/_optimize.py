@@ -51,10 +51,12 @@ def fresh_broker(broker):
     from copy import deepcopy
 
     from tradelearn.backtest.broker import RustBroker
+    from tradelearn.engine.broker import BackBroker
 
-    if type(broker) is not RustBroker:
+    # The Lite and Engine historical brokers; any other subclass may carry live state.
+    if type(broker) not in (RustBroker, BackBroker):
         raise TypeError("historical search requires the historical RustBroker")
-    clone = RustBroker(
+    clone = type(broker)(
         cash=broker._cash,
         commission=broker.commission_ratio,
         mult=broker._mult,
