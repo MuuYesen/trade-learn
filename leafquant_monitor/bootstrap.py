@@ -7,6 +7,7 @@ from dataclasses import replace
 import re
 from urllib.parse import urlsplit
 
+from ._diagnostics import LogDiagnostics
 from .sender import BackgroundSender, require_sqs_dependencies
 
 
@@ -113,6 +114,7 @@ class BindingRetry:
         self.bound = threading.Event()
         self.attempts = 0
         self.thread = None
+        self.diagnostics = LogDiagnostics()
 
     def start(self):
         import threading
@@ -126,7 +128,6 @@ class BindingRetry:
             self.thread.join(timeout)
 
     def _run(self):
-        import logging
         while not self.stopped.is_set():
             delay = self.delays[min(self.attempts, len(self.delays) - 1)]
             if self.stopped.wait(delay):
@@ -135,16 +136,17 @@ class BindingRetry:
             try:
                 bound, factory = self.connection.bind(self.settings)
             except MonitorBindingUnavailable:
+                self.diagnostics.report('binding_unavailable')
                 continue
-            except Exception as exc:  # permanent (closed connection, missing dependency): stop quietly
-                logging.getLogger(__name__).warning('monitor binding retry stopped category=%s', type(exc).__name__)
+            except Exception:  # Permanent binding failure; the local writer can keep running.
+                self.diagnostics.report('binding_failed')
                 return
             if self.stopped.is_set():
                 return
             try:
                 self.attach(bound, factory)
-            except Exception as exc:
-                logging.getLogger(__name__).warning('monitor sender attach failed category=%s', type(exc).__name__)
+            except Exception:  # Attaching the optional sender cannot stop the local writer.
+                self.diagnostics.report('sender_attach_failed')
                 return
             self.bound.set()
             return

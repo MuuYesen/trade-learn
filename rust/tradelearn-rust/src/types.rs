@@ -47,6 +47,8 @@ pub enum OrderSide {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OrderType {
     Market,
+    /// 下一根 K 线收盘价成交（backtrader `Order.Close`）；不受 `trade_on_close` 影响。
+    Close,
     Limit,
     Stop,
     StopLimit,
@@ -54,6 +56,13 @@ pub enum OrderType {
     StopTrail,
     /// 跟踪止损限价：触发后按限价撮合。
     StopTrailLimit,
+}
+
+impl OrderType {
+    /// 无价格条件、必须在下一根有效 K 线成交，否则作废的订单类型。
+    pub fn is_unconditional(self) -> bool {
+        matches!(self, OrderType::Market | OrderType::Close)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -193,7 +193,9 @@ class TradeLogStrategy(Strategy):
             settings = self.logger.settings
             account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
             return getattr(getattr(account, 'last_event', None), 'ts_init', None)
-        except Exception:
+        except Exception:  # An unreadable marker only makes the detector poll the adapter; trading is unaffected.
+            from ._diagnostics import PROCESS
+            PROCESS.report('account_marker_read_failed')
             return None
 
     def _request_monitor_account(self):

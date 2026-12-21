@@ -16,6 +16,7 @@ import time
 import uuid
 
 from tradelearn.core.observation_clock import monotonic_ns
+from ._diagnostics import LogDiagnostics
 
 from .snapshots import public_fields, public_value, native_info_value
 from .log.emit import bar_payload, order_event_payload, order_intent_payload, without_nulls
@@ -149,6 +150,7 @@ class TradeLogger:
             from .filesystem import preflight_sender
             preflight_sender(settings, credential_files=sender_factory is None)
         self.settings = settings
+        self._diagnostics = LogDiagnostics()
         if recorder is None:
             from tradelearn._rust import Recorder
             recorder = Recorder(str(Path(settings.state_dir) / 'segments'), settings.capacity,
@@ -361,19 +363,13 @@ class TradeLogger:
             if not self._budget_warned:
                 self._budget_warned = True
                 logging.getLogger(__name__).warning('local strategy log is near its %d byte budget: %s', budget, note)
-        except Exception as error:  # retention is housekeeping and must never raise into trading
-            if not self._budget_warned:
-                self._budget_warned = True
-                logging.getLogger(__name__).warning('local log retention check failed (%s)', type(error).__name__)
+        except Exception:  # Retention is housekeeping and must never raise into trading.
+            self._diagnostics.report('local_retention_failed')
 
     def _report_unsent_discarded(self, segments, freed):
         """Segments dropped at the hard limit while the monitor binding was still pending: one diagnostic record per
         event and a single console notice, so the loss is never silent."""
-        try:
-            self.record('exception', {'operation': 'local_log_roll', 'exception_type': 'UNSENT_DATA_DISCARDED',
-                                      'segments': segments, 'bytes': freed})
-        except Exception:
-            pass
+        self._diagnostics.report('unsent_data_discarded')
         if not getattr(self, '_discard_announced', False):
             self._discard_announced = True
             import sys
@@ -381,6 +377,11 @@ class TradeLogger:
                              ' / Unsent log data was discarded: the local log hit its hard disk limit while the '
                              'monitor binding is still pending.\n')
             sys.stderr.flush()
+        try:
+            self.record('exception', {'operation': 'local_log_roll', 'exception_type': 'UNSENT_DATA_DISCARDED',
+                                      'segments': segments, 'bytes': freed})
+        except Exception:  # The log may be unwritable when reporting data already discarded.
+            self._diagnostics.report('diagnostic_write_failed')
 
     # Kinds written as they are (non-null fields); the others are mapped by ``record`` below.
     _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception',
@@ -728,7 +729,7 @@ class TradeLogger:
         """Same-owner read-only diagnostics. Never return native text, identities or paths."""
         result=dict(schema_version=1,checked_at_ns=time.time_ns(),queue_capacity=self.settings.capacity,
                     queue_outstanding=None,queue_outstanding_available=False,
-                    logger_error_class=self._safe_error_class(self._error))
+                    logger_error_class=self._safe_error_class(self._error),degraded=self._diagnostics.counts())
         try:
             state=json.loads(self.recorder.status())
             accepted=state.get('accepted');durable=state.get('durable');closed=state.get('closed')
@@ -762,8 +763,8 @@ class TradeLogger:
             if summary['recorder_code']=='OK':summary['recorder_code']='APPEND_REJECTED_WITHOUT_NATIVE_ERROR'
             logging.getLogger(__name__).error('monitor_recorder_rejected %s',json.dumps(summary,sort_keys=True,separators=(',',':'),allow_nan=False))
             return summary['recorder_code']
-        except Exception:
-            pass
+        except Exception:  # Preserve the original append failure if its diagnostic cannot be logged.
+            self._diagnostics.report('diagnostic_write_failed')
 
     def health(self):
         result = json.loads(self.recorder.status())

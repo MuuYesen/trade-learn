@@ -7,6 +7,11 @@
 
 ## [Unreleased]
 
+### [0.5.3]
+
+- 新增 Close 订单类型（`exectype=Order.Close`）：提交后在下一根有效 K 线的收盘价成交，与 backtrader 一致，不受 `trade_on_close` 影响。此前 Close 被静默当作市价单在下一根开盘成交。
+- 未实现的订单类型（如 `Historical`）改为下单时抛出 `NotImplementedError`，不再静默降级为市价单。
+
 ### [0.5.2] - 2026-12-20
 
 - 新交易日志格式：以 Nautilus 事件为准的 JSONL（无版本字段），新增 `tradelearn logs`、一致性检查、`rebalance_batch` 记录与 `log_rebalance`/`log_lifecycle`；实盘默认写本机日志（`monitor=False` 关闭，`monitor={...}` 发送）。

@@ -50,7 +50,7 @@ class BarRangeSlippage:
         low = getattr(data, "low", None)
         try:
             bar_range = float(high[0]) - float(low[0])
-        except Exception:
+        except (IndexError, TypeError, ValueError):
             bar_range = 0.0
         adj = float(self._rng.random()) * bar_range * float(self.ratio)
         slipped = price + adj if side == BUY_SIDE else price - adj
