@@ -99,4 +99,7 @@ def order_intent_payload(request, dispatch, *, decision=None, reference=None, in
         for key in ('purpose', 'target', 'pre_position'):
             if intent.get(key) is not None:
                 out[key] = _position(intent[key]) if key == 'pre_position' else intent[key]
+        extra = {key: intent[key] for key in ('target_position', 'parent_order', 'replaces') if intent.get(key) is not None}
+        if extra:
+            out['details'] = {**out.get('details', {}), **extra}
     return without_nulls(out)
