@@ -48,5 +48,7 @@ def reclaim(db, *, min_free_bytes=MIN_FREE_BYTES, min_free_ratio=MIN_FREE_RATIO,
             if after >= before:
                 break
         return released
-    except Exception:
+    except Exception:  # Space reclamation is housekeeping; count it and keep the database as it was.
+        from leafquant_monitor._diagnostics import PROCESS
+        PROCESS.report('sqlite_space_reclaim_failed')
         return 0
