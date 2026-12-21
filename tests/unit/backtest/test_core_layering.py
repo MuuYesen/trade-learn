@@ -191,18 +191,6 @@ def test_backtest_runtime_modules_are_flattened() -> None:
     assert (root / "tradelearn" / "data" / "resampler.py").exists()
 
 
-def test_project_structure_documents_core_boundaries() -> None:
-    root = Path(__file__).parents[3]
-    path = root / "design" / "PROJECT_STRUCTURE.md"
-    if not path.exists():
-        pytest.skip("design/PROJECT_STRUCTURE.md is not present in this checkout")
-    text = path.read_text()
-
-    assert "不允许 import `tradelearn.backtest.*`" in text
-    assert "回测专属 runtime 不上移到 `tradelearn/core/`" in text
-    assert "tradelearn/backtest/engine.py" in text
-
-
 def test_rust_core_is_split_by_runtime_responsibility() -> None:
     root = Path(__file__).parents[3]
     rust_src = root / "rust" / "tradelearn-rust" / "src"

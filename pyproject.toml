@@ -121,6 +121,7 @@ oracle = [
     "backtesting>=0.6.5",
     "backtrader==1.9.78.123",
     "opentdx; python_version >= '3.12'",
+    "alphalens-reloaded>=0.5.1",
 ]
 
 [tool.maturin]
