@@ -24,7 +24,7 @@ uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
 uv pip install ".[research]"
 ```
 
-0.5.2的统一`uv.lock`已通过检查，Store0.2.1已公开。PyPI wheel无需本机Rust工具链；只有源码开发才执行下面的maturin步骤。官方NA/Store组合需要CP313/314，见[执行接入](guides/live.md)。
+0.5.2的统一`uv.lock`已通过检查，Store0.2.2已公开。PyPI wheel无需本机Rust工具链；只有源码开发才执行下面的maturin步骤。官方NA/Store组合需要CP313/314，见[执行接入](guides/live.md)。
 
 如果需要开发 Rust 扩展：
 
