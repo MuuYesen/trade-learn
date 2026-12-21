@@ -50,3 +50,15 @@ def test_order_intent_merges_request_dispatch_reference_and_intent():
 
 def test_without_nulls_recursion():
     assert without_nulls({'a': None, 'b': [{'c': None, 'd': 0}]}) == {'b': [{'d': 0}]}
+
+
+def test_order_intent_takes_purpose_and_pre_position_from_the_tl_submit_entry():
+    out = order_intent_payload(
+        {'client_order_id': 'C3', 'instrument_id': 'X.Y', 'side': 'BUY', 'submit_mono_ns': 50},
+        {'nautilus_api_entry_mono_ns': 60},
+        decision={'observed_mono_ns': 40, 'observed_ts_ns': 1797670154004898186,
+                  'details': {'purpose': 'trade', 'target': None, 'pre_position': 0.0}})
+    assert out['purpose'] == 'trade' and out['pre_position'] == {'quantity': '0', 'side': 'FLAT'} and 'target' not in out
+    short = order_intent_payload({'client_order_id': 'C4', 'instrument_id': 'X.Y', 'side': 'SELL', 'submit_mono_ns': 5},
+                                 {}, decision={'observed_mono_ns': 1, 'observed_ts_ns': 2, 'details': {'pre_position': -0.25}})
+    assert short['pre_position'] == {'quantity': '0.25', 'side': 'SHORT'}
