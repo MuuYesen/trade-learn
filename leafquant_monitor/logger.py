@@ -370,6 +370,13 @@ class TradeLogger:
         """Segments dropped at the hard limit while the monitor binding was still pending: one diagnostic record per
         event and a single console notice, so the loss is never silent."""
         self._diagnostics.report('unsent_data_discarded')
+        if not getattr(self, '_discard_announced', False):
+            self._discard_announced = True
+            import sys
+            sys.stderr.write('[TradeLearn] 监控绑定尚未成功，本地日志已达磁盘预算硬上限：最旧的未发送日志已被丢弃。'
+                             ' / Unsent log data was discarded: the local log hit its hard disk limit while the '
+                             'monitor binding is still pending.\n')
+            sys.stderr.flush()
         try:
             self.record('exception', {'operation': 'local_log_roll', 'exception_type': 'UNSENT_DATA_DISCARDED',
                                       'segments': segments, 'bytes': freed})
