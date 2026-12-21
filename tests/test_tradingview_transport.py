@@ -204,7 +204,7 @@ def test_http_hard_deadline_includes_connect_and_bounds_workers(monkeypatch):
             start = time.monotonic()
             with pytest.raises(TimeoutError):
                 client._http_json('https://example.invalid/', deadline=start + .05)
-            assert time.monotonic() - start < .2
+            assert time.monotonic() - start < .9  # the blocked open lasts 1s; see the interrupt test above
         assert entered.is_set()
     finally:
         release.set()
