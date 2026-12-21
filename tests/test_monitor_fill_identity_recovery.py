@@ -4,6 +4,8 @@ from dataclasses import replace
 
 import pytest
 
+pytest.importorskip("nautilus_trader")
+
 from leafquant_monitor.log import Decoder
 from leafquant_monitor.logger import MonitorSettings, TradeLogger
 from leafquant_monitor.recovery import RecoveryIndex
