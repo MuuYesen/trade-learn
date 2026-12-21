@@ -106,3 +106,27 @@ def test_release_flags_remap_paths_and_preserve_existing_compiler_flags(tmp_path
     flags = env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
     assert flags[:2] == ["-C", "debuginfo=1"]
     assert f"--remap-path-prefix={tmp_path.resolve()}=/source/tradelearn" in flags
+
+
+def test_wheel_finalizer_extend_hook_adds_members_into_record_and_report(tmp_path):
+    """A sibling package (tl-store's corresponding-source kit) reuses this finalizer instead of a second copy."""
+    from scripts.finalize_wheel import finalize
+
+    name = "tl_store-0.2.2-cp313-cp313-manylinux_2_34_x86_64.whl"
+    source = tmp_path / name
+    prefix = "tl_store-0.2.2.dist-info"
+    with ZipFile(source, "w") as wheel:
+        wheel.writestr("tl_store/_native.so", b"native")
+        wheel.writestr(prefix + "/WHEEL", "Tag: cp313-cp313-manylinux_2_34_x86_64\n")
+        wheel.writestr(prefix + "/RECORD", "")
+
+    def extend(members, dist_info):
+        assert dist_info == prefix and "tl_store/_native.so" in members
+        return {dist_info + "/corresponding-source/KIT": b"kit"}, {"recipient_source": {"files": 1}}
+
+    out = finalize(source, tmp_path / "final" / name, source_date_epoch=1_797_000_000, extend=extend)
+    assert out["recipient_source"] == {"files": 1}
+    with ZipFile(tmp_path / "final" / name) as wheel:
+        assert wheel.read(prefix + "/corresponding-source/KIT") == b"kit"
+        record = wheel.read(prefix + "/RECORD").decode()
+        assert prefix + "/corresponding-source/KIT," in record
