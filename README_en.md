@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="PyPI version">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python versions">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/release-0.3.5-blue?style=flat-square" alt="Source version">
+  <img src="https://img.shields.io/badge/release-0.5.2-blue?style=flat-square" alt="Source version">
   <a href="https://discord.gg/JbqZ7p33ra"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -95,13 +95,15 @@ Causal/ML research remains part of the strategy workflow. See the [causal guide]
 
 ## Installation
 
-Version [0.3.5](https://pypi.org/project/trade-learn/0.3.5/) is public, frozen at `v0.3.5`/`250a0678`. All 17 files (16 real wheels and sdist) match the Release digests; fresh Linux qualification passed 569 tests. Mac public execution bytes match the qualified actual wheel. See the [Release scope](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5); prior artifacts remain immutable.
+Version [0.5.2](https://pypi.org/project/trade-learn/0.5.2/) is public, tag `v0.5.2`. All 17 files (16 real wheels and sdist) match the Release digests; fresh Linux qualification passed 569 tests. Mac public execution bytes match the qualified actual wheel. See the [Release scope](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5); prior artifacts remain immutable.
 
 ```bash
-pip install trade-learn==0.3.5
+pip install trade-learn==0.5.2
 # Official NA and cTrader require CPython 3.13 or 3.14.
-pip install "trade-learn[nautilus,tl-store]==0.3.5"
-pip install "trade-learn[research]==0.3.5"
+pip install "trade-learn[nautilus,tl-store]==0.5.2"
+# With uv add --prerelease=allow: NautilusTrader is pinned to the pre-release 2.0.0rc7 (pip does not need it)
+uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
+pip install "trade-learn[research]==0.5.2"
 ```
 
 The unified lock is resolved and CI-qualified. `[tl-store]` pins public `tl-store==0.2.1`; `[nautilus]` pins official `nautilus_trader==2.0.0rc7`. Other Python versions skip NA through metadata markers and cannot run the bridge. The base import is inert. Research includes JupyterLab, a research workflow Skill and local MLflow recording; the CLI exposes only `new/lab/doctor`, help and version, without extra service orchestration.
@@ -112,7 +114,7 @@ The public path is `from tradelearn import engine as bt`, lazy `bt.stores.Nautil
 
 ## Quick Start
 
-These examples use indicator providers and reports: install `trade-learn[research]==0.3.5` first.
+These examples use indicator providers and reports: install `trade-learn[research]==0.5.2` first.
 
 **Lite — The Shortest Path** (Ideal for rapid validation, teaching, and target-weight portfolios):
 

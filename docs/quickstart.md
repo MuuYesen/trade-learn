@@ -5,24 +5,26 @@
 直接安装：
 
 ```bash
-pip install trade-learn==0.3.5
+pip install trade-learn==0.5.2
 ```
 
 下面的快速示例使用 TradingView 数据源、内置 TDX 指标及报告；如果要直接运行示例，请安装对应 extras：
 
 ```bash
-pip install "trade-learn[research]==0.3.5"
+pip install "trade-learn[research]==0.5.2"
 ```
 
 推荐使用虚拟环境（如 `uv`）：
 
 ```bash
-uv pip install trade-learn==0.3.5
+uv pip install trade-learn==0.5.2
+# 实盘 extra（NautilusTrader 精确钉预发布版 2.0.0rc7）：uv 必须加 --prerelease=allow，pip 不需要
+uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
 # 或者克隆源码开发模式
 uv pip install ".[research]"
 ```
 
-0.3.5的统一`uv.lock`已通过检查，Store0.2.1已公开。PyPI wheel无需本机Rust工具链；只有源码开发才执行下面的maturin步骤。官方NA/Store组合需要CP313/314，见[执行接入](guides/live.md)。
+0.5.2的统一`uv.lock`已通过检查，Store0.2.1已公开。PyPI wheel无需本机Rust工具链；只有源码开发才执行下面的maturin步骤。官方NA/Store组合需要CP313/314，见[执行接入](guides/live.md)。
 
 如果需要开发 Rust 扩展：
 
