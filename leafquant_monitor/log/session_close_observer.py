@@ -9,12 +9,21 @@ on a late sample, and an on-time close is not sealed without the declared benchm
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 
 from .session_close import SessionClose, session_close_payload
+
+
+def benchmark_window(day, now):
+    """The ``(start, end)`` of the daily-bar request for the session ``day`` (ISO date) when the clock reads ``now``.
+
+    The window is the close day +-2 days; Nautilus refuses a window that ends after now ("end was > now"), which a
+    close day of today or yesterday would produce, so the end is clipped to ``now`` (floored to the microsecond)."""
+    moment = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
+    return moment - timedelta(days=2), min(moment + timedelta(days=2), now)
 
 
 class SessionCloseObserver:

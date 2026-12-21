@@ -111,24 +111,14 @@ def test_a_close_rewritten_after_a_crash_before_its_receipt_gets_a_higher_rev(tm
     assert [p.get("rev", 0) for p in out][:2] == [0, 1]
 
 
-def _benchmark_window(day, now):
-    """The (start, end) the strategy asks Nautilus for when the clock reads ``now`` (a datetime)."""
-    from types import SimpleNamespace
-    from leafquant_monitor.strategy import TradeLogStrategy
-    asked = []
-    fake = SimpleNamespace(monitor_benchmark_instrument='SPX.CBOE', _wall_ns=lambda: int(now.timestamp() * 1e9),
-                           request_bars=lambda bar_type, start, end: asked.append((start, end)))
-    TradeLogStrategy._request_benchmark(fake, day)
-    return asked[0]
-
-
 def test_benchmark_request_never_ends_in_the_future():
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
+    from leafquant_monitor.log.session_close_observer import benchmark_window
     now = datetime(2026, 12, 23, 6, 0, 30, 123456, tzinfo=timezone.utc)
     for day in ("2026-12-23", "2026-12-22"):  # close day is today / yesterday: +2 days would be in the future
-        start, end = _benchmark_window(day, now)
+        start, end = benchmark_window(day, now)
         assert end <= now and start < end
-    assert _benchmark_window("2026-12-23", now)[1] == now
+    assert benchmark_window("2026-12-23", now)[1] == now
     # an old close day keeps its full +-2 day window
-    start, end = _benchmark_window("2026-12-10", now)
-    assert (start, end) == (datetime(2026, 12, 8, tzinfo=timezone.utc), datetime(2026, 12, 12, tzinfo=timezone.utc))
+    assert benchmark_window("2026-12-10", now) == (
+        datetime(2026, 12, 8, tzinfo=timezone.utc), datetime(2026, 12, 12, tzinfo=timezone.utc))
