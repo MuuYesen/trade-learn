@@ -592,7 +592,6 @@
     "hours": 1,
     "records": 50000
   },
-  "legacy": "旧格式（2026-12 前）行带 schema_version 等旧键：解码器按结构识别并抛 LegacyRecord，交给只读 legacy 模块（2027-01-25 删除）；新格式行无版本字段，格式修订追溯只放 run_start（trade_learn 版本、可选 format_rev）",
   "broker_flow_kinds": [
     "deposit",
     "withdrawal",

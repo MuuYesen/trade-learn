@@ -224,7 +224,7 @@ class TradeLogger:
                 raise ValueError('corrupt durable source segment')
             line = json.loads(raw)
             if 'schema_version' in line:
-                continue  # a legacy-format line left in the state directory is not a restart fact of this format
+                raise ValueError('a legacy-format line is in the state directory; migrate or remove it before starting')
             kind, p = line.get('kind', ''), line.get('p', {})
             if kind == 'run_start':
                 if any(p.get(k) != v for k, v in identity.items()):

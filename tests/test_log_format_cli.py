@@ -23,11 +23,10 @@ def test_account_and_market_are_opt_in_and_all_shows_everything():
     assert "【心跳】" in _run(show_all=True)
 
 
-def test_raw_prints_the_jsonl_and_legacy_lines_are_named_not_skipped():
-    legacy = (DEMO.parent / "mt5-legacy.jsonl").read_text().splitlines()[:1]
+def test_raw_prints_the_jsonl_and_old_format_lines_are_reported_as_invalid():
     out = io.StringIO()
-    show(legacy, show_all=True, out=out)
-    assert out.getvalue().startswith("[旧格式]")
+    show(['{"schema_version":1,"source":"MT5","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}'], show_all=True, out=out)
+    assert out.getvalue().startswith("[不合规]") and "schema_version" in out.getvalue()
     assert _run(raw=True).splitlines()[0].startswith('{"run"')
 
 
