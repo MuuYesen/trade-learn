@@ -10,6 +10,24 @@ import pandas as pd
 
 from tradelearn.metrics import factor as factor_metrics
 
+# pandas 2.2 renamed period-end offsets (M -> ME, Q -> QE, A/Y -> YE); pandas 3 rejects the old
+# names.
+_PERIOD_ALIASES = {
+    "M": "ME", "Q": "QE", "A": "YE", "Y": "YE", "BM": "BME", "BQ": "BQE", "BA": "BYE", "BY": "BYE",
+}
+
+
+def _period_alias(freq: str) -> str:
+    """The alias this pandas accepts for ``freq``; old and new period-end names both work."""
+    try:
+        pd.tseries.frequencies.to_offset(freq)
+        return freq
+    except ValueError:
+        modern = _PERIOD_ALIASES.get(freq)
+        if modern is None:
+            raise
+        return modern
+
 
 @dataclass(frozen=True)
 class FactorAnalyzer:
@@ -157,7 +175,7 @@ class FactorAnalyzer:
         frame = values.to_frame("1D")
         if by_time is None:
             return frame.mean()
-        return frame.groupby(pd.Grouper(freq=by_time)).mean()
+        return frame.groupby(pd.Grouper(freq=_period_alias(by_time))).mean()
 
     def mean_return_by_quantile(self, group_neutral: bool = False) -> pd.DataFrame:
         """Return mean forward returns by factor quantile."""

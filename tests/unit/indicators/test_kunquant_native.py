@@ -34,7 +34,9 @@ def native_fixture():
         os.environ.get("TL2_KUNQUANT_FIXTURE", "/private/tmp/tl2-kunquant-upstream/fixture.json")
     )
     if not path.exists():
-        pytest.skip("explicit real native fixture has not been compiled")
+        # Needs a compiled KunQuant native library (external build). The Release workflow builds it
+        # from the installed wheel ("Installed native indicators") and allows zero skips there.
+        pytest.skip("requires the compiled KunQuant native fixture (TL2_KUNQUANT_FIXTURE)")
     result = json.loads(path.read_text())
     assert all(Path(value).exists() for value in result["libraries"].values())
     assert set(result["metadata"]) == {"basic", "alpha101", "alpha158"}

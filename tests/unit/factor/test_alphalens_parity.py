@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 
 from tradelearn.factor import FactorAnalyzer, alpha101, clean_factor_and_forward_returns
 from tradelearn.metrics.factor import quantile_turnover
@@ -41,7 +40,8 @@ def test_factor_analyzer_matches_alphalens_core_metrics() -> None:
         lower_quant=1,
         std_err=expected_std_error,
     )
-    expected_spread = expected_spread["1D"]
+    # alphalens-reloaded >= 0.5 halves the spread (100% gross); TL keeps the raw difference.
+    expected_spread = expected_spread["1D"] * 2
     expected_spread.name = "mean_returns_spread"
     pd.testing.assert_series_equal(
         analyzer.compute_mean_returns_spread()[0],
@@ -81,7 +81,7 @@ def test_factor_analyzer_matches_alphalens_extended_metrics() -> None:
 
     expected_mean_ic = alphalens_perf.mean_information_coefficient(
         alphalens_clean,
-        by_time="M",
+        by_time="ME",
     )
     pd.testing.assert_frame_equal(
         analyzer.mean_information_coefficient(by_time="M"),
@@ -114,9 +114,10 @@ def test_factor_analyzer_matches_alphalens_extended_metrics() -> None:
             group_adjust=False,
         )[1],
     )
-    expected_spread = expected_spread["1D"]
+    # alphalens-reloaded >= 0.5 halves the spread (100% gross); TL keeps the raw difference.
+    expected_spread = expected_spread["1D"] * 2
     expected_spread.name = "mean_returns_spread"
-    expected_spread_error = expected_spread_error["1D"]
+    expected_spread_error = expected_spread_error["1D"] * 2
     expected_spread_error.name = "mean_returns_spread_std_error"
 
     spread, spread_error = analyzer.compute_mean_returns_spread()
@@ -187,9 +188,9 @@ def test_alpha101_clean_data_matches_alphalens_extended_metrics() -> None:
 
     expected_mean_ic = alphalens_perf.mean_information_coefficient(
         alphalens_clean,
-        by_time="M",
+        by_time="ME",
     )
-    actual_mean_ic = actual_ic.groupby(pd.Grouper(freq="M")).mean()
+    actual_mean_ic = actual_ic.groupby(pd.Grouper(freq="ME")).mean()
     pd.testing.assert_frame_equal(actual_mean_ic, expected_mean_ic, check_freq=False)
 
     period_analyzer = analyzer[1]
@@ -218,9 +219,10 @@ def test_alpha101_clean_data_matches_alphalens_extended_metrics() -> None:
             group_adjust=False,
         )[1],
     )
-    expected_spread = expected_spread["1D"]
+    # alphalens-reloaded >= 0.5 halves the spread (100% gross); TL keeps the raw difference.
+    expected_spread = expected_spread["1D"] * 2
     expected_spread.name = "mean_returns_spread"
-    expected_spread_error = expected_spread_error["1D"]
+    expected_spread_error = expected_spread_error["1D"] * 2
     expected_spread_error.name = "mean_returns_spread_std_error"
     spread, spread_error = period_analyzer.compute_mean_returns_spread()
     pd.testing.assert_series_equal(spread, expected_spread, check_freq=False)
@@ -428,7 +430,6 @@ def _alphalens_clean_multi_period(clean: pd.DataFrame) -> pd.DataFrame:
 
 
 def _alphalens_performance():
-    pytest.importorskip("alphalens")
     from alphalens import performance
 
     return performance

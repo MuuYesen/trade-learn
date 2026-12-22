@@ -11,11 +11,14 @@ trade-learn 0.2.6 支持以下订单类型（表内价格为应用滑点前的 r
 | 类型 | 何时触发 | 成交价 |
 |---|---|---|
 | **Market（市价）** | 立即（下一根 bar 的执行时点） | 配置的执行时点价（默认 next open）+ 滑点 |
+| **Close（收盘价市价）** | 下单后的下一根有效 bar，不受 `trade_on_close` 影响（下单所在 bar 上不成交） | 该 bar 的 close + 滑点；与 backtrader `Order.Close` 一致 |
 | **Limit（限价）** | 下一根 bar 的 high/low 触达 limit 时 | 买：`min(limit, next_open)`<br>卖：`max(limit, next_open)` |
 | **Stop（止损）** | high/low 触达 stop 时 | 默认 next-open 模式：买入跳空高开取 open、盘中触达取 stop，即 `max(open, stop)`；卖出反向，即 `min(open, stop)` |
 | **Stop-Limit（止损限价）** | stop 触发后再按 limit 规则撮合 | Python 门面：`price` 表示 stop 触发价、`pricelimit` 表示 limit 成交价 |
 | **StopTrail（跟踪止损）** | 触达上一根有效 bar 保存的跟踪线 | 按 Stop 的跳空 / 触达规则成交 |
 | **StopTrailLimit（跟踪止损限价）** | 跟踪线触发后成为持续有效的限价单 | 仅在触发之后满足 `pricelimit` 时成交 |
+
+Close 单仅在 Engine（backtrader 兼容）入口通过 `exectype=Order.Close` 提供，Lite 入口只暴露市价/限价/止损，不提供 Close。下一根 bar 无效（无成交量或价格非有限）时，Close 与 Market 一样不成交并以 Rejected/Margin 终态作废。`Historical` 等未实现的订单类型在下单时抛出 `NotImplementedError`，不再静默按市价处理。
 
 ## 默认成交时点
 

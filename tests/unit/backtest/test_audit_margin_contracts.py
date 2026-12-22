@@ -58,14 +58,20 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize("runner", ["single", "native-multi", "python-multi"])
+def _cross_asset(case):
+    return any(target for batch in case[1] for _, _, target in batch)
+
+
+# The single-feed runner cannot express a cross-asset case: those run only on the multi-feed runners.
+RUNNER_CASES = [(runner, case) for case in CASES for runner in ("single", "native-multi", "python-multi")
+                if not (runner == "single" and _cross_asset(case))]
+
+
 @pytest.mark.parametrize("mode", ["exact", "smart"])
 @pytest.mark.parametrize("on_close", [False, True])
-@pytest.mark.parametrize("case", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.parametrize("runner,case", RUNNER_CASES, ids=[f"{case[0]}-{runner}" for runner, case in RUNNER_CASES])
 def test_margin_available_funds(monkeypatch, runner, mode, on_close, case):
     _, actions, prices, commission, mult, statuses, positions, cash = case
-    if runner == "single" and any(target for batch in actions for _, _, target in batch):
-        pytest.skip("cross-asset scenario needs multiple feeds")
 
     class Orders(Strategy):
         def init(self):

@@ -13,7 +13,7 @@ def is_notebook():
         # Handle some cases where shell exists but isn't a full notebook
         if "google.colab" in sys.modules:
             return True
-    except Exception:
+    except Exception:  # silent-except: terminal capability probe; falls back to plain console output
         pass
     return False
 
@@ -27,7 +27,7 @@ if is_notebook():
         # Test if it can be initialized without error (some envs have the module but fail at runtime)
         _tqdm_class = _notebook_tqdm
         DEFAULT_FILE = sys.stdout
-    except Exception:
+    except Exception:  # silent-except: terminal capability probe; falls back to plain console output
         pass
 
 if _tqdm_class is None:
@@ -57,7 +57,7 @@ class smart_tqdm(_tqdm_class):
             if hasattr(self, 'n') and self.n > 0 and getattr(self, "last_print_n", 0) == 0:
                 try:
                     self.display()
-                except Exception:
+                except Exception:  # silent-except: progress-bar redraw only
                     pass
         super().close()
 

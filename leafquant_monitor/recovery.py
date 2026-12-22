@@ -112,7 +112,7 @@ class RecoveryIndex:
                         break
                     if len(raw)>96*1024:raise ValueError('invalid recovery source line')
                     fact=json.loads(raw)
-                    if 'schema_version' in fact:continue  # legacy-format lines are not restart facts of this format
+                    if 'run' not in fact:continue  # not a line of this format: never a restart fact
                     fact=self._compact(fact)
                     if fact is None:continue
                     key=self.record_key(fact)

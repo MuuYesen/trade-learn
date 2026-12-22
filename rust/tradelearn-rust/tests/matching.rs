@@ -424,3 +424,31 @@ fn bt_precision_retains_input_quantity_price_and_fee_without_rounding() {
     let legacy = match_order(&submitted, &current, &options()).unwrap();
     assert_eq!(legacy.price, 105.210526);
 }
+
+#[test]
+fn close_orders_fill_at_the_bar_close_regardless_of_trade_on_close() {
+    let buy = order(OrderType::Close, OrderSide::Buy);
+    let sell = order(OrderType::Close, OrderSide::Sell);
+    let coc = ExecutionOptions {
+        trade_on_close: true,
+        ..options()
+    };
+    let slipped = ExecutionOptions {
+        slippage: SlippageModel::Fixed(FixedSlippage { amount: 0.25 }),
+        ..options()
+    };
+
+    assert_close(match_order(&buy, &bar(), &options()).unwrap().price, 11.0);
+    assert_close(match_order(&sell, &bar(), &coc).unwrap().price, 11.0);
+    assert_close(match_order(&buy, &bar(), &slipped).unwrap().price, 11.25);
+    assert_close(match_order(&sell, &bar(), &slipped).unwrap().price, 10.75);
+    assert_close(match_order_smart(&buy, &bar(), &options()).unwrap().price, 11.0);
+    assert_close(match_order_smart(&sell, &bar(), &coc).unwrap().price, 11.0);
+}
+
+#[test]
+fn close_orders_do_not_fill_on_invalid_bars() {
+    let buy = order(OrderType::Close, OrderSide::Buy);
+    assert!(match_order(&buy, &non_tradable_bar(), &options()).is_none());
+    assert!(match_order_smart(&buy, &non_tradable_bar(), &options()).is_none());
+}

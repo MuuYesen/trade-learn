@@ -22,6 +22,7 @@ def _safe_error_reason(exc_or_msg):
     return text[:200]
 
 from .source_retry import RetryingSourceFileSender
+from ._diagnostics import LogDiagnostics
 from .recovery import RecoveryIndex
 from .publications import source_publication, retire_source_sidecars
 
@@ -203,6 +204,7 @@ class BackgroundSender:
         self._consecutive_errors = 0
         self._last_error_log_at = None
         self._last_error_type = None
+        self._diagnostics = LogDiagnostics()
         self._state = {
             'running': False,
             'error': None,
@@ -227,15 +229,13 @@ class BackgroundSender:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(f'.health.{os.getpid()}.{threading.get_ident()}.tmp')
-            payload = json.dumps(self._state, sort_keys=True, separators=(',', ':'))
+            payload = json.dumps(self.health(), sort_keys=True, separators=(',', ':'))
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                os.write(fd, payload.encode('utf-8'))
-            finally:
-                os.close(fd)
+            with os.fdopen(fd, 'w', encoding='utf-8') as file:
+                file.write(payload)
             os.replace(tmp, path)
-        except Exception:
-            pass
+        except OSError:
+            self._diagnostics.report('health_write_failed')
 
     def _record_error_log(self, err_type, reason):
         now = time.monotonic()
@@ -340,7 +340,7 @@ class BackgroundSender:
             self._write_health_file()
 
     def health(self):
-        return dict(self._state)
+        return dict(self._state, degraded=self._diagnostics.counts())
 
     def close(self, timeout=30):
         self.stop.set()

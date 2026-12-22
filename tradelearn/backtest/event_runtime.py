@@ -49,11 +49,11 @@ def _safe_cleanup_diagnostic(primary_error, cleanup_error):
         if callable(add_note):
             add_note(message)
             return
-    except BaseException:
+    except BaseException:  # silent-except: add_note is best effort; the warning below carries the same message
         pass
     try:
         warnings.warn(message, RuntimeWarning, stacklevel=3)
-    except BaseException:
+    except BaseException:  # silent-except: last-resort channel; the primary failure is raised unchanged
         pass  # Warning handlers/filters cannot override the primary failure.
 
 

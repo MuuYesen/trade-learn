@@ -4,9 +4,15 @@ on:
   pull_request:
   push:
     branches: ["master", "publish/**", "release/**"]
+  workflow_call:
+    inputs:
+      matrix:
+        description: "Test matrix as JSON; the Release workflow calls this with the gate cell only"
+        type: string
+        default: ""
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}${{ inputs.matrix && '-gate' || '' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +25,13 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv lock --check
+
+  silent-exceptions:
+    name: no silent broad exception handlers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_silent_exceptions.py leafquant_monitor tradelearn tradelearn_runtime
 
   bootstrap:
     name: oracle and selected-profile bootstrap
@@ -49,9 +62,7 @@ jobs:
       PYTHONUTF8: "1"
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+      matrix: ${{ fromJSON(inputs.matrix || '{"os":["ubuntu-latest","macos-latest","windows-latest"],"python-version":["3.11","3.12","3.13","3.14"]}') }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -64,7 +75,7 @@ jobs:
       - run: uv pip install -e . --group dev --group ci --group oracle
       - run: python scripts/check_ci_dependencies.py
       - run: uv run --no-sync ruff check tradelearn/core tradelearn/data tradelearn/factor tradelearn/indicators tradelearn/metrics tradelearn/report tradelearn/integrations tests/unit/core tests/unit/data tests/unit/factor tests/unit/indicators tests/unit/metrics tests/unit/report tests/unit/integrations tests/golden tests/consistency scripts
-      - run: uv run --no-sync pytest --junitxml=pytest-results.xml
+      - run: uv run --no-sync pytest -n auto --junitxml=pytest-results.xml
       - name: Expose test failures in public annotations
         if: failure()
         run: python scripts/report_test_failures.py pytest-results.xml
@@ -145,7 +156,7 @@ jobs:
       - run: python .github/actions/prepare-ci-environment.py --python 3.13
       - run: uv pip install -e '.[nautilus,tl-store]' --group dev --group ci --group oracle
       - run: python scripts/check_ci_dependencies.py
-      - run: uv run --no-sync pytest tests/test_observation_clock_domain.py tests/test_sdk_tl_version_boundary.py tests/test_live*.py tests/test_native_fill_void_projection.py tests/test_native_cash_subset.py tests/test_monitor_fill_identity_recovery.py tests/test_log_logger_fill_revisions_and_identity.py tests/test_log_logger_recorder_contract.py tests/test_framework_snapshot_margins.py tests/test_trade_log_strategy.py tests/test_trade_log_observations.py tests/test_trade_log_sdk_decision.py tests/test_trade_log_tradelearn.py tests/unit/engine --junitxml=na-results.xml
+      - run: uv run --no-sync pytest tests/test_observation_clock_domain.py tests/test_sdk_tl_version_boundary.py tests/test_live*.py tests/test_native_fill_void_projection.py tests/test_native_cash_subset.py tests/test_monitor_fill_identity_recovery.py tests/test_log_logger_fill_revisions_and_identity.py tests/test_log_logger_recorder_contract.py tests/test_framework_snapshot_margins.py tests/test_framework_snapshot_partial.py tests/test_trade_log_strategy.py tests/test_trade_log_observations.py tests/test_trade_log_sdk_decision.py tests/test_trade_log_tradelearn.py tests/unit/engine --junitxml=na-results.xml
       - name: Expose official NA boundary failures
         if: failure()
         run: python scripts/report_test_failures.py na-results.xml
