@@ -27,7 +27,7 @@ jobs:
     if: github.event_name == 'pull_request' && !inputs.matrix
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: read
+      contents: read
     outputs:
       docs-only: ${{ steps.paths.outputs.docs-only }}
     steps:
