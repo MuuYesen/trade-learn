@@ -1,3 +1,4 @@
+from decimal import Decimal
 from types import SimpleNamespace as NS
 from leafquant_monitor.snapshots import framework_snapshot
 
@@ -35,3 +36,40 @@ def test_unavailable_order_collection_is_unknown_not_empty_or_partial():
     value=framework_snapshot(cache,'ACCOUNT-1','STRATEGY-1',observed_ts_ns=20)
     assert value['open_orders'] is None and value['missing']['open_orders']=='cache_query_unavailable'
     assert value['positions']==[]
+
+
+def test_framework_snapshot_keeps_currencies_and_never_fabricates_equity():
+    balances = {'BTC': NS(currency='BTC', total=Decimal('1.00000001'), free=Decimal('1'), locked=Decimal('.00000001')),
+                'USD': NS(currency='USD', total=Decimal('200'), free=Decimal('180'), locked=Decimal('20'))}
+    account = NS(id='account-001', account_type=NS(name='CASH'), last_event=NS(ts_event=100, ts_init=101, is_reported=True, info={'native': 'kept'}),
+                 balances=lambda: balances)
+    cache = NS(account=lambda account_id: account, positions_open=lambda **kw: [], orders_open=lambda **kw: [], orders_inflight=lambda **kw: [])
+    result = framework_snapshot(cache, 'account-001', 'strategy-001', observed_ts_ns=200)
+    assert {row['currency'] for row in result['balances']} == {'USD', 'BTC'}
+    assert result['equity'] is None
+    assert result['source_ts_ns'] == 100
+    assert result['native_info'] == {'native': 'kept'}
+    assert result['positions_scope'] == 'strategy_cache'
+
+
+def test_framework_snapshot_preserves_position_realized_pnl_currency():
+    class Money:
+        currency=NS(code='EUR',name='Euro')
+        def as_decimal(self):return Decimal('1.2345')
+    account=NS(id='account-001',account_type=NS(name='MARGIN'),last_event=NS(ts_event=1),balances=lambda:{})
+    position=NS(realized_pnl=Money(),quantity=Decimal('1'))
+    cache=NS(account=lambda _:account,positions_open=lambda **_: [position],orders_open=lambda **_:[],orders_inflight=lambda **_:[])
+    row=framework_snapshot(cache,'account-001','strategy-001',observed_ts_ns=2)
+    assert row['positions'][0]['realized_pnl']=='1.2345'
+    assert row['positions'][0]['realized_pnl_currency']=='EUR'
+
+
+def test_snapshot_account_mapping_queries_native_but_keeps_outer_binding():
+    seen = []
+    cache = NS(account=lambda identity: seen.append(str(identity)))
+    result = framework_snapshot(cache, 'stable-business-account', 'business-grid',
+        observed_ts_ns=200, framework_account_id='BYBIT-001', framework_strategy_id='Grid-000')
+    assert seen == ['BYBIT-001']
+    assert result['account_id'] == 'stable-business-account'
+    assert result['framework_account_id'] == 'BYBIT-001'
+    assert result['framework_strategy_id'] == 'Grid-000'

@@ -132,3 +132,32 @@ def test_the_account_binding_is_checked_and_an_extra_cannot_rewrite_the_validate
     with pytest.raises(ValueError):
         MonitorSettings("CTRADER", "ic-test", "123", str(tmp_path), framework_account_id=" bad")
     logger.close()
+
+
+def test_a_rejected_price_revision_does_not_poison_the_retry_or_the_correction_parent(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    first = order_filled("C1", "T1", px="100", venue_order_id="V1")
+    revised = order_filled("C1", "T1", px="101", venue_order_id="V1")
+    logger.record_event("order_filled", first)
+    append = recorder.append
+    recorder.append = lambda raw: False
+    with pytest.raises(RuntimeError):
+        logger.record_event("order_filled", revised)
+    assert str(revised.event_id) not in logger._fill_events
+    assert next(iter(logger._fills.values()))["event_id"] == str(first.event_id)
+    recorder.append = append
+    logger.record_event("order_filled", revised)
+    payload = _records(recorder, "order_filled")[-1].payload
+    assert payload["revision"] == 1 and payload["correction_of"] == str(first.event_id)
+    logger.close()
+
+
+@pytest.mark.parametrize("extra", [dict(event_id="forged"), dict(trade_id="forged"), dict(revision=90),
+                                   dict(quantity="2"), dict(execution_source_ts_ns=22), dict(trace_id="forged")])
+def test_an_extra_cannot_rewrite_the_native_execution_or_its_revision(tmp_path, extra):
+    logger, recorder = _logger(tmp_path)
+    with pytest.raises(ValueError):
+        logger.record_event("order_filled", order_filled("C1", "T1", venue_order_id="V1"), extra=extra)
+    assert not _records(recorder, "order_filled")
+    assert not logger._fill_events
+    logger.close()

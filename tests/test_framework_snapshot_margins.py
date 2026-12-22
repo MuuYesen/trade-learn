@@ -69,3 +69,9 @@ def test_official_account_state_preserves_ctrader_funds_info_without_computation
     assert result['native_info']==info
     assert result['equity'] is None
     assert result['missing']['equity']=='not_exposed_as_standard_field'
+
+
+def test_official_currency_uses_code_not_descriptive_name():
+    from nautilus_trader.model import Currency
+    from leafquant_monitor.snapshots import public_value
+    assert public_value(Currency.from_str('USDT'))=='USDT'
