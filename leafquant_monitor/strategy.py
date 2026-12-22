@@ -252,11 +252,13 @@ class TradeLogStrategy(Strategy):
 
     def _request_benchmark(self, day):
         """Ask Nautilus' standard daily-bar request for the benchmark; the answer arrives in on_historical_data."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timezone
         from nautilus_trader.model import BarType
+        from .log.session_close_observer import benchmark_window
         bar_type = BarType.from_str(f'{self.monitor_benchmark_instrument}-1-DAY-LAST-EXTERNAL')
-        moment = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
-        self.request_bars(bar_type, start=moment - timedelta(days=2), end=moment + timedelta(days=2))
+        now = datetime.fromtimestamp(self._wall_ns() // 1_000 / 1_000_000, timezone.utc)
+        start, end = benchmark_window(day, now)
+        self.request_bars(bar_type, start=start, end=end)
 
     def on_historical_data(self, data):
         self._observe(self._capture_benchmark, data)

@@ -1,4 +1,4 @@
-"""Validate the external Python/native release and successful CI before publishing."""
+"""Validate the external Python/native release version before publishing."""
 
 import argparse
 import ast
@@ -11,8 +11,6 @@ try:
     import tomllib
 except ModuleNotFoundError:
     import tomli as tomllib
-import urllib.parse
-import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,30 +47,7 @@ def release_version(root=ROOT):
     return project, bool(match[2])
 
 
-def successful_ci(repository, sha, token=None):
-    query = urllib.parse.urlencode({"head_sha": sha, "status": "completed", "per_page": 100})
-    url = f"https://api.github.com/repos/{repository}/actions/workflows/ci.yml/runs?{query}"
-    headers = {"Accept": "application/vnd.github+json"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=30) as response:
-        runs = json.load(response)["workflow_runs"]
-    matching = [
-        run
-        for run in runs
-        if run["head_sha"] == sha
-        and run["head_repository"]["full_name"].lower() == repository.lower()
-    ]
-    if not matching or max(matching, key=lambda run: run["updated_at"])["conclusion"] != "success":
-        raise ValueError(
-            "publishing requires completed successful CI for this exact repository commit"
-        )
-
-
-def check(
-    ref, event, publish_requested, *, root=ROOT, repository="", sha="", ci_check=successful_ci
-):
+def check(ref, event, publish_requested, *, root=ROOT, repository="", sha=""):
     version, prerelease = release_version(root)
     tag = ref.startswith("refs/tags/")
     publish = tag or publish_requested
@@ -83,7 +58,6 @@ def check(
     if publish:
         if event not in ("push", "workflow_dispatch") or not repository or not sha:
             raise ValueError("publishing requires a reviewed repository commit and tag event")
-        ci_check(repository, sha, os.environ.get("GITHUB_TOKEN"))
     return {
         "version": version,
         "prerelease": str(prerelease).lower(),

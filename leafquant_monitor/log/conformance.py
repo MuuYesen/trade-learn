@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import sys
 
-from .decode import Decoder, InvalidRecord, LegacyRecord
+from .decode import Decoder, InvalidRecord
 from .timing import TimingIndex
 
 RESPONSE = ('order_accepted', 'order_rejected')
@@ -29,9 +29,6 @@ def check(lines, *, source=None, account_id=None, require_fill_detail=False, req
     for number, line in enumerate(lines, 1):
         try:
             record = decoder.feed(line)
-        except LegacyRecord:
-            failures.append(f'line {number}: legacy-format line in a new-format run')
-            continue
         except InvalidRecord as exc:
             failures.append(f'line {number}: {exc}')
             continue
