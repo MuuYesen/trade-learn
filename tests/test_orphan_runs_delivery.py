@@ -28,6 +28,9 @@ elif how == "close":
     lg.close()
 elif how == "exit":
     os._exit(0)
+elif how == "hold":
+    print("HELD", flush=True)
+    time.sleep(60)
 '''
 
 
@@ -57,7 +60,7 @@ def _delivered_tags(queue):
     tags = set()
     for message in queue.messages:
         if message.kind == "source_chunk":
-            for tag in "ABCD":
+            for tag in "ABCDEF":
                 if f'"tag":"{tag}"'.encode() in message.payload or f'"tag": "{tag}"'.encode() in message.payload:
                     tags.add(tag)
     return tags
@@ -88,5 +91,41 @@ def test_every_run_left_behind_by_kill_or_fast_exit_is_delivered_before_any_segm
         assert _delivered_tags(queue) == {"A", "B", "C", "D"}
         # No archive receipt was ever returned: every sealed segment must still be on disk.
         assert sorted((state / "segments").glob("*.log"))
+    finally:
+        sender.close()
+
+
+def test_a_second_process_on_a_held_state_directory_fails_loudly_and_loses_nothing(tmp_path):
+    """The directory lock must never degrade into a process that records nothing, nor strand the holder's records."""
+    from leafquant_monitor.logger import MonitorSettings
+    from leafquant_monitor.sender import SegmentSender
+
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    script = tmp_path / "child.py"
+    script.write_text(CHILD)
+    holder = subprocess.Popen([sys.executable, str(script), str(state), "E", "3", "hold"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "HELD"
+        second = _run(state, "F", "close")
+        assert second.returncode != 0, "a second writer on a held directory must not start silently"
+        assert b"locked" in second.stderr
+    finally:
+        holder.kill()
+        holder.wait(timeout=30)
+        holder.stdout.close()
+        holder.stderr.close()
+    # The killed holder's records, and a later clean run, are both delivered.
+    assert _run(state, "D", "close").returncode == 0
+    settings = MonitorSettings("MT5", "s", "a", str(state), receipt_origin="https://receipts.example.org",
+                               archive_binding_id="internal-test")
+    queue = Queue()
+    sender = SegmentSender(settings, queue, "queue", receipt_client=NoReceipts())
+    try:
+        for _ in range(3):
+            sender.send_once()
+        assert _delivered_tags(queue) == {"E", "D"}
+        assert not any(b'"tag":"F"' in m.payload or b'"tag": "F"' in m.payload for m in queue.messages)
     finally:
         sender.close()
