@@ -166,3 +166,102 @@ def test_tick_callbacks_emit_no_success_logs(tmp_path):
     assert r.strategy.count == 5
     assert len(recorder.records) == before
     r.stop()
+
+
+# --- rewritten for the trading log format ---
+
+def test_no_super_diamond_provider_once_and_business_once(tmp_path):
+    config, logger, recorder, providers = configured(tmp_path, provider=True)
+    class Left(TradeLogStrategy): pass
+    class Right(TradeLogStrategy): pass
+    class User(Left, Right):
+        def __init__(self): self.calls = []
+        def next(self): self.calls.append('next')
+        def notify_order(self, order): self.calls.append('notify')
+    r = runtime(config, User)
+    r.start()
+    r.step_market('A', bar(1))
+    r.step_broker(NS(status='Filled'))
+    r.stop()
+    r.stop()
+    assert providers == [r.strategy]
+    assert r.strategy.calls == ['next', 'notify']
+    assert sum(x['p'].get('event') == 'lifecycle.closed' for x in recorder.records) == 1
+    assert recorder.closes == 0
+    assert r.strategy.monitor_logger is logger
+
+
+@pytest.mark.parametrize('failure', ['append', 'flush', 'close'])
+def test_local_failures_visible_and_do_not_replace_business_or_stop(tmp_path, failure, caplog):
+    config, _, recorder, _ = configured(tmp_path, own=True, failure=failure)
+    r = runtime(config)
+    with pytest.warns(RuntimeWarning, match='observer'):
+        r.start()
+        r.stop()
+    assert r.strategy.calls == ['start', 'stop']
+    assert sum('TL monitor observation failed' in m for m in caplog.messages) >= 1
+    assert recorder.closes == 1
+
+
+def test_primary_business_exception_survives_stop_observer_and_handler_failures(tmp_path, caplog):
+    config, _, recorder, _ = configured(tmp_path, own=True)
+    primary = LookupError('business-primary')
+    def bad_handler(failure): raise OSError('handler')
+    config = replace(config, error_handler=bad_handler)
+    class Broken(TradeLogStrategy):
+        def next(self): raise primary
+        def stop(self): raise ValueError('cleanup-secondary')
+    r = runtime(config, Broken)
+    r.start()
+    recorder.failure = 'append'
+    with pytest.warns(RuntimeWarning, match='observer'):
+        with pytest.raises(LookupError) as caught:
+            r.step_market('A', bar(1))
+    assert caught.value is primary
+    assert sum('TL monitor observation failed' in m for m in caplog.messages) >= 2
+    assert recorder.closes == 1
+
+
+def test_intent_notify_are_context_only_and_no_tick_records(tmp_path):
+    config, _, recorder, _ = configured(tmp_path)
+    r = runtime(config)
+    r.start()
+    before = len(recorder.records)
+    for i in range(1, 6): r.step_market('A', bar(i))
+    assert len(recorder.records) == before
+    # The TL intent event is context only: the order_intent is written at the real submit, not at this event.
+    emit_domain(r.strategy, 'intent.submit_order', 'after',
+                dict(order=dict(client_oid='cid'), runtime_context=dict(ts_event_ns=123, sequence=2)))
+    r.step_broker(NS(status='Filled', ref=1))
+    assert len(recorder.records) == before
+    assert not any(row['kind'] in ('order_intent', 'order_context') or row['kind'].startswith('order_filled')
+                   for row in recorder.records)
+    r.stop()
+
+
+def test_intent_does_not_copy_tick_feed_or_execution_projection(tmp_path, caplog):
+    config, _, recorder, _ = configured(tmp_path)
+    r = runtime(config)
+    r.start()
+    before = len(recorder.records)
+    emit_domain(r.strategy, 'intent.submit_order', 'after', dict(
+        side='buy', size=1, price=10, exectype='limit', controls={'client_oid':'intent-1'},
+        data={'_name':'A','open':float('nan')},
+        order={'ref':1,'info':{'client_oid':'intent-1'},
+               'executed':{'price':float('nan'),'size':1}},
+        runtime_context={'symbol':'A','ts_event_ns':123}))
+    assert not any('observation failed' in m for m in caplog.messages)
+    assert len(recorder.records) == before  # nothing of the tick feed or the execution projection is written
+    assert 'nan' not in json.dumps(recorder.records).lower()
+    r.stop()
+
+
+def test_context_is_structured_and_copied_from_caller(tmp_path):
+    config, _, recorder, _ = configured(tmp_path)
+    r = runtime(config)
+    config.context['environment'] = 'live'  # the caller's later mutation must not reach the running monitor
+    r.start()
+    assert recorder.records[0]['kind'] == 'run_start' and recorder.records[0]['p']['source'] == 'TL-PAPER'
+    r.stop()
+
+
