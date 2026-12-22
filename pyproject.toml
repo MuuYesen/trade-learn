@@ -79,6 +79,7 @@ tl-store = [
 dev = [
     "pytest",
     "pytest-cov",
+    "pytest-xdist",
     "ruff",
     "interrogate",
     "cibuildwheel",
