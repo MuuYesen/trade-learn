@@ -15,7 +15,8 @@
 - `order_intent` 记录写入 `purpose`、`target`、`pre_position`（`{quantity, side}`）及 `details.target_position`/`parent_order`/`replaces`；此前新日志格式迁移后这些用途字段丢失。
 - 直接实例化 `ExecutionHost` 并传入 `monitor` 时给出明确的 `TypeError`（需通过 `cerebro.run(monitor=...)` 启用日志），不再是原生 `Strategy.__init__` 的不透明错误。
 - 日志管线降级计数与静默异常 lint（`scripts/check_silent_exceptions.py`）。
-- `[tl-store]` extra 精确钉 `tl-store==0.2.2`；`scripts/finalize_wheel.py` 增加 `extend` 钩子，tl-store 复用同一份实现。
+- `scripts/finalize_wheel.py` 增加 `extend` 钩子，tl-store 复用同一份实现。
+- 发布流程简化：tag 流水线自己跑门禁（Linux CPython 3.13 的完整测试、构建 wheel 后的安装冒烟、official NA 边界），不再要求该提交在 master 上的 push CI 全绿；完整平台矩阵留在 PR 与每晚；测试并行（`pytest -n auto`）。
 - 测试：TradingView 硬截止用例不再用 0.2 秒墙钟上限（CI 抖动导致偶发失败）。
 
 ### [0.5.2] - 2026-12-20
