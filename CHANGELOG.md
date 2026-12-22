@@ -7,7 +7,7 @@
 
 ## [Unreleased]
 
-- CI 的默认测试矩阵为 Ubuntu Python 3.11–3.14、macOS 和 Windows Python 3.13。手动运行 CI 时可用 `full: true` 恢复 12 个组合。
+- PR 的 CI 测试矩阵精简为 Ubuntu Python 3.11–3.14、macOS 和 Windows Python 3.13（6 个组合）；push 到 master、publish/**、release/** 仍跑全部 12 个组合，手动运行 CI 时可用 `full: true` 跑全部 12 个组合。
 - 仅修改 `docs/**` 或 Markdown 文件的 PR 跳过矩阵测试、一致性测试、oracle-readiness 和 official NA 边界检查。仓库根目录的 `README*.md` 和 `CHANGELOG.md` 仍触发完整的默认检查。
 
 ### [0.5.3] - 2026-12-22
