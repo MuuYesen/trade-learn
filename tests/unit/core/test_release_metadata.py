@@ -1,4 +1,4 @@
-"""Publishing is gated on one external version and the exact tag; the CI gates run in the Release workflow."""
+"""Publishing is gated on one external version and the exact tag; CI gates run in Release."""
 
 import importlib.util
 from pathlib import Path
