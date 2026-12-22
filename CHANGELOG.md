@@ -13,6 +13,7 @@
 - StopTrail/StopTrailLimit 缺 `trailamount`/`trailpercent` 时下单即抛 `ValueError`；此前订单被接受后永远不会成交。
 - `buy/sell/close` 的额外关键字参数保存到 `order.info`（与 backtrader 一致），此前被静默丢弃。
 - `buy_bracket/sell_bracket` 的 `oargs` 里再给 `valid`/`trailamount`/`trailpercent` 时覆盖同名参数（与 backtrader 一致），此前抛 `TypeError`。
+- `[tl-store]` extra 精确钉 `tl-store==0.2.2`。
 
 ### [0.5.3] - 2026-12-22
 
