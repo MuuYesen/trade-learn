@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "trade-learn"
-version = "0.5.2"
+version = "0.5.3"
 description = "Python quantitative research framework for traditional and ML strategies."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -79,6 +79,7 @@ tl-store = [
 dev = [
     "pytest",
     "pytest-cov",
+    "pytest-xdist",
     "ruff",
     "interrogate",
     "cibuildwheel",
@@ -121,6 +122,7 @@ oracle = [
     "backtesting>=0.6.5",
     "backtrader==1.9.78.123",
     "opentdx; python_version >= '3.12'",
+    "alphalens-reloaded>=0.5.1",
 ]
 
 [tool.maturin]

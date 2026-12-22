@@ -92,16 +92,17 @@ Engine批量订单通知按下一Broker周期交付快照，订单ref公开稳�
 
 ## 订单用途与目标
 
-Engine、Lite 及组合权重提交共用原有 `intent.submit_order`。日志策略将该事件写入 `order_context`，其中 `context_type="tradelearn_intent"`，字段在 `fields.details`。
+Engine、Lite 及组合权重提交共用原有 `intent.submit_order`。日志策略把该事件的用途信息写入同一订单的 `order_intent` 记录（交易日志格式，下单前写入）：`purpose`、`target`、`pre_position` 为 `p` 内的顶层可选字段，`target_position`、`parent_order`、`replaces` 在 `p.details`。
 
 | 字段 | 口径 |
 |---|---|
 | `purpose` | `rebalance` 表示目标仓位或组合目标权重，`trade` 表示常规交易。括号单的子单沿用主单用途 |
-| `target` | 调仓目标为 `{"type": "size" | "value" | "percent" | "weight", "value": 数值}`，常规交易为 `null`。比例以 1 表示 100% |
-| `pre_position` | 下单前券商投影提供的有符号实际持仓。不可得时为 `null` |
-| `target_position` | 调仓委托的有效目标数量，即 `pre_position` 加有符号委托数量。反映取整和数量限制，持仓不可得时为 `null` |
-| `order` | 成功提交后的标识，包括可用的 `ref`、`client_oid`、`order_id` |
-| `parent_order`、`replaces` | 存在对应关联时记录原单可用的 `ref`、`client_oid` |
+| `target` | 调仓目标为 `{"type": "size" | "value" | "percent" | "weight", "value": 数值}`，常规交易不写。比例以 1 表示 100% |
+| `pre_position` | 下单前券商投影提供的有符号实际持仓，写成 `{"quantity": 非负绝对数量, "side": "LONG"|"SHORT"|"FLAT"}`（FLAT 时数量为 `"0"`）。不可得时不写 |
+| `details.target_position` | 调仓委托的有效目标数量，即 `pre_position` 加有符号委托数量。反映取整和数量限制，持仓不可得时不写 |
+| `details.parent_order`、`details.replaces` | 存在对应关联时记录原单可用的 `ref`、`client_oid` |
+
+订单自身标识即记录的 `client_order_id`，不再重复写 `order`。
 
 `order_target_percent` 保留原有按账户权益计算目标价值的路径。普通股票按价值差额计算委托数量并向零取整，市值乘数及 Engine 佣金模型按原接口生效。外层百分比留在日志中。组合调仓的 `weight` 为标的请求权重，委托数量沿用既有卖出优先、在途与整手限制。
 

@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import time
 
-from .decode import InvalidRecord, LegacyRecord, decode_line
+from .decode import InvalidRecord, decode_line
 from .render import render_record, should_show
 from .timing import TimingIndex
 
@@ -46,16 +46,13 @@ def show(lines, *, account=False, market=False, show_all=False, raw=False, run=N
             obj = json.loads(line)
         except ValueError:
             continue
-        if isinstance(obj, dict) and obj.get('kind') == 'run_start' and 'schema_version' not in obj:
+        if isinstance(obj, dict) and obj.get('kind') == 'run_start':
             run_starts[obj.get('run')] = obj.get('p')
     index, decoded = TimingIndex(), []
     for line in lines:
         try:
             obj = json.loads(line) if line.startswith('{') else None
             record = decode_line(line, run_starts.get(obj.get('run')) if obj else None)
-        except LegacyRecord:
-            decoded.append((line, 'legacy', None))
-            continue
         except (InvalidRecord, ValueError) as exc:
             decoded.append((line, 'invalid', exc))
             continue
@@ -63,11 +60,6 @@ def show(lines, *, account=False, market=False, show_all=False, raw=False, run=N
         decoded.append((line, 'ok', record))
     printed = 0
     for line, state, record in decoded:
-        if state == 'legacy':
-            if show_all or raw:
-                print('[旧格式] ' + line[:300], file=out)
-                printed += 1
-            continue
         if state == 'invalid':
             print(f'[不合规] {record}', file=out)
             printed += 1

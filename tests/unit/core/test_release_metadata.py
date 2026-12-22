@@ -1,4 +1,4 @@
-"""Publishing is gated on one external version, exact tag and successful CI."""
+"""Publishing is gated on one external version and the exact tag; CI gates run in Release."""
 
 import importlib.util
 from pathlib import Path
@@ -45,8 +45,7 @@ def test_wrong_tag_and_native_version_are_rejected(tmp_path):
         guard.release_version(repo(tmp_path, native="0.2.8"))
 
 
-def test_release_requires_exact_commit_ci_and_allows_internal_core_version():
-    seen = []
+def test_release_requires_a_reviewed_commit_and_allows_internal_core_version():
     version, prerelease = guard.release_version()
     result = guard.check(
         "refs/tags/v" + version,
@@ -54,9 +53,7 @@ def test_release_requires_exact_commit_ci_and_allows_internal_core_version():
         False,
         repository="owner/repo",
         sha="reviewed",
-        ci_check=lambda repository, sha, token: seen.append((repository, sha)),
     )
-    assert seen == [("owner/repo", "reviewed")]
     assert result == {"version": version, "prerelease": str(prerelease).lower(), "publish": "true"}
 
 
@@ -70,7 +67,6 @@ def test_rc_release_sets_prerelease_and_checks_normalized_native_version(tmp_pat
             root=root,
             repository="owner/repo",
             sha="reviewed",
-            ci_check=lambda *a: None,
         )["prerelease"]
         == "true"
     )

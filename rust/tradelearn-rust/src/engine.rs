@@ -291,7 +291,7 @@ impl BacktestEngine {
             } else {
                 // 未成交的跟踪单：用当前 bar 极值推进水位后回写，供下一根 bar 使用。
                 let mut carried = order;
-                if carried.order_type == OrderType::Market {
+                if carried.order_type.is_unconditional() {
                     self.terminal_events
                         .push((carried.order_id, "rejected".into()));
                     continue;
@@ -419,7 +419,7 @@ impl BacktestEngine {
                         if !Self::market_eligible(&order, bar, options) {
                             return Some(order);
                         }
-                        if order.order_type == OrderType::Market {
+                        if order.order_type.is_unconditional() {
                             self.terminal_events
                                 .push((order.order_id, "rejected".into()));
                             return None;
@@ -666,7 +666,7 @@ impl BacktestEngine {
             } else {
                 // 未成交的跟踪单：用当前 bar 极值推进水位后回写，供下一根 bar 使用。
                 let mut carried = order;
-                if carried.order_type == OrderType::Market {
+                if carried.order_type.is_unconditional() {
                     self.terminal_events
                         .push((carried.order_id, "rejected".into()));
                     continue;
@@ -738,7 +738,7 @@ impl BacktestEngine {
             .iter_mut()
             .find(|order| order.order_id == order_id)
         {
-            if order.order_type == OrderType::Market {
+            if order.order_type.is_unconditional() {
                 // Upper raw-tick boundary of BT's public creation date. Actual
                 // submission clocks remain in the Python/raw event facts.
                 order.created_ts = after;
@@ -751,7 +751,12 @@ impl BacktestEngine {
     }
 
     fn market_eligible_at(order: &OrderEvent, clock: Timestamp, options: &ExecutionOptions) -> bool {
-        options.trade_on_close || order.order_type != OrderType::Market || clock > order.created_ts
+        match order.order_type {
+            // Close always waits for a later bar, with or without trade_on_close.
+            OrderType::Close => clock > order.created_ts,
+            OrderType::Market => options.trade_on_close || clock > order.created_ts,
+            _ => true,
+        }
     }
 
     pub fn configure_order(

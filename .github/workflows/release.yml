@@ -73,7 +73,7 @@ permissions:
 
 jobs:
   release-metadata:
-    name: Validate release version and exact-commit CI
+    name: Validate release version
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -275,6 +275,16 @@ jobs:
           name: monitor-owner-cp311-qualification
           path: consumer-qualification-311.json
 
+  gate:
+    # The release gates are the CI's own jobs (full tests, built-wheel install smoke, official NA boundary) on
+    # Linux CPython 3.13; the full platform matrix runs on pull requests and is not a release dependency.
+    if: ${{ !inputs.consumer_linux_only }}
+    name: Release gates (Linux CPython 3.13)
+    needs: release-metadata
+    uses: ./.github/workflows/ci.yml
+    with:
+      matrix: '{"os":["ubuntu-latest"],"python-version":["3.13"]}'
+
   publish:
     name: Publish to PyPI
     runs-on: ubuntu-latest
@@ -283,6 +293,7 @@ jobs:
       - sdist
       - wheels
       - native-indicators
+      - gate
     if: needs.release-metadata.outputs.publish == 'true'
     environment: pypi
     steps:
