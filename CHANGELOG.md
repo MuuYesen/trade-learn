@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- `[tl-store]` extra 精确钉 `tl-store==0.2.2`。
+
 ### [0.5.3] - 2026-12-22
 
 - 新增 Close 订单类型（`exectype=Order.Close`）：提交后在下一根有效 K 线的收盘价成交，与 backtrader 一致，不受 `trade_on_close` 影响。此前 Close 被静默当作市价单在下一根开盘成交。
