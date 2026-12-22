@@ -1,3 +1,7 @@
+import pytest
+
+pytest.importorskip("nautilus_trader")  # framework_snapshot needs the framework (no string-identifier fallback)
+
 from decimal import Decimal
 from types import SimpleNamespace as NS
 from leafquant_monitor.snapshots import framework_snapshot
