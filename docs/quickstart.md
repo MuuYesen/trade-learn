@@ -177,3 +177,5 @@ tdx.MA(self.data.close, N=20)       # Engine
 | 查看性能和对齐结果 | [性能基线](benchmarks.md) |
 
 搜索、完整trial记录与有效配置隔离见[优化指南](guides/optimization.md)；已拟合bundle推理和当前评分边界见[研究指南](guides/research.md)。示例中的Provider请求需要相应数据授权；也可直接使用[本地Dataset](guides/data.md)，框架不会为本地查询自动取数。
+
+<!-- 用于验证纯文档 PR 的 CI 行为。 -->
