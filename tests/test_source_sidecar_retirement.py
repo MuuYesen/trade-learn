@@ -41,6 +41,7 @@ def test_bad_entry_isolated_and_cursor_advances_to_later_proved_file(outbox):
     assert result=={'removed':1,'error':False,'scanned':1}
     assert bad_clock.exists() and bad_side.exists() and not clock.exists() and not side.exists()
 
+@pytest.mark.skipif(os.name=='nt',reason='asserts the POSIX dir_fd retirement path (os.unlink/os.stat dir_fd); Windows uses move_write_through, covered by test_windows_delivery')
 def test_partial_retirement_is_idempotent_after_unlink_failure(outbox,monkeypatch):
     s,folder,_=outbox;_,clock,side=proved(outbox,'c');unlink=os.unlink;calls=[]
     def interrupted(name,*args,**kwargs):
@@ -76,6 +77,7 @@ def test_unverified_or_reappearing_source_is_never_retired(outbox):
     assert retire_source_sidecars(s,folder)=={'removed':0,'error':False,'scanned':1}
     assert clock.exists() and side.exists() and source.exists()
 
+@pytest.mark.skipif(os.name=='nt',reason='asserts the POSIX dir_fd retirement path (os.unlink/os.stat dir_fd); Windows uses move_write_through, covered by test_windows_delivery')
 def test_sidecar_changed_before_unlink_is_retained(outbox,monkeypatch):
     s,folder,_=outbox;_,clock,side=proved(outbox,'f');original=os.stat;changed=False
     def stat_changed(path,*args,**kwargs):
