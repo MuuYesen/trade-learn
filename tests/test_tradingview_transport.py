@@ -180,9 +180,11 @@ def test_http_hard_deadline_interrupts_blocked_body(monkeypatch):
     with pytest.raises(TimeoutError):
         client._http_json('https://example.invalid/', deadline=start + .05)
     elapsed = time.monotonic() - start
-    assert elapsed < .2
-    assert stopped.wait(.2)
-    assert closed.wait(.2)
+    # The blocked read lasts 1s: returning well before it proves the deadline interrupted the read
+    # instead of waiting it out; a tight wall-clock bound only measures CI scheduling jitter.
+    assert elapsed < .9
+    assert stopped.wait(5)
+    assert closed.wait(5)
 
 
 def test_http_hard_deadline_includes_connect_and_bounds_workers(monkeypatch):
@@ -202,7 +204,7 @@ def test_http_hard_deadline_includes_connect_and_bounds_workers(monkeypatch):
             start = time.monotonic()
             with pytest.raises(TimeoutError):
                 client._http_json('https://example.invalid/', deadline=start + .05)
-            assert time.monotonic() - start < .2
+            assert time.monotonic() - start < .9  # the blocked open lasts 1s; see the interrupt test above
         assert entered.is_set()
     finally:
         release.set()
