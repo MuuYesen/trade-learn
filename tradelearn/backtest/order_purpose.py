@@ -111,7 +111,7 @@ def submission_details(owner, data, controls, signed_size):
             size = float(owner.getposition(data).size)
             if isfinite(size):
                 pre_position = size
-        except Exception:
+        except Exception:  # silent-except: pre_position stays null in the recorded order details, which is the visible degraded state
             # An optional context read must not change whether an order can be sent.
             pass
     details = dict(intent, pre_position=pre_position)

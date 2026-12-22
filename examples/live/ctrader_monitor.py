@@ -1,8 +1,8 @@
-"""Public Sentinel example (cTrader via tl-store). Install: pip install "trade-learn[nautilus,tl-store]".
-The versions in use are whatever `pip show trade-learn tl-store` reports; nothing is pinned here.
+"""Sentinel 公开示例：通过 tl-store 接入 cTrader。
 
-Replace the personal account, cTrader application/OAuth and restricted sender
-values below with your own. This file does not change IAM permissions.
+安装：pip install "trade-learn[nautilus,tl-store]"；实际版本以 `pip show trade-learn tl-store` 为准，示例不写死版本号。
+把下面的个人账户、cTrader 应用/OAuth 与受限发送凭据换成你自己的。本文件不会改动任何 IAM 权限。
+实盘默认就写本机日志（不发送），用 `tradelearn logs` 查看，`monitor=False` 关闭；`cerebro.run(monitor={...})` 在写本机日志的同时发送到监控服务。
 """
 from tradelearn import engine as bt
 
@@ -20,7 +20,7 @@ class MyStrategy(bt.Strategy):
 if __name__ == "__main__":
     store = bt.stores.NautilusStore(
         adapter="ctrader",
-        account=12345678,  # Replace with your own cTrader numeric account ID.
+        account=12345678,  # 换成你自己的 cTrader 数字账户号
         client_id="YOUR_CTRADER_APPLICATION_CLIENT_ID",
         client_secret="YOUR_CTRADER_APPLICATION_CLIENT_SECRET",
         access_token="YOUR_CTRADER_ACCESS_TOKEN",

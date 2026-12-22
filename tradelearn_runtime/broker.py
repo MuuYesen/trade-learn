@@ -561,6 +561,66 @@ class NautilusBroker:
             raise ValueError(f'account {name} unavailable')
         return float(value)
 
+    def log_rebalance(self, batch_id, phase, **facts):
+        """Write a ``rebalance_batch`` record through the host's trading logger (no-op without monitoring)."""
+        logger = getattr(self.gateway, 'logger', None)
+        if logger is not None:
+            logger.log_rebalance(batch_id, phase, **facts)
+
+    def now_ns(self):
+        """Current UTC ns of the native clock (same domain as order events and quote ``ts_init``)."""
+        self._check_thread()
+        return self.gateway.native_now_ns()
+
+    def quote_executable(self, data, max_age_ns):
+        """True when the latest quote of ``data`` is usable for pricing now: present, ``bid > 0``, ``ask >= bid``,
+        not older than ``max_age_ns`` (native clock vs quote ``ts_init``) and the instrument is not closed or halted
+        (a feed with no status stays usable). The strategy keeps its own pricing and venue-specific pauses."""
+        self._check_thread()
+        quote = self.getquote(data)
+        if quote is None or not (quote['bid'] > 0 and quote['ask'] >= quote['bid']):
+            return False
+        if self.gateway.native_now_ns() - quote['ts_init'] > max_age_ns:
+            return False
+        from tradelearn.core.market_status import MARKETCLOSED, MARKETHALT
+        return getattr(data, 'marketstatus', None) not in (MARKETCLOSED, MARKETHALT)
+
+    def getpositions(self, data, owned_only=True):
+        """Open native positions of ``data``'s instrument as ``[(position_id, 'LONG'|'SHORT', quantity)]`` (a
+        hedging account can hold several). ``getposition`` stays the netted single position."""
+        self._check_thread()
+        return self.gateway.native_positions(getattr(data, '_symbol', None) or getattr(data, '_name', None) or data,
+                                             owned_only)
+
+    def log_lifecycle(self, phase, **facts):
+        """Write a run-level lifecycle fact (``startup_flatten``/``fatal_stop`` with state engaged|released and an
+        optional reason) through the host's trading logger; a no-op without monitoring."""
+        logger = getattr(self.gateway, 'logger', None)
+        if logger is not None:
+            logger.log_lifecycle(phase, **facts)
+
+    def getquote(self, data):
+        """Latest bid/ask/mid of a quote-subscribed instrument (``Store.subscribe_quotes``); None before the first."""
+        self._check_thread()
+        key = getattr(data, '_symbol', None) or getattr(data, '_name', None) or data
+        return self.gateway.native_quote(key)
+
+    def get_account_clock(self):
+        """``{'ts_event','ts_init'}`` of the latest AccountState (None if the account source has no clock), so a
+        strategy can tell the account was updated after an execution."""
+        self._check_thread()
+        values = self._account_values()
+        if 'account_ts_init' not in values:
+            return None
+        return {'ts_event': values.get('account_ts_event'), 'ts_init': values['account_ts_init']}
+
+    account_clock = property(get_account_clock)
+
+    def getaccount(self):
+        """The full authoritative account snapshot (cash, equity, margins, clock) as a plain dict copy."""
+        self._check_thread()
+        return dict(self._account_values())
+
     def getcash(self): return self._money('cash')
     get_cash=getcash
     def getvalue(self, datas=None, mkt=False, lever=False):

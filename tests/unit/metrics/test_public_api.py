@@ -63,7 +63,15 @@ def test_metrics_public_api_matches_documented_inventory() -> None:
         "carino_coefficient",
         "carino_link",
     }
-    expected = expected_returns | expected_risk | expected_factor | expected_trade
+    expected_exact = {
+        "annual_risk",
+        "payoff_ratio_from_totals",
+        "pnl_totals",
+        "profit_factor_from_totals",
+        "quantile_exact",
+        "win_rate_from_counts",
+    }
+    expected = expected_returns | expected_risk | expected_factor | expected_trade | expected_exact
     expected |= expected_inference | expected_attribution
 
     assert set(metrics.__all__) == expected

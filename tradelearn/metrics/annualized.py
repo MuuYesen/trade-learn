@@ -1,8 +1,9 @@
 """Annualised risk ratios of a daily-return sample under one publication rule.
 
-Volatility is always reported when computable; Sharpe/Sortino/Calmar need an annualised volatility of at least
-``MIN_ANNUAL_VOLATILITY`` (a near-constant series makes them astronomically large and meaningless). Every value is
-``(value, reason)``; ``reason`` is ``None`` for a value and a stable code otherwise.
+Volatility is always reported when computable; Sharpe/Sortino/Calmar need an annualised volatility
+of at least ``MIN_ANNUAL_VOLATILITY`` (a near-constant series makes them astronomically large and
+meaningless). Every value is ``(value, reason)``; ``reason`` is ``None`` for a value and a stable
+code otherwise.
 """
 
 import math
@@ -21,15 +22,20 @@ UNDEFINED = "undefined_annualized_metric"
 
 
 def annual_risk(samples, periods, *, ratios=("sharpe", "sortino", "calmar")):
-    """Return ``{"volatility": (v, reason), "sharpe": ..., "sortino": ..., "calmar": ...}`` (only requested ratios)."""
+    """Return ``{"volatility": (v, reason), "sharpe": ..., "sortino": ..., "calmar": ...}`` (only
+    requested ratios)."""
     functions = {"sharpe": sharpe, "sortino": sortino, "calmar": calmar}
     unknown = set(ratios) - functions.keys()
     if unknown:
         raise ValueError(f"unknown ratios: {sorted(unknown)}")
     samples = list(samples)
-    common = (INSUFFICIENT_SAMPLES if len(samples) < 2
-              else MISSING_PERIODS if isinstance(periods, bool) or not isinstance(periods, int) or periods <= 0
-              else None)
+    common = (
+        INSUFFICIENT_SAMPLES
+        if len(samples) < 2
+        else MISSING_PERIODS
+        if isinstance(periods, bool) or not isinstance(periods, int) or periods <= 0
+        else None
+    )
     keys = ("volatility", *ratios)
     if common:
         return {key: (None, common) for key in keys}

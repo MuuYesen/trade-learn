@@ -5,11 +5,12 @@
 ## 开启
 
 ```python
-cerebro.run(monitor=True)            # 只写本机日志，不发送
+cerebro.run()                        # 默认：写本机日志，不发送（monitor=True 与此相同）
 cerebro.run(monitor={...})           # 写本机日志，并按给定的受限凭据发送到监控服务
+cerebro.run(monitor=False)           # 明确关闭：不写、不发
 ```
 
-`monitor` 的发送字段见 `examples/live/` 里的示例；不给 `monitor` 时不写日志。日志只含运行事实，不含策略源码、券商密码或令牌。
+实盘默认写本机日志，不需要任何设置；回测与 Lite 不受影响（只对 Nautilus 实盘节点生效）。日志目录**第一次创建时**，控制台会提示一次：目录位置、用 `tradelearn logs` 查看、用 `monitor=False` 关闭，之后不再重复。`monitor` 的发送字段见 `examples/live/` 里的示例。日志只含运行事实，不含策略源码、券商密码或令牌。
 
 ## 本机文件
 
@@ -26,7 +27,7 @@ cerebro.run(monitor={...})           # 写本机日志，并按给定的受限�
 每行是一个 JSON 对象，没有版本字段，不重复身份（策略、账户、来源只在每个运行的 `run_start` 里写一次，并每小时重写）：
 
 ```json
-{"run":"ef5fadf4…","seq":28,"kind":"order_filled","obs":1797670136426690272,"ts":1797670136327000000,"mono":1460717319258100,"p":{"type":"OrderFilled","instrument_id":"BTCUSD.MT5","client_order_id":"M1797670136003707769118","trade_id":"1757187055","order_side":"SELL","last_qty":"0.01","last_px":"47098.99","currency":"USD","commission":"0.00 USD",…}}
+{"run":"ef5fadf4…","seq":28,"kind":"order_filled","obs":1797670136426690272,"ts":1797670136327000000,"mono":1460717319258100,"p":{"type":"OrderFilled","instrument_id":"BTCUSD.MT5","client_order_id":"M1797670136003707769118","trade_id":"9100000055","order_side":"SELL","last_qty":"0.01","last_px":"47098.99","currency":"USD","commission":"0.00 USD",…}}
 ```
 
 - `run`/`seq`：运行 ID 与运行内递增序号；`kind`：记录类型；`obs`：本进程观测时间（UTC 纳秒）；`ts`：事件自身时间；`mono`：单调时钟（只用于计算延迟）。
@@ -63,9 +64,9 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 成交延迟：417.127 ms
 费用：0.00 USD
 订单：M1797670136003707769118
-交易所订单：2183885153
-成交：1757187055
-持仓：2183885137
+交易所订单：9000000153
+成交：9100000055
+持仓：9000000137
 ```
 
 “决策/应答/成交延迟”由 `leafquant_monitor.log.timing` 按《指标与计算口径》的三项延迟（共用提交起点）直接从日志里的 `order_intent` 与订单事件时钟算出，本机和监控服务用的是同一份实现；时钟域未声明（转换自旧格式的数据）、缺应答事件、终点早于起点时显示 `NA（原因）`，不猜。旧格式（2026-12 之前）的行显示为 `[旧格式]`，不合规的行显示 `[不合规]` 和原因，不会被静默跳过。
@@ -73,3 +74,33 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 ## 示例
 
 `examples/live/` 下有 cTrader、MT5（tl-store）、IBKR（官方 IB 适配器）三个示例。示例不写死版本号：安装用 `pip install "trade-learn[nautilus,tl-store]"`，实际版本以 `pip show trade-learn tl-store` 为准。
+
+## 通过 Store 声明身份、收盘日历与基准
+
+`Cerebro.run(monitor={...})` 除连接参数外接受登记声明，不需要子类属性：
+
+| 键 | 含义 |
+|---|---|
+| `source` / `strategy_id` / `account_id` | 登记身份（以 Sentinel 登记为准）；缺省才取 Store 账户与策略 ID。`run_start.source` 用它，不再取 venue/client 键 |
+| `calendar` | 交易所日历（如 `XNYS`），用于收盘观察与 `session_close` |
+| `benchmark` | 基准品种 ID，收盘时经标准日线请求取得 |
+
+只写声明、不写 `endpoint`/`credentials` 时仅在本地记录。
+
+## 账户读取与报价（任何适配器通用）
+
+- `NautilusStore(..., account_provider='native')`：用适配器发布的 Nautilus `AccountState` 作标准投影。币种取账户 `base_currency`（多币种且无基础币种时报错，不猜）；`equity`=该币种 `total`，`cash`=`free`，`margin_init`/`margin_maint`=已报告保证金之和；不从持仓或报价推算。
+- `broker.account_clock`：最近一次 `AccountState` 的 `{ts_event, ts_init}`（无则 `None`），用于判断“卖出成交后账户是否已更新”；`broker.getaccount()` 返回完整快照副本。
+- `store.subscribe_quotes(instrument_id)` + `broker.getquote(data或品种)`：订阅买卖盘报价并读取最近一笔 `{bid, ask, mid, ts_event, ts_init}`（首笔前为 `None`）。只提供数据，定价口径仍由策略决定。
+
+## 调仓批次 `rebalance_batch`
+
+调仓类策略在批次的每个阶段调用 `self.log_rebalance(batch_id, phase, ...)`（回测与未开监控时为空操作）：
+
+| `phase` | 含义 | 附带字段 |
+|---|---|---|
+| `started` | 批次开始 | `targets_count`、`reason` |
+| `selling` / `buying` | 卖出 / 买入阶段 | `orders`（该阶段发出的 client_order_id） |
+| `completed` / `aborted` | 终态 | **必须**带 `outcome_id` 与 `status`（`succeeded`/`partial`/`failed`）；`aborted` 的原因写 `reason` |
+
+`aborted` 就是失败终态（不写 `status=succeeded`）。终态之后同一 `batch_id` 不再写阶段，一致性检查会标出。读方映射：`started`→调仓开始，`selling`→`sell`、`buying`→`buy` 阶段，`completed`/`aborted`→终态（`outcome_id`、`status`）。

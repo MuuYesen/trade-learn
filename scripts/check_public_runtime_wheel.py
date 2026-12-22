@@ -51,8 +51,8 @@ with tempfile.TemporaryDirectory() as directory:
         "LOCAL", "installed-check", "synthetic", directory, account_source="framework"
     )
     logger = TradeLogger(settings)
-    fact = logger.record("heartbeat", {"expected_running": True})
-    assert fact["source"] == "LOCAL"
+    record_id = logger.record("heartbeat", {"expected_running": True})
+    assert isinstance(record_id, str) and ":" in record_id
     assert logger.flush()["error"] is None
     assert logger.close()["error"] is None
     records = [
@@ -60,7 +60,9 @@ with tempfile.TemporaryDirectory() as directory:
         for path in (Path(directory) / "segments").glob("*.log")
         for line in path.read_text().splitlines()
     ]
-    assert len(records) == 1 and records[0]["kind"] == "heartbeat"
+    # The trading log format: run_start (identity) first, then the record itself.
+    assert [r["kind"] for r in records] == ["run_start", "heartbeat"]
+    assert records[0]["p"]["source"] == "LOCAL" and records[1]["p"]["expected_running"] is True
     recording = "passed"
 
 print(

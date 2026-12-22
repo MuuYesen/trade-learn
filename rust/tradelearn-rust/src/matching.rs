@@ -19,7 +19,7 @@ pub fn match_order_at_price(
     }
 
     let fill_price = match order.order_type {
-        OrderType::Market => Some(price),
+        OrderType::Market | OrderType::Close => Some(price),
         OrderType::Limit => {
             if order.side == OrderSide::Buy {
                 if price <= order.limit_price? {
@@ -171,6 +171,7 @@ pub fn match_order(
 
     let raw_price = match order.order_type {
         OrderType::Market => Some(execution_price),
+        OrderType::Close => Some(bar.close),
         OrderType::Limit => {
             let limit = order.limit_price?;
             match order.side {
@@ -246,6 +247,10 @@ pub(crate) fn smart_match_price(
         return None;
     }
 
+    if order.order_type == OrderType::Close {
+        return Some((3.0, bar.close));
+    }
+
     if options.trade_on_close {
         if order.order_type == OrderType::Market {
             return Some((3.0, bar.close));
@@ -299,7 +304,7 @@ pub(crate) fn smart_match_price(
                     return Some((smart_segment_rank(segment_idx, start, end, price), price));
                 }
             }
-            OrderType::Market => unreachable!(),
+            OrderType::Market | OrderType::Close => unreachable!(),
             OrderType::StopTrail => {
                 let stop = trailing_stop_price(order)?;
                 if let Some(price) = stop_cross_price(order.side, stop, start, end) {
@@ -504,7 +509,7 @@ pub(crate) fn smart_order_priority(order: &OrderEvent) -> u8 {
         // 跟踪止损与一般 Stop 同级对待（触发后按市价优先撮合）
         OrderType::StopTrail => 0,
         OrderType::StopTrailLimit => 1,
-        OrderType::Market => 2,
+        OrderType::Market | OrderType::Close => 2,
         OrderType::Limit => 3,
     }
 }

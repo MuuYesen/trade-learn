@@ -80,6 +80,10 @@ def _validate_payload(kind, payload):
         _check_type(payload["account"].get("ccy"), "str", "session_close.account.ccy")
     if kind == "lifecycle" and payload["phase"] not in FORMAT["lifecycle_phases"]:
         raise InvalidRecord(f"lifecycle.phase: must be one of {FORMAT['lifecycle_phases']}")
+    if kind == "rebalance_batch" and payload["phase"] in ("completed", "aborted"):
+        for key in ("outcome_id", "status"):
+            if key not in payload:
+                raise InvalidRecord(f"rebalance_batch.{key}: required on a terminal phase")
     if kind == "lifecycle" and payload.get("state") not in (None, "engaged", "released"):
         raise InvalidRecord("lifecycle.state: engaged or released")
     if kind == "broker_daily":

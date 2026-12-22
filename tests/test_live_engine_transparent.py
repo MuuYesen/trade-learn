@@ -92,7 +92,7 @@ def test_plain_strategy_warmup_position_partial_and_rejection_remain_native(
                 native = None
 
     monkeypatch.setattr(value, '_build_node', ReplayNode)
-    [business] = engine.run(monitor=True) if logging else engine.run()
+    [business] = engine.run(monitor=True) if logging else engine.run(monitor=False)
     assert native is None, 'fixture retained its unsendable replay engine'
     assert phases == [('warmup', 1), ('submit', 2)]
     assert isinstance(business, Business) and business.broker is value.getbroker()

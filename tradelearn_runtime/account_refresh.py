@@ -7,6 +7,8 @@ or an asyncio polling loop. SDK requests share this dispatch when active.
 import asyncio
 from datetime import timedelta
 
+from .account_state import NativeAccountProvider
+
 
 class NativeAccountRefresh:
     timer_name='__tl_account_source'
@@ -35,6 +37,11 @@ class NativeAccountRefresh:
         host=self.host
         if host is None or host._stopping:return
         try:
+            if isinstance(host._account_provider,NativeAccountProvider):
+                # Adapter-published AccountState: whether to query at all is decided by the shared detector in _run.
+                self.active=True
+                self.clock.set_timer(self.timer_name,timedelta(seconds=1),callback=self._on_timer)
+                return
             values=host.account()
             observed=values.get('source_observed_utc_ns') if isinstance(values,dict) else None
             if observed is None:return  # Static/custom provider has not declared a timed source.
@@ -70,7 +77,8 @@ class NativeAccountRefresh:
             account=self.cache.account(AccountId(host._account_id))
             if account is None or str(account.id)!=host._account_id:
                 raise ValueError('native account query lost bound account')
-            identity=str(account.last_event.event_id)
+            native=isinstance(host._account_provider,NativeAccountProvider)
+            identity=str(getattr(account.last_event,'event_id',None))
             now=max(int(self.clock.timestamp_ns()),self.deadline_due_ns or 0)
             if self.last_dispatch_ns is not None and now-self.last_dispatch_ns<500_000_000:
                 return  # A nearby SDK tick must not double the same account query.
@@ -78,17 +86,41 @@ class NativeAccountRefresh:
                 previous,started=self.pending
                 if identity==previous:
                     if now-started>=3_000_000_000:
-                        raise RuntimeError('native account query did not publish a fresh observation')
+                        if not native:
+                            raise RuntimeError('native account query did not publish a fresh observation')
+                        # A query the adapter did not answer (rate limit, gateway busy) is not fatal for an
+                        # AccountState-driven account: drop it; the detector backs off before the next one.
+                        self.pending=None
+                        self.deadline_due_ns=None
+                        if self.deadline_name in self.clock.timer_names():self.clock.cancel_timer(self.deadline_name)
                     return  # One outstanding query, not a backlog of timed commands.
                 self.pending=None
                 self.deadline_due_ns=None
                 if self.deadline_name in self.clock.timer_names():self.clock.cancel_timer(self.deadline_name)
-            host.account()  # Existing provider checks freshness, identity and raw reconciliation.
+            if native:
+                detector=self._detector()
+                period=detector_period(host)
+                marker=getattr(account.last_event,'ts_init',None)
+                if not detector.due(now,marker,period):return
+                detector.queried(now,marker,period)
+            else:
+                host.account()  # Existing provider checks freshness, identity and raw reconciliation.
             self.pending=(identity,now)
             self.last_dispatch_ns=now
             self.clock.set_time_alert_ns(self.deadline_name,now+3_000_000_000,callback=self._on_deadline)
             host.query_account(AccountId(host._account_id))
         except BaseException as error:self._fail(error)
+
+    def _detector(self):
+        """The same query decision the monitor tick uses (one implementation, one cadence)."""
+        host=self.host
+        shared=getattr(host,'_account_detector',None)
+        if shared is not None:return shared()
+        detector=getattr(self,'_own_detector',None)
+        if detector is None:
+            from leafquant_monitor.account_push import AccountPushDetector
+            detector=self._own_detector=AccountPushDetector()
+        return detector
 
     def _fail(self,error):
         host=self.host
@@ -124,3 +156,10 @@ class NativeAccountRefresh:
         self.cache=None
         self.clock=None
         self.loop=None
+
+
+def detector_period(host):
+    """Minimum seconds between account queries (the monitor's account period when there is one)."""
+    logger=getattr(host,'logger',None)
+    seconds=logger.settings.account_seconds if logger is not None else 30
+    return seconds*10**9

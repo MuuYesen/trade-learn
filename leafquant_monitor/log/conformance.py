@@ -81,6 +81,16 @@ def check(lines, *, source=None, account_id=None, require_fill_detail=False, req
     flatten = [r for r in records if r.kind == 'lifecycle' and r.payload.get('phase') == 'startup_flatten']
     if flatten and not any(r.payload.get('state') == 'released' for r in flatten):
         failures.append('startup_flatten engaged but never released')
+    # rebalance batches: nothing may follow a terminal phase of the same batch
+    ended = set()
+    for r in records:
+        if r.kind != 'rebalance_batch':
+            continue
+        key = (r.run, r.payload['batch_id'])
+        if key in ended:
+            failures.append(f'rebalance batch {key[1]}: phase {r.payload["phase"]} after its terminal phase')
+        if r.payload['phase'] in ('completed', 'aborted'):
+            ended.add(key)
     # account snapshots
     snaps = [r for r in records if r.kind == 'account_snapshot']
     if require_account:

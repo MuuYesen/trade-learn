@@ -106,11 +106,13 @@
 当前正式版本为 [0.3.5](https://pypi.org/project/trade-learn/0.3.5/)，发行源码固定为 `v0.3.5`/`250a0678`。16个真实wheel和sdist的17公开文件均已核SHA；Linux公网全新组合569项通过，Mac公开wheel的代码/native与已验实物一致。完整范围见[Release说明](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5)。旧版本及其固定字节保留。
 
 ```bash
-pip install trade-learn==0.3.5
+pip install trade-learn==0.5.2
 # 官方NA/cTrader组合需要CPython3.13或3.14及匹配平台wheel
-pip install "trade-learn[nautilus,tl-store]==0.3.5"
+pip install "trade-learn[nautilus,tl-store]==0.5.2"
+# 使用 uv 时需加 --prerelease=allow：NautilusTrader 精确钉预发布版 2.0.0rc7（pip 不需要）
+uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
 # 研究工具、JupyterLab、本地MLflow
-pip install "trade-learn[research]==0.3.5"
+pip install "trade-learn[research]==0.5.2"
 ```
 
 | 安装组 | 当前契约 |
@@ -118,7 +120,7 @@ pip install "trade-learn[research]==0.3.5"
 | 默认 | Engine/Lite、共同Runtime和本地日志；不自动连接账户、交易或发送日志 |
 | `[research]` | 数据查询/指标后端/因子/模型/报表与JupyterLab；MLflow默认本地记录，不编排服务 |
 | `[nautilus]` | 精确官方`nautilus_trader==2.0.0rc7`与按需云发送依赖；执行ABI限CP313/314 |
-| `[tl-store]` | 精确公开`tl-store==0.2.1a8`；唯一实现命名`tl_store.ctrader`，不保旧adapter别名 |
+| `[tl-store]` | 精确公开`tl-store==0.2.1`；唯一实现命名`tl_store.ctrader`，不保旧adapter别名 |
 
 统一`uv.lock`已闭合并过CI，Store a8已公开，不再沿用“a2未公开/锁不可解”的旧状态。Python3.11–3.12安装extra时官方NA会被marker跳过，不能据此使用NA桥。CLI仅`new/lab/doctor`及help/version；`lab`只管理自有Jupyter，不启动MCP/MLflow附带服务。
 
@@ -128,7 +130,7 @@ TL0.3.5真实构建范围为Mac arm64、Windows AMD64、Linux x64的CP310–314�
 
 ## 快速上手
 
-以下快速上手示例调用 TradingView、TDX 指标和报表，请先安装 `pip install "trade-learn[research]==0.3.5"`。单标的时间序列因子评估见 [Research 指南](./docs/guides/research.md)。
+以下快速上手示例调用 TradingView、TDX 指标和报表，请先安装 `pip install "trade-learn[research]==0.5.2"`。单标的时间序列因子评估见 [Research 指南](./docs/guides/research.md)。
 
 **Lite——最短路径**（适合快速验证、教学、多资产目标权重）：
 
@@ -210,7 +212,7 @@ Reporter(strategy.stats).report("report.html")
 
 ## 策略日志
 
-实盘（`NautilusStore`）用 `cerebro.run(monitor=True)` 即可把订单、成交、账户、收盘等事实写成一行一条的 JSONL 本地日志（`monitor={...}` 另可发送到监控服务）；普通 `bt.Strategy` 无需继承特殊类。用 `tradelearn logs` 查看（默认只显示交易与错误，`--account` 打开账户变化，`--raw` 看原始行）。文件位置、命名与滚动规则、记录样例见[策略日志](docs/guides/strategy-logs.md)。
+实盘（`NautilusStore`）默认就把订单、成交、账户、收盘等事实写成一行一条的 JSONL 本地日志，不需要设置（`monitor={...}` 另可发送到监控服务，`monitor=False` 关闭）；普通 `bt.Strategy` 无需继承特殊类。用 `tradelearn logs` 查看（默认只显示交易与错误，`--account` 打开账户变化，`--raw` 看原始行）。文件位置、命名与滚动规则、记录样例见[策略日志](docs/guides/strategy-logs.md)。
 
 ## 使用范围
 

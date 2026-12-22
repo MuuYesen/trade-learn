@@ -408,7 +408,7 @@ def render_api_reference(modules: tuple[ApiReferenceModule, ...] = API_REFERENCE
     parts.extend(["", "## 按模块列出公开符号", ""])
     for module in modules:
         slug = _module_slug(module)
-        entries = _public_symbols_text(module, limit=40)
+        entries = _public_symbols_text(module, limit=80)
         parts.extend(
             [
                 f"### [`{module.import_path}`](reference/{slug}.md)",

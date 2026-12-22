@@ -64,19 +64,7 @@ fn match_order_fill(
             )));
         }
     };
-    let order_type = match order_type {
-        "market" => OrderType::Market,
-        "limit" => OrderType::Limit,
-        "stop" => OrderType::Stop,
-        "stop_limit" => OrderType::StopLimit,
-        "stop_trail" => OrderType::StopTrail,
-        "stop_trail_limit" => OrderType::StopTrailLimit,
-        other => {
-            return Err(PyValueError::new_err(format!(
-                "unsupported order type: {other}"
-            )));
-        }
-    };
+    let order_type = parse_order_type(order_type)?;
     let order = OrderEvent {
         order_id,
         symbol: symbol.clone(),
@@ -577,6 +565,7 @@ pub(crate) fn parse_order_side(side: &str) -> PyResult<OrderSide> {
 pub(crate) fn parse_order_type(order_type: &str) -> PyResult<OrderType> {
     match order_type {
         "market" => Ok(OrderType::Market),
+        "close" => Ok(OrderType::Close),
         "limit" => Ok(OrderType::Limit),
         "stop" => Ok(OrderType::Stop),
         "stop_limit" => Ok(OrderType::StopLimit),

@@ -7,6 +7,7 @@ from dataclasses import replace
 import re
 from urllib.parse import urlsplit
 
+from ._diagnostics import LogDiagnostics
 from .sender import BackgroundSender, require_sqs_dependencies
 
 
@@ -97,3 +98,55 @@ class MonitorConnection:
                 self._client.close()
             finally:
                 self._client = None
+
+
+class BindingRetry:
+    """Background re-attempts of the registration handshake after ``MonitorBindingUnavailable`` (a timeout is not a
+    verdict). The run keeps writing its local log meanwhile and never waits; once the binding is verified the sender
+    is attached and ships the local segments from the persisted breakpoint. One implementation for every run."""
+    DELAYS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 300)
+
+    def __init__(self, connection, settings, attach, *, delays=None):
+        import threading
+        self.connection, self.settings, self.attach = connection, settings, attach
+        self.delays = tuple(self.DELAYS if delays is None else delays)
+        self.stopped = threading.Event()
+        self.bound = threading.Event()
+        self.attempts = 0
+        self.thread = None
+        self.diagnostics = LogDiagnostics()
+
+    def start(self):
+        import threading
+        self.thread = threading.Thread(target=self._run, name='leafquant-monitor-binding', daemon=True)
+        self.thread.start()
+        return self
+
+    def stop(self, timeout=10):
+        self.stopped.set()
+        if self.thread is not None and self.thread is not __import__('threading').current_thread():
+            self.thread.join(timeout)
+
+    def _run(self):
+        while not self.stopped.is_set():
+            delay = self.delays[min(self.attempts, len(self.delays) - 1)]
+            if self.stopped.wait(delay):
+                return
+            self.attempts += 1
+            try:
+                bound, factory = self.connection.bind(self.settings)
+            except MonitorBindingUnavailable:
+                self.diagnostics.report('binding_unavailable')
+                continue
+            except Exception:  # Permanent binding failure; the local writer can keep running.
+                self.diagnostics.report('binding_failed')
+                return
+            if self.stopped.is_set():
+                return
+            try:
+                self.attach(bound, factory)
+            except Exception:  # Attaching the optional sender cannot stop the local writer.
+                self.diagnostics.report('sender_attach_failed')
+                return
+            self.bound.set()
+            return

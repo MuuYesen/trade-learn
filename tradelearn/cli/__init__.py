@@ -98,6 +98,8 @@ def main() -> None:
     lab.add_argument("--no-browser", action="store_true")
     commands.add_parser("logs", help="Show the local strategy log (see `tradelearn logs --help`)", add_help=False)
     args, extra = parser.parse_known_args()
+    if extra and args.command != "logs":
+        parser.error("unrecognized arguments: " + " ".join(extra))
     if args.command == "logs":
         from leafquant_monitor.log.cli import main as logs_main
 

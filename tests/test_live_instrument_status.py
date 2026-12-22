@@ -133,5 +133,6 @@ def test_every_change_is_logged_as_instrument_status_without_user_code(tmp_path,
         pytest.skip(f'monitor settings are not configurable in this environment: {error}')
     rows=[json.loads(line) for path in pathlib.Path(tmp_path).rglob('*') if path.is_file()
           for line in path.read_text(errors='ignore').splitlines() if '"instrument_status"' in line]
-    assert [row['fields']['action'] for row in rows]==['TRADING','CLOSE','CROSS']
-    assert rows[1]['fields']['is_trading'] is False and rows[1]['source_ts_ns']==rows[1]['fields']['ts_event']
+    rows=[row for row in rows if row.get('kind')=='instrument_status']
+    assert [row['p']['action'] for row in rows]==['TRADING','CLOSE','CROSS']
+    assert rows[1]['p']['is_trading'] is False and rows[1]['ts']==rows[1]['p']['ts_event']

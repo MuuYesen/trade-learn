@@ -16,6 +16,7 @@ import time
 import uuid
 
 from tradelearn.core.observation_clock import monotonic_ns
+from ._diagnostics import LogDiagnostics
 
 from .snapshots import public_fields, public_value, native_info_value
 from .log.emit import bar_payload, order_event_payload, order_intent_payload, without_nulls
@@ -63,6 +64,10 @@ class MonitorSettings:
     account_source: str = 'framework'
     heartbeat_seconds: int = 10
     account_seconds: int = 30
+    # None = automatic: no polling if the adapter pushed an account state within `account_push_grace_seconds` of
+    # start (official IB does), else poll with back-off. True/False force it.
+    account_poll: bool | None = None
+    account_push_grace_seconds: int = 60
     capacity: int = 4096
     segment_bytes: int = 8 * 1024 * 1024
     max_disk_bytes: int = 1024 * 1024 * 1024
@@ -90,8 +95,10 @@ class MonitorSettings:
             raise ValueError('invalid account observation source')
         if any(type(v) is not int or v <= 0 for v in (self.heartbeat_seconds, self.account_seconds,
                 self.capacity, self.segment_bytes, self.max_disk_bytes, self.max_event_history,
-                self.archive_window_seconds)):
+                self.archive_window_seconds, self.account_push_grace_seconds)):
             raise ValueError('positive monitor budgets required')
+        if self.account_poll is not None and type(self.account_poll) is not bool:
+            raise ValueError('account_poll must be true, false or null (automatic)')
         if type(self.history_hot_limit) is not int or self.history_hot_limit < 0:
             raise ValueError('non-negative history hot limit required')
         if self.history_hot_limit > 0:
@@ -143,6 +150,7 @@ class TradeLogger:
             from .filesystem import preflight_sender
             preflight_sender(settings, credential_files=sender_factory is None)
         self.settings = settings
+        self._diagnostics = LogDiagnostics()
         if recorder is None:
             from tradelearn._rust import Recorder
             recorder = Recorder(str(Path(settings.state_dir) / 'segments'), settings.capacity,
@@ -178,6 +186,19 @@ class TradeLogger:
             self.sender = (sender_factory(settings, flush=self.flush) if sender_factory is not None
                            else BackgroundSender(settings, flush=self.flush))
             self.sender.start()
+
+    def attach_sender(self, settings, sender_factory):
+        """Start the sender of a binding verified after this logger was created (the registration handshake failed
+        at start and was retried in the background). The local segments are shipped from the persisted breakpoint."""
+        if self.sender is not None:
+            return
+        if not callable(sender_factory) or settings.sender_config is None:
+            raise ValueError('trusted sender factory requires explicit sender configuration')
+        sender = sender_factory(settings, flush=self.flush)
+        sender.start()
+        self.settings = settings
+        self.sender = sender
+        self._sender_pending = False
 
     @staticmethod
     def _execution_key(fields):
@@ -311,33 +332,60 @@ class TradeLogger:
         return f'{self.run_id}:{self.writer.seq}'
 
     def _enforce_local_budget(self):
-        """Local-only logs roll (oldest sealed segment first); with a sender nothing unconfirmed is deleted. Either way
-        the strategy is never stopped by a full log directory: the first time it is reached, one WARNING says so."""
+        """Local-only logs roll (oldest sealed segment first); with a sender nothing unconfirmed is deleted. While
+        the sender is still pending (the registration handshake is being retried) rolling waits until a hard share of
+        the budget (``HARD``), so a binding that never succeeds cannot fill the disk and stop trading: at the hard
+        limit the oldest sealed segments are dropped anyway, a diagnostic record is written and the console says once
+        that unsent data was discarded. The strategy is never stopped by a full log directory."""
         from . import local_retention
         try:
             directory = Path(self.settings.state_dir) / 'segments'
             budget = self.settings.max_disk_bytes
             if not directory.is_dir():
                 return
-            if local_retention.usage(directory) < local_retention.HIGH * budget:
+            pending = getattr(self, '_sender_pending', False) and self.sender is None
+            high = local_retention.HARD if pending else local_retention.HIGH
+            if local_retention.usage(directory) < high * budget:
+                if pending and not self._budget_warned and local_retention.usage(directory) >= local_retention.HIGH * budget:
+                    self._budget_warned = True
+                    logging.getLogger(__name__).warning(
+                        'local strategy log is near its %d byte budget: kept for the pending monitor binding', budget)
                 return
             if self.sender is None:
                 from .recovery import RecoveryIndex
                 index = RecoveryIndex.standard(self.settings)
-                removed, _ = local_retention.prune_oldest_sealed(directory, budget, preserve=index.preserve)
+                removed, freed = local_retention.prune_oldest_sealed(directory, budget, preserve=index.preserve, high=high)
                 note = 'oldest sealed segments are removed' if removed else 'no sealed segment to remove yet'
+                if pending and removed:
+                    self._report_unsent_discarded(removed, freed)
             else:
-                note = 'unconfirmed segments are kept; sending must catch up'
+                note = 'unconfirmed segments are kept; sending must catch up (or the binding must succeed)'
             if not self._budget_warned:
                 self._budget_warned = True
                 logging.getLogger(__name__).warning('local strategy log is near its %d byte budget: %s', budget, note)
-        except Exception as error:  # retention is housekeeping and must never raise into trading
-            if not self._budget_warned:
-                self._budget_warned = True
-                logging.getLogger(__name__).warning('local log retention check failed (%s)', type(error).__name__)
+        except Exception:  # Retention is housekeeping and must never raise into trading.
+            self._diagnostics.report('local_retention_failed')
+
+    def _report_unsent_discarded(self, segments, freed):
+        """Segments dropped at the hard limit while the monitor binding was still pending: one diagnostic record per
+        event and a single console notice, so the loss is never silent."""
+        self._diagnostics.report('unsent_data_discarded')
+        if not getattr(self, '_discard_announced', False):
+            self._discard_announced = True
+            import sys
+            sys.stderr.write('[TradeLearn] 监控绑定尚未成功，本地日志已达磁盘预算硬上限：最旧的未发送日志已被丢弃。'
+                             ' / Unsent log data was discarded: the local log hit its hard disk limit while the '
+                             'monitor binding is still pending.\n')
+            sys.stderr.flush()
+        try:
+            self.record('exception', {'operation': 'local_log_roll', 'exception_type': 'UNSENT_DATA_DISCARDED',
+                                      'segments': segments, 'bytes': freed})
+        except Exception:  # The log may be unwritable when reporting data already discarded.
+            self._diagnostics.report('diagnostic_write_failed')
 
     # Kinds written as they are (non-null fields); the others are mapped by ``record`` below.
-    _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception'})
+    _PASS_THROUGH = frozenset({'heartbeat', 'market_health', 'risk_check', 'signal', 'calculation', 'exception',
+                               'instrument_status', 'rebalance_batch'})
 
     def record(self, kind, fields, *, source_ts_ns=None, observed_ts_ns=None, observed_mono_ns=None):
         """Single entry for facts the strategy layer observes; maps each onto the trading log format."""
@@ -382,6 +430,15 @@ class TradeLogger:
         flatten are ordinary Nautilus orders and leave their own intent/event/fill_detail records."""
         payload = dict(phase=phase, state=state, reason=reason)
         return self._emit('lifecycle', payload, observed_ts_ns=observed_ts_ns)
+
+    def log_rebalance(self, batch_id, phase, *, reason=None, targets_count=None, orders=None, outcome_id=None,
+                      status=None, observed_ts_ns=None):
+        """One rebalance-batch fact (any rebalancing strategy): phase started|selling|buying|completed|aborted. The
+        terminal phases need ``outcome_id`` and ``status`` (succeeded|partial|failed); ``orders`` are the
+        client_order_ids sent in this phase."""
+        payload = dict(batch_id=str(batch_id), phase=phase, reason=reason, targets_count=targets_count,
+                       orders=None if orders is None else [str(o) for o in orders], outcome_id=outcome_id, status=status)
+        return self._emit('rebalance_batch', payload, observed_ts_ns=observed_ts_ns)
 
     def take_tl_entry(self):
         """The TradeLearn decision entry of the order now being submitted (once), or None for SDK-origin orders."""
@@ -601,6 +658,8 @@ class TradeLogger:
         if account is None or getattr(account, 'last_event', None) is None:
             return None
         state, facts = reports.split_account_facts(reports.account_state_dict(account.last_event))
+        if not state.get('balances'):
+            return None  # an empty/failed query result is no account state: never written
         actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
         orders = cache.orders_open(strategy_id=actor, account_id=native_account)
         order_reports = [reports.order_report(o, account_id=native_account, ts_init=observed_ts_ns) for o in orders]
@@ -670,7 +729,7 @@ class TradeLogger:
         """Same-owner read-only diagnostics. Never return native text, identities or paths."""
         result=dict(schema_version=1,checked_at_ns=time.time_ns(),queue_capacity=self.settings.capacity,
                     queue_outstanding=None,queue_outstanding_available=False,
-                    logger_error_class=self._safe_error_class(self._error))
+                    logger_error_class=self._safe_error_class(self._error),degraded=self._diagnostics.counts())
         try:
             state=json.loads(self.recorder.status())
             accepted=state.get('accepted');durable=state.get('durable');closed=state.get('closed')
@@ -704,8 +763,8 @@ class TradeLogger:
             if summary['recorder_code']=='OK':summary['recorder_code']='APPEND_REJECTED_WITHOUT_NATIVE_ERROR'
             logging.getLogger(__name__).error('monitor_recorder_rejected %s',json.dumps(summary,sort_keys=True,separators=(',',':'),allow_nan=False))
             return summary['recorder_code']
-        except Exception:
-            pass
+        except Exception:  # Preserve the original append failure if its diagnostic cannot be logged.
+            self._diagnostics.report('diagnostic_write_failed')
 
     def health(self):
         result = json.loads(self.recorder.status())

@@ -138,7 +138,7 @@ def test_adapter_account_facts_become_positions_valuation_and_exposure_not_part_
              "account_ts_ns": 1_797_000_000_000_000_000, "positions_complete": True,
              "positions_ts_ns": 1_797_000_000_000_000_001, "positions_method": "open_price",
              "positions": [{"instrument": "BTCUSD.CTRADER", "side": "BUY", "qty": "0.010", "avg_price": "47122.56",
-                            "market_value": "471.22560", "position_id": "2183885137", "mark_price": "47118.14",
+                            "market_value": "471.22560", "position_id": "9000000137", "mark_price": "47118.14",
                             "valuation": {"method": "open_price", "ccy": "USD", "ts": 1_797_000_000_000_000_001}}]}
     cache = _cache(_account_state(facts=facts))
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
@@ -186,4 +186,91 @@ def test_a_position_without_a_mark_leaves_the_valuation_out_not_guessed(tmp_path
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert "gross_exposure" not in snap.ext and "positions" not in snap.ext
+    logger.close()
+
+
+def test_an_empty_account_state_is_never_written_and_market_health_may_lack_session_flags(tmp_path):
+    logger, recorder = _logger(tmp_path)
+    usd = __import__("nautilus_trader.model", fromlist=["Currency"]).Currency.from_str("USD")
+    empty = AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [], [], True, UUID4(), 1_797_000_000_000_000_000,
+                         1_797_000_000_000_000_000, usd)
+    assert logger.sample_account(_cache(empty), observed_ts_ns=1_797_000_100_000_000_000) is None
+    logger.record("market_health", {"instrument_id": "BTCUSD.CTRADER", "session_active": None,
+                                    "subscription_expected": None, "last_callback_ts_ns": None})
+    decoder = Decoder()
+    kinds = [decoder.feed(line).kind for line in recorder.lines]
+    assert "account_snapshot" not in kinds and "market_health" in kinds
+    logger.close()
+
+
+def test_market_health_is_written_on_change_plus_a_60s_heartbeat():
+    from types import SimpleNamespace
+    from leafquant_monitor.strategy import TradeLogStrategy as S
+    rows = []
+    fake = SimpleNamespace(
+        _monitor_market={"A.X": dict(kind="quote", observed_ts_ns=0, source_ts_ns=0)},
+        _monitor_expected_market={"A.X": (True, True)},
+        logger=SimpleNamespace(settings=SimpleNamespace(heartbeat_seconds=10),
+                               record=lambda kind, fields, **kw: rows.append(fields)),
+        MARKET_HEALTH_HEARTBEAT_NS=S.MARKET_HEALTH_HEARTBEAT_NS)
+    second = 1_000_000_000
+    for tick in range(0, 200, 10):  # 200 s of 10 s ticks, callbacks keep arriving
+        fake._monitor_market["A.X"]["observed_ts_ns"] = tick * second
+        S._market_summary(fake, tick * second)
+    assert len(rows) <= 4  # first + 60/120/180 s heartbeats
+    fake._monitor_expected_market["A.X"] = (False, True)  # session flips: written at once
+    S._market_summary(fake, 200 * second)
+    assert len(rows) >= 2 and rows[-1]["session_active"] is False
+
+
+def test_rebalance_batch_records_decode_render_and_terminals_need_outcome(tmp_path):
+    from leafquant_monitor.log import InvalidRecord, render_record
+    logger, recorder = _logger(tmp_path)
+    logger.log_rebalance("B1", "started", targets_count=3, reason="signal")
+    logger.log_rebalance("B1", "selling", orders=["C-1", "C-2"])
+    logger.log_rebalance("B1", "completed", outcome_id="O-1", status="partial")
+    decoder = Decoder()
+    records = [decoder.feed(line) for line in recorder.lines]
+    batch = [r for r in records if r.kind == "rebalance_batch"]
+    assert [r.payload["phase"] for r in batch] == ["started", "selling", "completed"]
+    assert batch[1].payload["orders"] == ["C-1", "C-2"] and batch[2].payload["status"] == "partial"
+    assert render_record(batch[0]).text.startswith("【调仓批次】")
+    with pytest.raises(InvalidRecord, match="outcome_id"):
+        logger.log_rebalance("B2", "aborted", status="failed", reason="gateway down")
+        decoder.feed(recorder.lines[-1])
+    with pytest.raises(InvalidRecord, match="phase"):
+        logger.log_rebalance("B3", "paused")
+        decoder.feed(recorder.lines[-1])
+
+
+def test_order_margin_and_adapter_coverage_markers_are_written_in_their_own_forms(tmp_path):
+    """MT5: the opening margin estimate links to its fill by ``fill_id``; coverage markers are ``ext`` (name + fields)."""
+    logger, recorder = _logger(tmp_path)
+    logger.record("order_margin", dict(client_order_id="C1", fill_id="T1", instrument_id="BTCUSD.MT5", margin="0.93",
+                                       margin_ccy="USD", method="mt5_order_calc_margin",
+                                       calculated_at_ns=1_797_000_000_300_000_000, side="BUY", qty="0.01",
+                                       qty_unit="BTC", price="46388.33", quote_ccy="USD"))
+    logger.record("ext", dict(name="mt5_deal_coverage", fields=dict(
+        period_start_ms=1, period_end_ms=2, complete=True, trade_deals_proven=True, trade_deal_count=0, unset=None)))
+    decoder = Decoder()
+    records = [decoder.feed(line) for line in recorder.lines]
+    assert [r.kind for r in records] == ["run_start", "order_margin", "ext"]
+    assert records[1].payload["fill_id"] == "T1" and records[1].payload["margin"] == "0.93"
+    assert records[2].payload["name"] == "mt5_deal_coverage"
+    assert records[2].payload["fields"]["trade_deals_proven"] is True and "unset" not in records[2].payload["fields"]
+    logger.close()
+
+
+def test_order_margin_with_an_unknown_field_is_refused_by_the_one_decoder(tmp_path):
+    """The writer does not judge a payload; the one decoder (``extra: deny``) is what every reader and the checker use."""
+    from leafquant_monitor.log import InvalidRecord
+
+    logger, recorder = _logger(tmp_path)
+    logger.record("order_margin", dict(client_order_id="C1", fill_id="T1", instrument_id="BTCUSD.MT5", margin="0.93",
+                                       margin_ccy="USD", method="mt5_order_calc_margin",
+                                       calculated_at_ns=1_797_000_000_300_000_000, secret="x"))
+    decoder = Decoder()
+    decoder.feed(recorder.lines[0])
+    with pytest.raises(InvalidRecord):
+        decoder.feed(recorder.lines[1])
     logger.close()

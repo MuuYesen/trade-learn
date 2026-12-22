@@ -7,10 +7,12 @@ reads or writes the legacy format.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from decimal import Decimal
 
 # Kinds that are never written: positions are derived from fills + position_report, the framework cache
 # snapshot is replaced by account_state / position_report, and the submit/context records are merged into order_intent.
-DROPPED = frozenset({'position_opened', 'position_changed', 'position_closed', 'instrument_status', 'clock_calibration'})
+DROPPED = frozenset({'position_opened', 'position_changed', 'position_closed', 'clock_calibration'})
 
 
 def without_nulls(value):
@@ -57,6 +59,15 @@ def order_event_payload(event_dict, extra=None):
     return payload
 
 
+def _position(value):
+    """The signed pre-submit position (TL observer detail) as the format's ``{"quantity", "side"}``."""
+    if isinstance(value, Mapping):
+        return value
+    number = Decimal(str(value))
+    return {'quantity': format(abs(number).normalize(), 'f') if number else '0',
+            'side': 'LONG' if number > 0 else 'SHORT' if number < 0 else 'FLAT'}
+
+
 def order_intent_payload(request, dispatch, *, decision=None, reference=None, intent=None, details=None):
     """One record per order: the strategy's decision/submit clocks, the quote it consumed and its purpose."""
     cid = request['client_order_id']
@@ -82,8 +93,13 @@ def order_intent_payload(request, dispatch, *, decision=None, reference=None, in
         out['causal_market'] = request['causal_market']
     if details:
         out['details'] = details
+    # The TL submit entry carries the order's purpose/target/pre_position (observer ``intent.submit_order`` details).
+    intent = intent if intent is not None else (decision or {}).get('details')
     if intent:
         for key in ('purpose', 'target', 'pre_position'):
             if intent.get(key) is not None:
-                out[key] = intent[key]
+                out[key] = _position(intent[key]) if key == 'pre_position' else intent[key]
+        extra = {key: intent[key] for key in ('target_position', 'parent_order', 'replaces') if intent.get(key) is not None}
+        if extra:
+            out['details'] = {**out.get('details', {}), **extra}
     return without_nulls(out)

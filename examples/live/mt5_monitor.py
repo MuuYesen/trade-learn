@@ -1,9 +1,8 @@
-"""MT5 Demo example (tl-store). Install: pip install "trade-learn[nautilus,tl-store]" "tl-store[mt5]".
+"""MT5 Demo 示例（tl-store）。
 
-Versions are whatever `pip show trade-learn tl-store` reports; nothing is pinned here. MT5 needs the private
-read-only and execution gateways of tl-store (two listeners, two tokens, Demo account only) - see the tl-store MT5
-documentation for how they are provided. The values below are placeholders. `monitor=True` writes the local strategy
-log only; read it with `tradelearn logs` (see docs/guides/strategy-logs.md).
+安装：pip install "trade-learn[nautilus,tl-store]" "tl-store[mt5]"；实际版本以 `pip show trade-learn tl-store` 为准，示例不写死版本号。
+MT5 需要 tl-store 的私有只读网关与执行网关（两个监听端口、两个令牌，只限 Demo 账户），部署方式见 tl-store 的 MT5 文档。
+下面的值都是占位符。实盘默认只写本机策略日志，用 `tradelearn logs` 查看，`monitor=False` 关闭；要发送到监控服务，传 `monitor={...}`（见 ctrader_monitor.py）。
 """
 from pathlib import Path
 
@@ -28,9 +27,9 @@ if __name__ == "__main__":
     store = bt.stores.NautilusStore(config=MT5StoreConfig(
         market_data=MT5DataConfig(profile=market, token="YOUR_READ_ONLY_GATEWAY_TOKEN"),
         execution=MT5ExecutionConfig(
-            profile=execution, token="YOUR_EXECUTION_GATEWAY_TOKEN", margin_mode=2, magic=531778001,
+            profile=execution, token="YOUR_EXECUTION_GATEWAY_TOKEN", margin_mode=2, magic=990000011,
             currency="USD", intent_path=Path("/var/lib/tradelearn/mt5-intents.sqlite")),
-        node_config=LiveNodeConfig(),  # fill in your trader id and reconciliation settings
+        node_config=LiveNodeConfig(),  # 补上你的 trader id 与对账设置
         state_dir=Path("/var/lib/tradelearn/mt5"),
         allow_demo_read=True, allow_demo_execution=True,
     ))
@@ -38,4 +37,4 @@ if __name__ == "__main__":
     cerebro.setbroker(store.getbroker())
     cerebro.adddata(store.getdata(dataname=symbol, timeframe=bt.TimeFrame.Seconds, compression=1, price="mid"))
     cerebro.addstrategy(MyStrategy)
-    cerebro.run(monitor=True)  # local log; pass monitor={...} (as in ctrader_monitor.py) to send it as well
+    cerebro.run()  # 默认写本机日志；发送到监控服务改成 monitor={...}，关闭用 monitor=False

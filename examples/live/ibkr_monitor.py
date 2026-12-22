@@ -1,9 +1,10 @@
-"""IBKR paper example (official NautilusTrader Interactive Brokers adapter). Install: pip install "trade-learn[nautilus]".
+"""IBKR 纸盘示例（NautilusTrader 官方 Interactive Brokers 适配器）。
 
-Versions are whatever `pip show trade-learn` reports; nothing is pinned here. Needs IB Gateway or TWS running with
-the API enabled; the host, port, client id and account below are placeholders. The adapter writes no log of its own:
-TradeLearn records the orders, fills, account and session close from Nautilus' standard events. `monitor=True` writes
-the local strategy log only; read it with `tradelearn logs` (see docs/guides/strategy-logs.md).
+安装：pip install "trade-learn[nautilus]"；实际版本以 `pip show trade-learn` 为准，示例不写死版本号。
+需要运行并开启 API 的 IB Gateway 或 TWS；下面的主机、端口、client id、账户都是占位符。
+适配器自己不写日志：订单、成交、账户、收盘由 TradeLearn 从 Nautilus 标准事件记录。
+实盘默认只写本机策略日志，用 `tradelearn logs` 查看，`monitor=False` 关闭；要发送到监控服务，传 `monitor={...}`（见 ctrader_monitor.py）。
+字段名按固定的 nautilus_trader==2.0.0rc7 写成；这只是接线示意，没有在真实账户上验证过。
 """
 from nautilus_trader.adapters.interactive_brokers import (
     InteractiveBrokersDataClientConfig, InteractiveBrokersDataClientFactory,
@@ -24,11 +25,10 @@ if __name__ == "__main__":
     instrument = InstrumentId.from_str("AAPL.NASDAQ")
     connection = dict(host="127.0.0.1", port=4002, client_id=101,
                       instrument_provider=InteractiveBrokersInstrumentProviderConfig(load_ids={instrument}))
-    # Factory keys and client-config keys must match (docs/guides/live.md). Field names follow the pinned
-    # nautilus_trader==2.0.0rc7; this outline is not verified against a real account.
+    # factory 的键与 client config 的键必须一致（见 docs/guides/live.md）
     store = bt.stores.NautilusStore(
         config=LiveNodeConfig(
-            trader_id="DEMO-001",  # fill in the remaining reconciliation settings you need
+            trader_id="DEMO-001",  # 补上你需要的对账设置
             data_clients={"IB": InteractiveBrokersDataClientConfig(**connection)},
             exec_clients={"IB": InteractiveBrokersExecutionClientConfig(**connection, account_id="DU1234567")},
         ),
@@ -39,4 +39,4 @@ if __name__ == "__main__":
     cerebro.setbroker(store.getbroker())
     cerebro.adddata(store.getdata("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL"))
     cerebro.addstrategy(MyStrategy)
-    cerebro.run(monitor=True)  # local log; pass monitor={...} (as in ctrader_monitor.py) to send it as well
+    cerebro.run()  # 默认写本机日志；发送到监控服务改成 monitor={...}，关闭用 monitor=False
