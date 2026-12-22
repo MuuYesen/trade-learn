@@ -48,11 +48,15 @@ class Scenario:
     account: bool = False
     info: bool = False
     observers: bool = False
+    order_trace: bool = False
+    frame: Callable[[], pd.DataFrame] = _frame
 
 
 def _run(api, scenario: Scenario) -> dict:
     result: dict[str, Any] = {"events": [], "errors": [], "account": [], "info": {}}
     memory: dict = {}
+    traces: dict[int, list[tuple]] = {}
+    orders = []
 
     class Probe(api.Strategy):
         def next(self):
@@ -63,6 +67,9 @@ def _run(api, scenario: Scenario) -> dict:
                 except Exception as error:
                     result["errors"].append((len(self), type(error).__name__))
                 else:
+                    if scenario.order_trace and returned is not None:
+                        batch = returned if isinstance(returned, list) else [returned]
+                        orders.extend(order for order in batch if order is not None)
                     if scenario.info and hasattr(returned, "info"):
                         result["info"] = dict(returned.info)
             if scenario.account:
@@ -76,6 +83,12 @@ def _run(api, scenario: Scenario) -> dict:
                 result["account"].append((len(self), *(round(float(v), 6) for v in values)))
 
         def notify_order(self, order):
+            if scenario.order_trace:
+                size = order.executed.size
+                traces.setdefault(order.ref, []).append((
+                    order.getstatusname(), len(self), size, order.executed.price,
+                    order.executed.dt if size else None,
+                ))
             if order.getstatusname() in TERMINAL:
                 result["events"].append((order.getstatusname(), round(order.executed.size),
                                          round(order.executed.price, 6), len(self)))
@@ -84,12 +97,19 @@ def _run(api, scenario: Scenario) -> dict:
     cerebro.broker.setcash(100000.0)
     if scenario.setup:
         scenario.setup(cerebro.broker)
-    cerebro.adddata(api.feeds.PandasData(dataname=_frame(), name="d"))
+    cerebro.adddata(api.feeds.PandasData(dataname=scenario.frame(), name="d"))
     cerebro.addstrategy(Probe)
     strategies = cerebro.run()
     result["events"].sort()
     if scenario.observers:
-        result["observers"] = sorted(type(o).__name__ for o in strategies[0].observers)
+        observers = strategies[0].observers
+        registered = dict(observers.getitems())
+        # BT exposes a per-data observer group by attribute, outside getitems().
+        if isinstance(buysell := getattr(observers, "buysell", None), list):
+            registered["buysell"] = buysell[0]
+        result["observers"] = {name: type(obs).__name__ for name, obs in registered.items()}
+    if scenario.order_trace:
+        result["orders"] = [(order.getstatusname(), traces.get(order.ref, [])) for order in orders]
     return result
 
 
@@ -118,7 +138,7 @@ SCENARIOS: dict[str, Scenario] = {
     "exectype_close": _once(lambda s, a, m: s.buy(size=1, exectype=a.Order.Close)),
     "exectype_limit": _once(lambda s, a, m: s.buy(size=1, exectype=a.Order.Limit, price=_close(s) - 1)),
     "exectype_stop": _once(lambda s, a, m: s.buy(size=1, exectype=a.Order.Stop, price=_close(s) + 1)),
-    # Stop below the open of the next bar: the stop triggers by gap, the only StopLimit path that matches today.
+    # Stop below the open of the next bar: the stop triggers on the opening gap.
     "exectype_stoplimit_gap": _once(lambda s, a, m: s.buy(
         size=1, exectype=a.Order.StopLimit, price=_close(s) - 1, plimit=_close(s) + 3)),
     "exectype_stoptrail": _once(lambda s, a, m: s.buy(size=1, exectype=a.Order.StopTrail, trailamount=1.0)),
@@ -248,7 +268,6 @@ def test_parity_citations_resolve_to_existing_tests_or_scenarios():
 def test_every_scenario_is_cited_by_the_matrix():
     cited = {c.removeprefix("scenario:") for e in matrix.MATRIX.values() if e.kind == matrix.PARITY
              for c in e.detail if c.startswith("scenario:")}
-    # Scenarios kept for the known-deviation tests below are not cited.
     assert sorted(set(SCENARIOS) - cited) == []
 
 
@@ -302,40 +321,100 @@ def test_extra_buy_keywords_are_kept_on_the_order_info_like_backtrader():
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Known deviations from official backtrader (reported, not fixed: they change matching or order semantics)
+# Order and observer regression tests against the fixed official release
 # --------------------------------------------------------------------------------------------------------------
-def _deviation(scenario: Scenario):
-    return _run(tl, scenario) == _run(official, scenario)
+def _assert_full_order_parity(steps, **kwargs):
+    scenario = Scenario(steps, order_trace=True, **kwargs)
+    expected = _run(official, scenario)
+    assert expected["errors"] == []
+    assert expected["orders"]
+    assert _run(tl, scenario) == expected
+    return expected
 
 
-@pytest.mark.xfail(strict=True, reason="StopLimit buy triggered intrabar fills at the open; backtrader fills at the stop price")
-def test_deviation_stoplimit_triggered_intrabar():
-    scenario = _once(lambda s, a, m: s.buy(
-        size=1, exectype=a.Order.StopLimit, price=_close(s) + 1, plimit=_close(s) + 2))
-    assert _deviation(scenario)
+@pytest.mark.parametrize("case,bar,limit,fill_bar,fill_price", [
+    ("buy-at-stop", [12, 14, 11, 13], 13.5, 3, 13),
+    ("buy-on-retrace", [12, 14, 10, 11], 11.5, 3, 11.5),
+    ("buy-next-bar", [12, 14, 10, 13], 11.5, 4, 11.5),
+    ("sell-at-stop", [14, 15, 12, 13], 12.5, 3, 13),
+    ("sell-on-retrace", [14, 16, 12, 15], 14.5, 3, 14.5),
+])
+def test_stoplimit_triggered_intrabar(case, bar, limit, fill_bar, fill_price):
+    def frame():
+        values = _frame()
+        values.iloc[2, :4] = bar
+        values.iloc[3, :4] = [12, 13, 11, 12]
+        return values
+
+    def submit(s, a, _):
+        submit_order = s.buy if case.startswith("buy") else s.sell
+        return submit_order(size=1, exectype=a.Order.StopLimit, price=13, plimit=limit)
+
+    result = _assert_full_order_parity({2: submit}, frame=frame)
+    size = 1 if case.startswith("buy") else -1
+    assert result["events"] == [("Completed", size, fill_price, fill_bar)]
 
 
-@pytest.mark.xfail(strict=True, reason="a standalone transmit=False order is still sent; backtrader holds it back")
-def test_deviation_standalone_transmit_false():
-    assert _deviation(_once(lambda s, a, m: s.buy(size=1, transmit=False)))
+def test_standalone_transmit_false():
+    result = _assert_full_order_parity({2: lambda s, a, m: s.buy(size=1, transmit=False)})
+    assert result["orders"] == [("Created", [])]
+    assert result["events"] == []
 
 
-@pytest.mark.xfail(strict=True, reason="an expired bracket stop does not cancel its oco limit sibling")
-def test_deviation_bracket_stop_expiry_cancels_limit_sibling():
-    assert _deviation(_once(lambda s, a, m: s.buy_bracket(
-        size=1, exectype=a.Order.Market, stopprice=1.0, limitprice=100.0, stopargs=dict(valid=_day))))
+def test_transmit_true_child_releases_held_parent():
+    def parent(s, a, m):
+        m["parent"] = s.buy(size=1, transmit=False)
+        return m["parent"]
+
+    def child(s, a, m):
+        return s.sell(size=1, exectype=a.Order.Limit, price=15, parent=m["parent"])
+
+    result = _assert_full_order_parity({2: parent, 4: child})
+    assert result["events"] == [("Completed", -1, 15.0, 6), ("Completed", 1, 14.0, 5)]
 
 
-@pytest.mark.xfail(strict=True, reason="stdstats=True attaches only Value; backtrader attaches Broker/BuySell/Trades")
-def test_deviation_stdstats_true_observer_set():
-    assert _deviation(Scenario({2: lambda s, a, m: s.buy(size=1)}, cerebro={"stdstats": True}, observers=True))
+@pytest.mark.parametrize("manual", [False, True])
+def test_bracket_stop_expiry_cancels_limit_sibling(manual):
+    def submit(s, a, _):
+        if not manual:
+            return s.buy_bracket(size=1, exectype=a.Order.Market, stopprice=1.0, limitprice=14.0,
+                                 stopargs=dict(valid=_day))
+        entry = s.buy(size=1, transmit=False)
+        stop = s.sell(size=1, exectype=a.Order.Stop, price=1.0, valid=_day, parent=entry, transmit=False)
+        limit = s.sell(size=1, exectype=a.Order.Limit, price=14.0, parent=entry)
+        return [entry, stop, limit]
+
+    result = _assert_full_order_parity({2: submit})
+    assert result["events"] == [("Canceled", 0, 0, 4), ("Completed", 1, 12.0, 3), ("Expired", 0, 0, 4)]
 
 
-@pytest.mark.xfail(strict=True, reason="a Limit/Stop/StopLimit order without a price stays open forever; backtrader fills it like a market order")
-def test_deviation_priced_order_without_price():
-    assert _deviation(_once(lambda s, a, m: s.buy(size=1, exectype=a.Order.Limit)))
+def test_stdstats_true_observer_set():
+    result = _assert_full_order_parity(
+        {2: lambda s, a, m: s.buy(size=1), 4: lambda s, a, m: s.close()},
+        cerebro={"stdstats": True}, observers=True,
+    )
+    assert result["observers"] == {"broker": "Broker", "buysell": "BuySell", "trades": "Trades"}
 
 
-@pytest.mark.xfail(strict=True, reason="plimit on a non-StopLimit order crashes in the matcher; backtrader ignores it")
-def test_deviation_plimit_on_market_order():
-    assert _deviation(_once(lambda s, a, m: s.buy(size=1, plimit=5.0)))
+@pytest.mark.parametrize("exectype,plimit,price", [
+    ("Limit", None, 11.5), ("Stop", None, 12.0), ("StopLimit", None, 11.5), ("StopLimit", 12.5, 12.5),
+])
+def test_priced_order_without_price(exectype, plimit, price):
+    result = _assert_full_order_parity({
+        2: lambda s, a, m: s.buy(size=1, exectype=getattr(a.Order, exectype), plimit=plimit),
+    })
+    assert result["events"] == [("Completed", 1, price, 3)]
+
+
+def test_default_bracket_entry_without_price():
+    result = _assert_full_order_parity({2: lambda s, a, m: s.buy_bracket(size=1, stopprice=1.0, limitprice=100.0)})
+    assert result["events"] == [("Completed", 1, 11.5, 3)]
+
+
+@pytest.mark.parametrize("exectype,price", [("Market", None), ("Limit", 11.5), ("Stop", 12.0)])
+def test_plimit_on_non_stoplimit_order(exectype, price):
+    def submit(s, a, _):
+        return s.buy(size=1, exectype=getattr(a.Order, exectype), price=price, plimit=5.0)
+
+    result = _assert_full_order_parity({2: submit})
+    assert result["events"] == [("Completed", 1, 11.5 if exectype == "Limit" else 12.0, 3)]

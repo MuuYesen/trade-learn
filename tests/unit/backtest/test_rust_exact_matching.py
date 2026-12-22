@@ -62,12 +62,7 @@ def test_rust_match_order_fill_uses_exact_bar_rules() -> None:
     assert _match("sell", "limit", limit_price=11.0) == (-2.0, 11.0, 0.0, 0.0)
     assert _match("buy", "stop", stop_price=11.5) == (2.0, 11.5, 0.0, 0.0)
     assert _match("sell", "stop", stop_price=8.5) == (-2.0, 8.5, 0.0, 0.0)
-    assert _match("buy", "stop_limit", limit_price=9.5, stop_price=11.5) == (
-        2.0,
-        9.5,
-        0.0,
-        0.0,
-    )
+    assert _match("buy", "stop_limit", limit_price=9.5, stop_price=11.5) is None
 
 
 def test_exact_broker_routes_order_prices_to_rust_exact_engine() -> None:

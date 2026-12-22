@@ -87,7 +87,7 @@ cerebro.broker.configure_matching(slippage=PercentSlippage(0.001))
 
 官方升级或清单漏列任何一项，`test_matrix_lists_exactly_the_official_public_surface` 失败。再生成本表：`python -m tests.unit.engine.bt_compat_matrix --write`。
 
-已知与官方不一致、尚未改动的行为（涉及撮合或订单语义，以严格 xfail 测试固定，修复后测试会提示移除）：StopLimit 买单在盘中触发时按开盘价成交而非止损价；单独的 `transmit=False` 订单仍会被发送；括号单止损单到期后不会撤销对侧限价单；`stdstats=True` 只挂 `Value`，不是官方的 Broker/BuySell/Trades；非 StopLimit 订单带 `plimit` 时撮合阶段报 `TypeError`；Limit/Stop/StopLimit 缺 `price` 时订单一直挂着不成交（官方按市价式成交，默认括号单的主单即此情形，故未改为报错）。
+`stdstats=True` 默认挂载 Broker、BuySell 和 Trades 观察器。省略 `price` 的限价单、止损单和止损限价单，以及括号单的提交和到期规则，见[撮合与成交](../internals/matching.md)。
 
 下单参数检查：StopTrail/StopTrailLimit 缺 `trailamount`/`trailpercent` 时下单即抛 `ValueError`（此前订单被接受后永远不成交）；`buy/sell/close` 的额外关键字参数与官方一致，保存在 `order.info`。
 
@@ -99,16 +99,16 @@ cerebro.broker.configure_matching(slippage=PercentSlippage(0.001))
 | --- | --- | --- | --- |
 | `Order.ExecTypes` | `Market` | 支持（对照官方） | `scenario:market_buy` |
 | `Order.ExecTypes` | `Close` | 支持（对照官方） | `scenario:exectype_close` |
-| `Order.ExecTypes` | `Limit` | 支持（对照官方） | `scenario:exectype_limit` |
-| `Order.ExecTypes` | `Stop` | 支持（对照官方） | `scenario:exectype_stop` |
-| `Order.ExecTypes` | `StopLimit` | 支持（对照官方） | `scenario:exectype_stoplimit_gap` |
+| `Order.ExecTypes` | `Limit` | 支持（对照官方） | `scenario:exectype_limit`；`test_priced_order_without_price` |
+| `Order.ExecTypes` | `Stop` | 支持（对照官方） | `scenario:exectype_stop`；`test_priced_order_without_price` |
+| `Order.ExecTypes` | `StopLimit` | 支持（对照官方） | `scenario:exectype_stoplimit_gap`；`test_priced_order_without_price`；`test_stoplimit_triggered_intrabar` |
 | `Order.ExecTypes` | `StopTrail` | 支持（对照官方） | `scenario:exectype_stoptrail`；`scenario:trailpercent` |
 | `Order.ExecTypes` | `StopTrailLimit` | 支持（对照官方） | `scenario:exectype_stoptraillimit` |
 | `Order.ExecTypes` | `Historical` | 显式报错 | historical (pre-recorded) executions are not simulated |
 | `Order 有效期` | `DAY` | 支持（对照官方） | `scenario:valid_day`；`scenario:valid_timedelta`；`scenario:valid_datetime`；`scenario:valid_float`；`scenario:valid_date`；`scenario:valid_past`；`scenario:valid_zero`；`scenario:valid_invalid_type` |
 | `Order 有效期` | `T_Close`, `T_Date`, `T_Day`, `T_None`, `V_None` | 不适用 | internal Backtrader validity-type tag set by the broker, never passed by users; TradeLearn normalizes valid= to a deadline |
 | `Cerebro 参数` | `runonce` | 支持（对照官方） | `scenario:runonce_false` |
-| `Cerebro 参数` | `stdstats` | 支持（对照官方） | `scenario:stdstats_false` |
+| `Cerebro 参数` | `stdstats` | 支持（对照官方） | `scenario:stdstats_false`；`test_stdstats_true_observer_set` |
 | `Cerebro 参数` | `optreturn` | 支持（对照官方） | `test_opt_results_are_nested_and_default_lightweight` |
 | `Cerebro 参数` | `preload` | 显式报错 | preloading is always on |
 | `Cerebro 参数` | `maxcpus` | 显式报错 | parallel optimization is not implemented; maxcpus is None or 1 |
@@ -128,27 +128,29 @@ cerebro.broker.configure_matching(slippage=PercentSlippage(0.001))
 | `Cerebro 参数` | `quicknotify` | 显式报错 | quick notification is not implemented |
 | `Strategy.buy` | `data` | 支持（对照官方） | `scenario:data_feed`；`scenario:data_name` |
 | `Strategy.buy` | `size` | 支持（对照官方） | `scenario:market_buy`；`scenario:size_from_sizer`；`scenario:size_negative`；`scenario:size_zero` |
-| `Strategy.buy` | `price` | 支持（对照官方） | `scenario:exectype_limit`；`scenario:exectype_stop`；`scenario:price_ignored_on_market` |
-| `Strategy.buy` | `plimit` | 支持（对照官方） | `scenario:exectype_stoplimit_gap`；`scenario:exectype_stoptraillimit` |
+| `Strategy.buy` | `price` | 支持（对照官方） | `scenario:exectype_limit`；`scenario:exectype_stop`；`scenario:price_ignored_on_market`；`test_priced_order_without_price` |
+| `Strategy.buy` | `plimit` | 支持（对照官方） | `scenario:exectype_stoplimit_gap`；`scenario:exectype_stoptraillimit`；`test_plimit_on_non_stoplimit_order` |
 | `Strategy.buy` | `exectype` | 支持（对照官方） | `scenario:exectype_limit`；`scenario:exectype_stop`；`scenario:exectype_close` |
 | `Strategy.buy` | `valid` | 支持（对照官方） | `scenario:valid_timedelta`；`scenario:valid_datetime`；`scenario:valid_float`；`scenario:valid_day` |
 | `Strategy.buy` | `tradeid` | 显式报错 | per-tradeid trade accounting is not implemented |
 | `Strategy.buy` | `oco` | 支持（对照官方） | `scenario:oco_pair`；`scenario:manual_bracket` |
 | `Strategy.buy` | `trailamount` | 支持（对照官方） | `scenario:exectype_stoptrail` |
 | `Strategy.buy` | `trailpercent` | 支持（对照官方） | `scenario:trailpercent` |
-| `Strategy.buy` | `parent`, `transmit` | 支持（对照官方） | `scenario:manual_bracket` |
+| `Strategy.buy` | `parent` | 支持（对照官方） | `scenario:manual_bracket` |
+| `Strategy.buy` | `transmit` | 支持（对照官方） | `scenario:manual_bracket`；`test_standalone_transmit_false`；`test_transmit_true_child_releases_held_parent` |
 | `Strategy.buy` | `kwargs` | 支持（对照官方） | `scenario:unknown_kwargs_become_order_info` |
 | `Strategy.sell` | `data` | 支持（对照官方） | `scenario:data_feed`；`scenario:data_name` |
 | `Strategy.sell` | `size` | 支持（对照官方） | `scenario:market_buy`；`scenario:size_from_sizer`；`scenario:size_negative`；`scenario:size_zero` |
-| `Strategy.sell` | `price` | 支持（对照官方） | `scenario:exectype_limit`；`scenario:exectype_stop`；`scenario:price_ignored_on_market` |
-| `Strategy.sell` | `plimit` | 支持（对照官方） | `scenario:exectype_stoplimit_gap`；`scenario:exectype_stoptraillimit` |
+| `Strategy.sell` | `price` | 支持（对照官方） | `scenario:exectype_limit`；`scenario:exectype_stop`；`scenario:price_ignored_on_market`；`test_priced_order_without_price` |
+| `Strategy.sell` | `plimit` | 支持（对照官方） | `scenario:exectype_stoplimit_gap`；`scenario:exectype_stoptraillimit`；`test_plimit_on_non_stoplimit_order` |
 | `Strategy.sell` | `exectype` | 支持（对照官方） | `scenario:exectype_limit`；`scenario:exectype_stop`；`scenario:exectype_close` |
 | `Strategy.sell` | `valid` | 支持（对照官方） | `scenario:valid_timedelta`；`scenario:valid_datetime`；`scenario:valid_float`；`scenario:valid_day` |
 | `Strategy.sell` | `tradeid` | 显式报错 | per-tradeid trade accounting is not implemented |
 | `Strategy.sell` | `oco` | 支持（对照官方） | `scenario:oco_pair`；`scenario:manual_bracket` |
 | `Strategy.sell` | `trailamount` | 支持（对照官方） | `scenario:exectype_stoptrail` |
 | `Strategy.sell` | `trailpercent` | 支持（对照官方） | `scenario:trailpercent` |
-| `Strategy.sell` | `parent`, `transmit` | 支持（对照官方） | `scenario:manual_bracket` |
+| `Strategy.sell` | `parent` | 支持（对照官方） | `scenario:manual_bracket` |
+| `Strategy.sell` | `transmit` | 支持（对照官方） | `scenario:manual_bracket`；`test_standalone_transmit_false`；`test_transmit_true_child_releases_held_parent` |
 | `Strategy.sell` | `kwargs` | 支持（对照官方） | `scenario:unknown_kwargs_become_order_info` |
 | `Strategy.close` | `data` | 支持（对照官方） | `scenario:close_data` |
 | `Strategy.close` | `size` | 支持（对照官方） | `scenario:close_all`；`scenario:close_size` |
@@ -162,7 +164,8 @@ cerebro.broker.configure_matching(slippage=PercentSlippage(0.001))
 | `Strategy.order_target_percent` | `data` | 支持（对照官方） | `scenario:order_target_percent_data` |
 | `Strategy.order_target_percent` | `target` | 支持（对照官方） | `scenario:order_target_percent` |
 | `Strategy.order_target_percent` | `kwargs` | 支持（对照官方） | `scenario:order_target_percent_price` |
-| `Strategy.buy_bracket` | `data`, `size`, `price`, `exectype`, `stopprice`, `limitprice`, `limitexec`, `limitargs` | 支持（对照官方） | `scenario:buy_bracket_limit_main`；`scenario:buy_bracket_market_main` |
+| `Strategy.buy_bracket` | `data`, `size`, `exectype`, `stopprice`, `limitprice`, `limitexec`, `limitargs` | 支持（对照官方） | `scenario:buy_bracket_limit_main`；`scenario:buy_bracket_market_main` |
+| `Strategy.buy_bracket` | `price` | 支持（对照官方） | `scenario:buy_bracket_limit_main`；`scenario:buy_bracket_market_main`；`test_default_bracket_entry_without_price` |
 | `Strategy.buy_bracket` | `plimit` | 支持（对照官方） | `scenario:bracket_plimit` |
 | `Strategy.buy_bracket` | `valid` | 支持（对照官方） | `scenario:bracket_valid` |
 | `Strategy.buy_bracket` | `tradeid` | 显式报错 | per-tradeid trade accounting is not implemented |
@@ -170,9 +173,10 @@ cerebro.broker.configure_matching(slippage=PercentSlippage(0.001))
 | `Strategy.buy_bracket` | `trailpercent` | 支持（对照官方） | `scenario:bracket_trailpercent` |
 | `Strategy.buy_bracket` | `oargs` | 支持（对照官方） | `scenario:bracket_oargs` |
 | `Strategy.buy_bracket` | `stopexec` | 支持（对照官方） | `scenario:bracket_stopexec_none`；`scenario:buy_bracket_limit_main`；`scenario:buy_bracket_market_main` |
-| `Strategy.buy_bracket` | `stopargs` | 支持（对照官方） | `scenario:bracket_stopargs` |
+| `Strategy.buy_bracket` | `stopargs` | 支持（对照官方） | `scenario:bracket_stopargs`；`test_bracket_stop_expiry_cancels_limit_sibling` |
 | `Strategy.buy_bracket` | `kwargs` | 支持（对照官方） | `scenario:bracket_unknown_kwargs` |
-| `Strategy.sell_bracket` | `data`, `size`, `price`, `exectype`, `stopprice`, `limitprice`, `limitexec`, `limitargs` | 支持（对照官方） | `scenario:sell_bracket_market_main` |
+| `Strategy.sell_bracket` | `data`, `size`, `exectype`, `stopprice`, `limitprice`, `limitexec`, `limitargs` | 支持（对照官方） | `scenario:sell_bracket_market_main` |
+| `Strategy.sell_bracket` | `price` | 支持（对照官方） | `scenario:sell_bracket_market_main`；`test_default_bracket_entry_without_price` |
 | `Strategy.sell_bracket` | `plimit` | 支持（对照官方） | `scenario:bracket_plimit` |
 | `Strategy.sell_bracket` | `valid` | 支持（对照官方） | `scenario:bracket_valid` |
 | `Strategy.sell_bracket` | `tradeid` | 显式报错 | per-tradeid trade accounting is not implemented |
@@ -180,7 +184,7 @@ cerebro.broker.configure_matching(slippage=PercentSlippage(0.001))
 | `Strategy.sell_bracket` | `trailpercent` | 支持（对照官方） | `scenario:bracket_trailpercent` |
 | `Strategy.sell_bracket` | `oargs` | 支持（对照官方） | `scenario:bracket_oargs` |
 | `Strategy.sell_bracket` | `stopexec` | 支持（对照官方） | `scenario:bracket_stopexec_none`；`scenario:sell_bracket_market_main` |
-| `Strategy.sell_bracket` | `stopargs` | 支持（对照官方） | `scenario:bracket_stopargs` |
+| `Strategy.sell_bracket` | `stopargs` | 支持（对照官方） | `scenario:bracket_stopargs`；`test_bracket_stop_expiry_cancels_limit_sibling` |
 | `Strategy.sell_bracket` | `kwargs` | 支持（对照官方） | `scenario:bracket_unknown_kwargs` |
 | `BackBroker` | `add_cash` | 支持（对照官方） | `test_runtime_cash_mutation_and_fund_units_match_fixed_bt_without_second_account` |
 | `BackBroker` | `setcash`, `set_cash`, `getcash`, `get_cash`, `getvalue(datas)`, `getvalue(mkt)`, `getvalue(lever)`, `get_value(datas)`, `get_value(mkt)`, `get_value(lever)`, `getposition`, `getcommissioninfo` | 支持（对照官方） | `scenario:broker_account_values` |

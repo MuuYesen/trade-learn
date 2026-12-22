@@ -86,6 +86,7 @@ class RustBroker:
         self._fills_frame_cache: Any = None
         self._fills_frame_cache_len = -1
         self._pending_orders: list[Order] = []
+        self._held_orders: dict[int, list[tuple[Strategy, Order]]] = {}
         self._deferred_child_orders: dict[int, list[tuple[Order, bool, float, float | None]]] = {}
         self._oco_order_count = 0
         self._order_count = 0
@@ -1042,13 +1043,15 @@ class RustBroker:
         ot_str = rust_order_type(order.exectype)
         limit_price = None
         stop_price = None
+        if order._bt_dates and order.exectype in (Order.Limit, Order.Stop, Order.StopLimit):
+            price = order.created.price
         if order.exectype == Order.Limit:
             limit_price = price
         elif order.exectype == Order.Stop:
             stop_price = price
         elif order.exectype == Order.StopLimit:
             stop_price = price
-            limit_price = order.pricelimit
+            limit_price = order.created.pricelimit if order._bt_dates else order.pricelimit
         elif order.exectype in (Order.StopTrail, Order.StopTrailLimit):
             # 跟踪止损：初始止损价作为首帧水位基准；回撤量由 trail* 传入
             stop_price = price if price is not None else float(order.data.close[0])
@@ -1081,8 +1084,10 @@ class RustBroker:
             if kwargs['post_only']:
                 raise NotImplementedError('post-only venue policy is not simulated by the OHLCV backend')
         self._order_count += 1
-        is_buy = side == Order.Buy
         actual_size = float(size if size is not None else 1.0)
+        pricelimit = kwargs.get("pricelimit")
+        if getattr(owner, "_bt_minperiods", False) and exectype not in (Order.StopLimit, Order.StopTrailLimit):
+            pricelimit = None
 
         order = Order(
             ref=self._order_count,
@@ -1090,7 +1095,7 @@ class RustBroker:
             ordtype=side,
             size=actual_size,
             price=price,
-            pricelimit=kwargs.get("pricelimit"),
+            pricelimit=pricelimit,
             exectype=exectype or Order.Market,
             valid=kwargs.get("valid"),
             oco=kwargs.get("oco"),
@@ -1102,11 +1107,19 @@ class RustBroker:
         )
         if kwargs.get("client_oid"):
             order.info["client_oid"] = kwargs["client_oid"]
-        if self._terminal_order_suppression:
-            self._stage_terminal_order(owner, order)
+        order._initialize_clock(owner, self._submission_datetime(owner, order.data))
+        group = id(order.parent) if order.parent is not None else id(order)
+        if not order.transmit:
+            self._held_orders.setdefault(group, []).append((owner, order))
             return order
-        self._register_and_route_order(owner, order, is_buy, actual_size, price)
-
+        staged = self._held_orders.pop(group, [])
+        staged.append((owner, order))
+        for staged_owner, staged_order in staged:
+            if self._terminal_order_suppression:
+                self._stage_terminal_order(staged_owner, staged_order)
+            else:
+                self._register_and_route_order(staged_owner, staged_order, staged_order.isbuy(),
+                                               abs(staged_order.size), staged_order.price)
         return order
 
     @observer_mutation_guard
@@ -1134,6 +1147,7 @@ class RustBroker:
             price=price,
             exectype=exectype,
         )
+        order._initialize_clock(owner, self._submission_datetime(owner, order.data))
         if self._terminal_order_suppression:
             self._stage_terminal_order(owner, order)
             return order
@@ -1169,7 +1183,6 @@ class RustBroker:
 
     def _stage_terminal_order(self, owner, order):
         """Keep a submitted intent when no next broker cycle remains."""
-        order._initialize_clock(owner, self._submission_datetime(owner, order.data))
         order.status = Order.Submitted
         self._order_owners[id(order)] = owner
         self._order_deadlines[id(order)] = self._normalize_deadline(order)
@@ -1185,7 +1198,6 @@ class RustBroker:
         actual_size: float,
         price: float | None,
     ) -> None:
-        order._initialize_clock(owner, self._submission_datetime(owner, order.data))
         self._order_owners[id(order)] = owner
         self._order_deadlines[id(order)] = self._normalize_deadline(order)
         order.status = Order.Submitted
@@ -1239,7 +1251,7 @@ class RustBroker:
     def cancel(self, order: Order) -> None:
         """Cancel an intent, including children that have not reached the kernel."""
         order = self._orders_by_ref.get(order.ref, order)
-        if order.ref in self._authoritative_terminal_refs:
+        if order.status == Order.Created or order.ref in self._authoritative_terminal_refs:
             return
         if not self._cancel_order_mirror(order):
             return
@@ -1319,7 +1331,7 @@ class RustBroker:
     def drain_order_controls(self) -> tuple[list[int], list[tuple[int, int | None, int | None]]]:
         updates = []
         for order in self._control_updates.values():
-            peer = order.oco
+            peer = order.oco or getattr(order, "_bracket_oco", None)
             peer_ref = peer._native_ref if peer is not None and id(peer) in self._bound_orders else None
             updates.append((order._native_ref, self._order_deadlines.get(id(order)), peer_ref))
         self._control_updates.clear()
@@ -1412,8 +1424,13 @@ class RustBroker:
     def _activate_child_orders(self, owner: Strategy, parent: Order) -> None:
         """Route deferred bracket child orders once the parent has filled."""
         children = self._deferred_child_orders.pop(id(parent), ())
+        first_child = None
         for child, is_buy, actual_size, price in children:
             if child.alive():
+                if first_child is None:
+                    first_child = child
+                elif child.oco is None:
+                    child._bracket_oco = first_child
                 if self._engine is not None and hasattr(self._engine, "run_bar_loop"):
                     side_str = "buy" if is_buy else "sell"
                     payload = self._rust_order_payload(child, side_str, actual_size, price)
@@ -1423,7 +1440,8 @@ class RustBroker:
                     child.status = Order.Accepted
                 else:
                     self._route_accepted_order_to_matcher(child, is_buy, actual_size, price)
-                self._notify_order_event(owner, child)
+                if not self._bt_notifications:
+                    self._notify_order_event(owner, child)
 
     def buy(
         self,

@@ -193,16 +193,28 @@ pub fn match_order(
         OrderType::StopLimit => {
             let stop = order.stop_price?;
             let limit = order.limit_price?;
+            // An armed order, or one triggered at the open, can use the
+            // ordinary limit rule. An intrabar trigger cannot use the open.
             match order.side {
-                OrderSide::Buy
-                    if (order.trail_triggered || bar.high >= stop) && bar.low <= limit =>
-                {
-                    Some(execution_price.min(limit))
+                OrderSide::Buy if order.trail_triggered || bar.open >= stop => {
+                    (bar.low <= limit).then_some(execution_price.min(limit))
                 }
-                OrderSide::Sell
-                    if (order.trail_triggered || bar.low <= stop) && bar.high >= limit =>
-                {
-                    Some(execution_price.max(limit))
+                OrderSide::Sell if order.trail_triggered || bar.open <= stop => {
+                    (bar.high >= limit).then_some(execution_price.max(limit))
+                }
+                OrderSide::Buy if bar.high >= stop => {
+                    if stop <= limit {
+                        Some(stop)
+                    } else {
+                        (bar.close < bar.open && bar.close <= limit).then_some(limit)
+                    }
+                }
+                OrderSide::Sell if bar.low <= stop => {
+                    if stop >= limit {
+                        Some(stop)
+                    } else {
+                        (bar.open <= bar.close && bar.close >= limit).then_some(limit)
+                    }
                 }
                 _ => None,
             }

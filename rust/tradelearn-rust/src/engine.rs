@@ -243,7 +243,7 @@ impl BacktestEngine {
                 remaining.push(order);
                 continue;
             }
-            if self.expire_order(&order, bar.ts) {
+            if self.expire_order(&order, bar.ts, &mut excluded) {
                 continue;
             }
             if options.trade_on_close && order.order_type != OrderType::Market {
@@ -315,8 +315,13 @@ impl BacktestEngine {
         let mut candidates = Vec::new();
 
         let mut current_pending = current_pending;
-        current_pending
-            .retain(|order| order.symbol != bar.symbol || !self.expire_order(order, bar.ts));
+        let mut expired = HashSet::new();
+        for order in &current_pending {
+            if order.symbol == bar.symbol {
+                self.expire_order(order, bar.ts, &mut expired);
+            }
+        }
+        current_pending.retain(|order| !expired.contains(&order.order_id));
         for (idx, order) in current_pending.iter().enumerate() {
             if order.symbol != bar.symbol
                 || !Self::market_eligible(order, bar, options)
@@ -521,11 +526,16 @@ impl BacktestEngine {
         // Validity follows the primary runtime clock even when a target feed
         // has no new bar. Expire all intents before matching or OCO resolution.
         if let Some(ts) = clock {
-            let pending = std::mem::take(&mut self.pending);
-            self.pending = pending
-                .into_iter()
-                .filter(|order| !self.expire_global_order(order, ts))
-                .collect();
+            let mut pending = std::mem::take(&mut self.pending);
+            let mut expired = HashSet::new();
+            for order in &pending {
+                let target_clock = self.deadlines.get(&order.order_id).is_some_and(|(_, target)| *target);
+                if !target_clock {
+                    self.expire_order(order, ts, &mut expired);
+                }
+            }
+            pending.retain(|order| !expired.contains(&order.order_id));
+            self.pending = pending;
         }
         let matching_bars: Vec<BarEvent> = bars
             .iter()
@@ -581,6 +591,13 @@ impl BacktestEngine {
         let mut excluded = HashSet::new();
         let mut current_pending = current_pending;
         if options.smart_matching {
+            for order in &current_pending {
+                if let Some(bar) = bars_by_symbol.get(order.symbol.as_str()) {
+                    let clock = self.active_delivery_inputs.get(&bar.symbol)
+                        .map_or(bar.ts, |input| input.clock);
+                    self.expire_order(order, clock, &mut excluded);
+                }
+            }
             current_pending.sort_by(|a, b| {
                 let rank = |o: &OrderEvent| {
                     bars_by_symbol
@@ -604,7 +621,7 @@ impl BacktestEngine {
                 continue;
             };
             let admission_clock = self.active_delivery_inputs.get(&bar.symbol).map(|input| input.clock).unwrap_or(bar.ts);
-            if self.expire_order(&order, admission_clock) {
+            if self.expire_order(&order, admission_clock, &mut excluded) {
                 continue;
             }
             if options.trade_on_close && order.order_type != OrderType::Market {
@@ -789,23 +806,18 @@ impl BacktestEngine {
         }
     }
 
-    fn expire_global_order(&mut self, order: &OrderEvent, ts: Timestamp) -> bool {
-        let target = self
-            .deadlines
-            .get(&order.order_id)
-            .is_some_and(|(_, target)| *target);
-        !target && self.expire_order(order, ts)
-    }
-
-    fn expire_order(&mut self, order: &OrderEvent, ts: Timestamp) -> bool {
-        if self
-            .deadlines
-            .get(&order.order_id)
-            .is_some_and(|(deadline, _)| ts > *deadline)
+    fn expire_order(
+        &mut self,
+        order: &OrderEvent,
+        ts: Timestamp,
+        excluded: &mut HashSet<OrderId>,
+    ) -> bool {
+        if !excluded.contains(&order.order_id)
+            && self.deadlines.get(&order.order_id).is_some_and(|(deadline, _)| ts > *deadline)
         {
-            self.deadlines.remove(&order.order_id);
-            self.terminal_events
-                .push((order.order_id, "expired".into()));
+            self.terminal_events.push((order.order_id, "expired".into()));
+            excluded.insert(order.order_id);
+            excluded.extend(self.cancel_oco(order.order_id));
             true
         } else {
             false

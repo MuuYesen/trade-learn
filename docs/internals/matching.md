@@ -29,17 +29,19 @@ Close 单仅在 Engine（backtrader 兼容）入口通过 `exectype=Order.Close`
 
 ## bar 内 stop + limit 同时触达
 
-普通 `StopLimit` 在 exact 模式下沿用以下规则；OHLC 无法还原真实 tick 顺序：
+普通 `StopLimit` 在 exact 模式下按固定版本 backtrader 的 OHLC 规则处理：
 
-1. 先用 high / low 判定 stop 是否被触发
-2. 再用同一根 bar 的 high / low 判定 limit 是否可成交
-3. 买入限价成交价为 `min(limit_price, open)`，卖出为 `max(limit_price, open)`
+1. 开盘越过或触及止损价时，同一根 bar 直接按普通限价单计算成交。
+2. 买单在盘中触及止损价时，若限价不低于止损价，则按止损价成交。若限价低于止损价，须同时满足收盘低于开盘且收盘不高于限价，才能按限价成交。
+3. 卖单在盘中触及止损价时，若限价不高于止损价，则按止损价成交。若限价高于止损价，须同时满足收盘不低于开盘且收盘不低于限价，才能按限价成交。
 
 普通 `StopLimit` 触发后跨 bar 保持激活，后续只按限价撮合。smart 模式不允许使用触发前的价格倒推成交。
 
 smart 模式采用确定性路径：阳线 / 平线为 `open → low → high → close`，阴线为 `open → high → low → close`。这是一项可复现的撮合约定，不代表真实 tick 路径。
 
 `StopTrailLimit` 在 exact 与 smart 模式都使用上述路径，且只检查触发点之后的限价机会；触发之前触达限价不能倒推成交。跳空越过跟踪线但未满足限价时，订单保留已触发状态，之后的 bar 只按限价撮合。
+
+Engine 回测的 Limit、Stop、StopLimit 省略 `price` 时，以提交时目标数据的收盘价作为默认参考价，默认括号单的主单也遵循该规则。StopLimit 只传 `plimit` 时，以它作为参考价。普通 StopLimit 省略 `plimit` 时，以参考价作为限价。其他订单的撮合忽略 `plimit`，StopTrailLimit 的跟踪限价规则见下一节。
 
 ## 跟踪水位
 
@@ -62,7 +64,8 @@ Created → Submitted → Accepted → Completed
 - 无时区值按 UTC 解释，有时区值换算为 UTC。仅当当前时间严格晚于截止时刻才过期，截止时刻本身仍可成交。
 - single-data Rust runner、multi-data Rust runner 和 Python fallback 均在撮合前执行过期检查；过期订单不会先成交再被标记失效。
 - 显式 `oco=other_order` 在 exact 与 smart 模式都互斥；一笔成交即撤销仍存活的同组订单。smart 原有隐式保护性退出互斥规则为兼容性保留。
-- 手动撤单、OCO 撤单和过期均同步原生待撮合队列与 Python 状态；关联策略收到相应的终态通知。括号订单的子单在父单成交后激活，父单终止时撤销尚未激活的子单。
+- `transmit=False` 的订单保持 `Created`，同一组的 `transmit=True` 子单提交时才按创建顺序发送。
+- 手动撤单、OCO 撤单和过期均同步原生待撮合队列与 Python 状态。括号订单的子单在父单成交后激活，父单终止时撤销尚未激活的子单。已激活的子单过期时，Rust 在同一撮合周期撤销仍存活的对侧订单。
 - 未发布Engine候选的`Order`数值常量按固定BT 1.9.78.123对齐（Market=0、Close=1等），旧产物/历史记录不批量重写；`tag` 和 `info` 元数据可随订单 / 交易统计保留。
 
 ## 2.0 不支持 Partial Fill

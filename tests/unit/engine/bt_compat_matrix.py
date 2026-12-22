@@ -200,7 +200,12 @@ def _build() -> dict[str, Entry]:
         "Stop": ("exectype_stop",), "StopLimit": ("exectype_stoplimit_gap",),
         "StopTrail": ("exectype_stoptrail", "trailpercent"), "StopTrailLimit": ("exectype_stoptraillimit",),
     }.items():
-        put(f"Order.ExecTypes.{name}", scenario(*scenarios))
+        citations = scenario(*scenarios).detail
+        if name in ("Limit", "Stop", "StopLimit"):
+            citations += ("test_priced_order_without_price",)
+        if name == "StopLimit":
+            citations += ("test_stoplimit_triggered_intrabar",)
+        put(f"Order.ExecTypes.{name}", parity(*citations))
     put("Order.ExecTypes.Historical", raises(
         in_strategy(lambda s: s.buy(size=1, exectype=_order().Historical)),
         "historical (pre-recorded) executions are not simulated"))
@@ -214,7 +219,7 @@ def _build() -> dict[str, Entry]:
 
     # Cerebro.params / constructor ------------------------------------------------------------------------------
     put("Cerebro.params.runonce", scenario("runonce_false"))
-    put("Cerebro.params.stdstats", scenario("stdstats_false"))
+    put("Cerebro.params.stdstats", parity("scenario:stdstats_false", "test_stdstats_true_observer_set"))
     put("Cerebro.params.optreturn", parity("test_opt_results_are_nested_and_default_lightweight"))
     for name, (value, reason) in _CEREBRO_UNSUPPORTED.items():
         put(f"Cerebro.params.{name}", raises(cerebro_param(name, value), reason))
@@ -224,8 +229,10 @@ def _build() -> dict[str, Entry]:
         prefix = f"Strategy.{method}"
         put(f"{prefix}(data)", scenario("data_feed", "data_name"))
         put(f"{prefix}(size)", scenario("market_buy", "size_from_sizer", "size_negative", "size_zero"))
-        put(f"{prefix}(price)", scenario("exectype_limit", "exectype_stop", "price_ignored_on_market"))
-        put(f"{prefix}(plimit)", scenario("exectype_stoplimit_gap", "exectype_stoptraillimit"))
+        put(f"{prefix}(price)", parity("scenario:exectype_limit", "scenario:exectype_stop",
+                                          "scenario:price_ignored_on_market", "test_priced_order_without_price"))
+        put(f"{prefix}(plimit)", parity("scenario:exectype_stoplimit_gap", "scenario:exectype_stoptraillimit",
+                                           "test_plimit_on_non_stoplimit_order"))
         put(f"{prefix}(exectype)", scenario("exectype_limit", "exectype_stop", "exectype_close"))
         put(f"{prefix}(valid)", scenario("valid_timedelta", "valid_datetime", "valid_float", "valid_day"))
         put(f"{prefix}(tradeid)", raises(
@@ -235,7 +242,8 @@ def _build() -> dict[str, Entry]:
         put(f"{prefix}(trailamount)", scenario("exectype_stoptrail"))
         put(f"{prefix}(trailpercent)", scenario("trailpercent"))
         put(f"{prefix}(parent)", scenario("manual_bracket"))
-        put(f"{prefix}(transmit)", scenario("manual_bracket"))
+        put(f"{prefix}(transmit)", parity("scenario:manual_bracket", "test_standalone_transmit_false",
+                                             "test_transmit_true_child_releases_held_parent"))
         put(f"{prefix}(kwargs)", scenario("unknown_kwargs_become_order_info"))
 
     # Strategy.close / order_target_* ------------------------------------------------------------------------------
@@ -260,7 +268,7 @@ def _build() -> dict[str, Entry]:
         main = {"buy": ("buy_bracket_limit_main", "buy_bracket_market_main"), "sell": ("sell_bracket_market_main",)}[side]
         put(f"{prefix}(data)", scenario(*main))
         put(f"{prefix}(size)", scenario(*main))
-        put(f"{prefix}(price)", scenario(*main))
+        put(f"{prefix}(price)", parity(*scenario(*main).detail, "test_default_bracket_entry_without_price"))
         put(f"{prefix}(plimit)", scenario("bracket_plimit"))
         put(f"{prefix}(exectype)", scenario(*main))
         put(f"{prefix}(valid)", scenario("bracket_valid"))
@@ -273,7 +281,8 @@ def _build() -> dict[str, Entry]:
         put(f"{prefix}(oargs)", scenario("bracket_oargs"))
         put(f"{prefix}(stopprice)", scenario(*main))
         put(f"{prefix}(stopexec)", scenario("bracket_stopexec_none", *main))
-        put(f"{prefix}(stopargs)", scenario("bracket_stopargs"))
+        put(f"{prefix}(stopargs)", parity("scenario:bracket_stopargs",
+                                              "test_bracket_stop_expiry_cancels_limit_sibling"))
         put(f"{prefix}(limitprice)", scenario(*main))
         put(f"{prefix}(limitexec)", scenario(*main))
         put(f"{prefix}(limitargs)", scenario(*main))
