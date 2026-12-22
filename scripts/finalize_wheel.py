@@ -14,7 +14,7 @@ import uuid
 from copy import copy
 from datetime import datetime, timezone
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 def _normalize(value):
@@ -59,12 +59,18 @@ def _reproducible_sbom(document, epoch):
     return document
 
 
-def finalize(source: Path, destination: Path, source_date_epoch=None) -> dict:
+def finalize(source: Path, destination: Path, source_date_epoch=None, extend=None) -> dict:
     """Write a checked wheel with identical native bytes and a valid RECORD.
 
     With ``source_date_epoch`` (or SOURCE_DATE_EPOCH) the output is reproducible: fixed member
     timestamps and a
-    deterministic SBOM, so the same commit built twice gives the same sha256."""
+    deterministic SBOM, so the same commit built twice gives the same sha256.
+
+    ``extend(members, dist_info)`` lets a sibling package (tl-store's corresponding-source
+    kit) add or check members before RECORD is written; it returns the members to add and
+    the report entry of its own checks, so the wheel rewriting stays one implementation
+    shared by every repository that publishes wheels.
+    """
     epoch = _epoch(source_date_epoch)
     if source.name != destination.name:
         raise ValueError("wheel name/version/platform tags must remain unchanged")
@@ -93,6 +99,12 @@ def finalize(source: Path, destination: Path, source_date_epoch=None) -> dict:
             if epoch is not None:
                 document = _reproducible_sbom(document, epoch)
             members[name] = (json.dumps(document, indent=2) + "\n").encode()
+    report = {}
+    if extend is not None:
+        added, report = extend(members, record.rsplit("/", 1)[0])
+        for name in added:
+            infos[name] = ZipInfo(name)
+        members.update(added)
     if epoch is not None:
         stamp = datetime.fromtimestamp(
             max(epoch, 315532800), timezone.utc
@@ -132,6 +144,7 @@ def finalize(source: Path, destination: Path, source_date_epoch=None) -> dict:
         "path": str(destination),
         "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
         "native_unchanged": native,
+        **report,
     }
 
 
