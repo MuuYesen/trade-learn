@@ -39,6 +39,12 @@ class TradeLogStrategy(Strategy):
     # if the benchmark's daily close is wanted, its instrument id; both None = no session_close is written.
     monitor_calendar = None
     monitor_benchmark_instrument = None
+    # Optional declaration of the execution clock of this strategy: where its order latency starts
+    # ('tl_callback_entry' for a TradeLearn strategy, 'sdk_submit_call' for an SDK-origin one) and the native time
+    # (ns) from which that origin applies. Written into run_start.timing_profile so the platform derives the timing
+    # configuration from the log instead of configuring it separately; both None = nothing declared.
+    monitor_timing_origin = None
+    monitor_timing_cutover_ns = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -158,11 +164,22 @@ class TradeLogStrategy(Strategy):
             raise ValueError('monitor strategy binding does not match official strategy ID')
         if self._monitor_clock is None:
             self._observe(self.prepare_monitor)
+        self._declare_timing_profile()
         self._monitor_running = True
         self._monitor_last_account_ns = None
         self._monitor_last_account_snapshot_ns = None
         self._observe(self._set_monitor_timer)
         self._monitor_tick(None)
+
+    def _declare_timing_profile(self):
+        origin, cutover = self.monitor_timing_origin, self.monitor_timing_cutover_ns
+        if origin is None and cutover is None:
+            return
+        if (origin not in ('tl_callback_entry', 'sdk_submit_call') or type(cutover) is not int
+                or not 0 < cutover <= 2**63 - 1):
+            raise ValueError('timing declaration needs origin tl_callback_entry|sdk_submit_call and a positive native '
+                             'cutover_ns (both or neither)')
+        self.logger.writer.update_identity(timing_profile=dict(origin=origin, cutover_ns=cutover))
 
     def _set_monitor_timer(self):
         if self._monitor_clock is None:
