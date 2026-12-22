@@ -277,7 +277,7 @@ jobs:
 
   gate:
     # The release gates are the CI's own jobs (full tests, built-wheel install smoke, official NA boundary) on
-    # Linux CPython 3.13; the full platform matrix runs on pull requests and is not a release dependency.
+    # Linux CPython 3.13. The CI matrix used outside the release runs independently.
     if: ${{ !inputs.consumer_linux_only }}
     name: Release gates (Linux CPython 3.13)
     needs: release-metadata

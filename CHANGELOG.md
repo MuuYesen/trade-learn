@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+- CI 的默认测试矩阵为 Ubuntu Python 3.11–3.14、macOS 和 Windows Python 3.13。手动运行 CI 时可用 `full: true` 恢复 12 个组合。
+- 仅修改 `docs/**` 或 Markdown 文件的 PR 跳过矩阵测试、一致性测试、oracle-readiness 和 official NA 边界检查。仓库根目录的 `README*.md` 和 `CHANGELOG.md` 仍触发完整的默认检查。
+
 ### [0.5.3] - 2026-12-22
 
 - 新增 Close 订单类型（`exectype=Order.Close`）：提交后在下一根有效 K 线的收盘价成交，与 backtrader 一致，不受 `trade_on_close` 影响。此前 Close 被静默当作市价单在下一根开盘成交。

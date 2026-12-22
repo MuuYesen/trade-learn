@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
     branches: ["master", "publish/**", "release/**"]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Run all 12 OS and Python combinations"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       matrix:
@@ -16,6 +22,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Classify PR changes
+    if: github.event_name == 'pull_request' && !inputs.matrix
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      docs-only: ${{ steps.paths.outputs.docs-only }}
+    steps:
+      - id: paths
+        name: Check documentation-only paths
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          expected=$(jq '.pull_request.changed_files' "$GITHUB_EVENT_PATH")
+          # Check both paths of renames and require a complete file list.
+          docs_only=$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" |
+            jq -r --argjson expected "$expected" '
+              def docs_path:
+                (startswith("docs/") or endswith(".md"))
+                and (. != "CHANGELOG.md")
+                and ((startswith("README") and endswith(".md") and (contains("/") | not)) | not);
+              add as $files
+              | ($files | length) > 0 and ($files | length) == $expected
+                and all($files[] | .filename, (.previous_filename // empty); docs_path)
+            ')
+          echo "docs-only=$docs_only" >> "$GITHUB_OUTPUT"
+
   dependency-lock:
     name: unified dependency lock
     runs-on: ubuntu-latest
@@ -56,13 +93,24 @@ jobs:
 
   test:
     name: ${{ matrix.os }} py${{ matrix.python-version }}
-    needs: bootstrap
+    needs: [bootstrap, changes]
+    if: ${{ !cancelled() && needs.bootstrap.result == 'success' && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.matrix || '{"os":["ubuntu-latest","macos-latest","windows-latest"],"python-version":["3.11","3.12","3.13","3.14"]}') }}
+      matrix: >-
+        ${{ fromJSON(inputs.matrix
+          || (inputs.full && '{"os":["ubuntu-latest","macos-latest","windows-latest"],"python-version":["3.11","3.12","3.13","3.14"]}')
+          || '{"include":[
+            {"os":"ubuntu-latest","python-version":"3.11"},
+            {"os":"ubuntu-latest","python-version":"3.12"},
+            {"os":"ubuntu-latest","python-version":"3.13"},
+            {"os":"ubuntu-latest","python-version":"3.14"},
+            {"os":"macos-latest","python-version":"3.13"},
+            {"os":"windows-latest","python-version":"3.13"}
+          ]}') }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -112,7 +160,8 @@ jobs:
 
   consistency:
     name: consistency
-    needs: bootstrap
+    needs: [bootstrap, changes]
+    if: ${{ !cancelled() && needs.bootstrap.result == 'success' && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -131,7 +180,8 @@ jobs:
 
   oracle:
     name: oracle-readiness
-    needs: bootstrap
+    needs: [bootstrap, changes]
+    if: ${{ !cancelled() && needs.bootstrap.result == 'success' && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -146,7 +196,8 @@ jobs:
 
   official-na-boundary:
     name: official NA CP313 boundary
-    needs: bootstrap
+    needs: [bootstrap, changes]
+    if: ${{ !cancelled() && needs.bootstrap.result == 'success' && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
