@@ -7,6 +7,7 @@ view) the delay rows are not shown at all, with ``timing`` a missing value shows
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from datetime import datetime, timedelta, timezone
 
 from .decode import Record
@@ -33,6 +34,11 @@ TRADE_KINDS = {"order_intent", "order_initialized", "order_submitted", "order_ac
                "order_canceled", "order_expired", "order_updated", "order_rejected", "order_denied", "signal",
                "risk_check", "session_close", "lifecycle", "run_start", "rebalance_batch"}
 ERROR_KINDS = {"exception", "order_rejected", "order_denied"}
+# Reason classes (format.json reason_class) and the broker reason codes that read as one cause; every reader (Ledger,
+# Sentinel, Review) shows these words from here, none keeps its own mapping.
+REASON_CLASS_ZH = {"limit_up": "涨停", "limit_down": "跌停", "suspended": "停牌", "price_band": "价格带限制", "other": "其他"}
+REASON_CODE_ZH = {"MARKET_CLOSED": "市场休市"}
+MT5_RETCODE_ZH = {"10018": "市场休市"}
 
 
 @dataclass(frozen=True)
@@ -58,6 +64,18 @@ def _ms(value) -> str:
 
 def _val(value) -> str:
     return ENUMS.get(value, str(value)) if isinstance(value, str) else str(value)
+
+
+def reason_text(reason: str) -> str:
+    """The Chinese reading of a rejection/denial/cancel reason; unknown reasons stay as the source wrote them."""
+    code, sep, rest = reason.partition(":")
+    if code.strip() in REASON_CODE_ZH:
+        rest = rest.strip()
+        return REASON_CODE_ZH[code.strip()] + (f"（{rest}）" if rest else "")
+    match = re.search(r"\((\d{5})\)\s*$", reason)
+    if match and match.group(1) in MT5_RETCODE_ZH:
+        return f"{MT5_RETCODE_ZH[match.group(1)]}（{reason}）"
+    return reason
 
 
 def _take(rows, label, payload, *keys, translate=False):
@@ -93,7 +111,10 @@ def render_record(record: Record, *, timing: dict | None = None) -> Rendered:
             if p.get("commission"):
                 rows.append(f"费用：{p['commission']}")
             _take(rows, "流动性", p, "liquidity_side", translate=True)
-        _take(rows, "原因", p, "reason")
+        if isinstance(p.get("reason"), str):
+            rows.append(f"原因：{reason_text(p['reason'])}")
+        if p.get("reason_class") in REASON_CLASS_ZH:
+            rows.append(f"原因类别：{REASON_CLASS_ZH[p['reason_class']]}")
         _take(rows, "订单", p, "client_order_id")
         _take(rows, "交易所订单", p, "venue_order_id")
         _take(rows, "成交", p, "trade_id")
