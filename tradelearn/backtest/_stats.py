@@ -393,6 +393,8 @@ def _build_equity_returns(
         lambda key, default=None: None,
     )
     observer_value = observers_get("value", None)
+    if observer_value is None:
+        observer_value = observers_get("broker", None)
     if observer_value is not None:
         values = list(getattr(observer_value, "values", []))
     if not values:
