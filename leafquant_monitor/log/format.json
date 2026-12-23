@@ -585,7 +585,7 @@
   "retired_kinds": {
     "order_margin": "2027-01-31"
   },
-  "retired_kinds_doc": "已退役的 kind → 删除日期（YYYY-MM-DD，到期后连同本条删除）。线上 30 天保留内仍有旧文件含这些行：解码器识别后跳过并计数（Decoder.retired），不报错、不返回记录；读方一律忽略。order_margin：IC 私有监控的 MT5 order_calc_margin 开仓保证金估计，TL 无标准来源，VL 实查（2026-12-23）：仍在写入，最后入库 2026-12-23 19:49 JST，租户 2:1 的 IC MT5 来源约 1.7 万行；删除日按 IC 换新镜像之日 +30 天留余量。",
+  "retired_kinds_doc": "已退役的 kind → 删除日期（YYYY-MM-DD，到期后连同本条删除）。线上 30 天保留内仍有旧文件含这些行：解码器识别后跳过并计数（Decoder.retired），不报错、不返回记录；读方一律忽略。order_margin：IC 私有监控的 MT5 order_calc_margin 开仓保证金估计，TL 无标准来源，VL 实查（2026-12-23）：最后写入 2026-12-23 10:49Z（IC 镜像切换前一刻，之后不再产生），仅租户 2:1 的 IC MT5 来源约 1.7 万行；删除日按 12-23+30 天并留余量。",
   "run_start_rewrite": {
     "hours": 1,
     "records": 50000
