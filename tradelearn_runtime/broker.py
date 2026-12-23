@@ -88,6 +88,23 @@ class NautilusBroker:
         from .broker_history import enable
         return enable(self, path, identity=identity, hot_terminal=hot_terminal, batch=batch, max_bytes=max_bytes)
 
+    def close_history_spill(self):
+        """Flush every terminal order to the durable history and close it; the one shutdown call of the history spill.
+
+        Raises ``RuntimeError`` if the history is in error (nothing is silently dropped) and always closes the
+        store. Idempotent: no spill, or already closed, does nothing."""
+        self._check_thread()
+        spill = self._history_spill
+        if spill is None or getattr(spill.store, "_closed", False):
+            return
+        from .broker_history import flush_terminal
+        try:
+            flush_terminal(self)
+            if spill.error:
+                raise RuntimeError(f"broker history did not durably flush: {spill.error.split(':')[0]}")
+        finally:
+            spill.store.close()
+
     def history_spill_health(self):
         """Read-only state for monitors: memory is bounded unless `degraded`."""
         spill = self._history_spill

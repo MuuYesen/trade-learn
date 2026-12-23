@@ -568,6 +568,9 @@ class TradeLogStrategy(Strategy):
         request = self._intent_request(order, anchor)
         if request is None or not public_anchor:
             return
+        # The instrument is registered before its first order, so multiplier/is_inverse are in run_start before any
+        # fill, also for strategies without bars.
+        self.logger.register_instrument(self._instrument_metadata(order))
         dispatch = dict(nautilus_api_entry_mono_ns=public_anchor[0], nautilus_api_entry_utc_ns=public_anchor[1])
         self.logger.log_order_intent(request, dispatch=dispatch, decision=self.logger.take_tl_entry(),
                                      observed_ts_ns=public_anchor[1], observed_mono_ns=public_anchor[0])
