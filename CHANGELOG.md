@@ -13,6 +13,8 @@
 - StopTrail/StopTrailLimit 缺 `trailamount`/`trailpercent` 时下单即抛 `ValueError`；此前订单被接受后永远不会成交。
 - `buy/sell/close` 的未知附加关键字保存到 `order.info`（与 backtrader 一致），broker 接受的原生下单控制项继续用于提交。
 - `buy_bracket/sell_bracket` 的 `oargs` 里再给 `valid`/`trailamount`/`trailpercent` 时覆盖同名参数（与 backtrader 一致），此前抛 `TypeError`。
+- PR 的 CI 测试矩阵精简为 Ubuntu Python 3.11–3.14、macOS 和 Windows Python 3.13（6 个组合）；push 到 master、publish/**、release/** 仍跑全部 12 个组合，手动运行 CI 时可用 `full: true` 跑全部 12 个组合。
+- 仅修改 `docs/**` 或 Markdown 文件的 PR 跳过矩阵测试、一致性测试、oracle-readiness 和 official NA 边界检查。仓库根目录的 `README*.md` 和 `CHANGELOG.md` 仍触发普通 PR 的 6 格检查。
 
 ### [0.5.4] - 2026-12-23
 
