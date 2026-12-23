@@ -53,7 +53,7 @@ def test_the_strategy_registers_the_instrument_of_an_order_before_writing_its_in
                              log_order_intent=lambda *a, **k: seen.append(("intent", None)),
                              take_tl_entry=lambda: None)
     fake = SimpleNamespace(
-        logger=logger, _intent_request=lambda order, anchor: dict(client_order_id="C1"),
+        logger=logger, _monitor_cache=None, _intent_request=lambda order, anchor: dict(client_order_id="C1"),
         _instrument_metadata=lambda order: dict(id="XAUUSD.TESTVENUE", multiplier="100", is_inverse=False))
     TradeLogStrategy._write_intent(fake, SimpleNamespace(), (1, 2), (3, 4))
     assert [step for step, _ in seen] == ["register", "intent"]
