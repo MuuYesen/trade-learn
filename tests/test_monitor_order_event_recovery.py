@@ -78,7 +78,7 @@ def test_restore_rejects_a_segment_run_start_of_a_foreign_account(tmp_path):
 
 @pytest.mark.parametrize("changed", [
     {"framework_account_id": "TESTSRC-99000002"},   # the native account behind the same broker account changed
-    {"framework_strategy_id": "MT5SYNTH-002"},  # the native strategy/actor of the same run lineage changed
+    {"framework_strategy_id": "SYNTH-002"},  # the native strategy/actor of the same run lineage changed
 ])
 def test_restore_rejects_a_changed_framework_binding(tmp_path, changed):
     make_private_test_directory(tmp_path)
