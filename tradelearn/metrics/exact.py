@@ -57,6 +57,21 @@ def win_rate_from_counts(wins, total, *, as_decimal=False):
     return Decimal(wins) / Decimal(total) if as_decimal else _divide(wins, total)
 
 
+def daily_win_rate(daily_returns):
+    """Share of up days among the days that moved: up / (up + down), as a float; zero-return days stay out of
+    the denominator and ``None`` is returned when no day moved. For a daily return series, not the round-trip
+    rate of :func:`win_rate_from_counts`, whose total keeps zero-PnL trades."""
+    up = down = 0
+    for value in daily_returns:
+        if value is None or value != value:  # a missing day is not a day that moved
+            continue
+        if value > 0:
+            up += 1
+        elif value < 0:
+            down += 1
+    return None if not up + down else up / (up + down)
+
+
 def payoff_ratio_from_totals(positive_pnl, wins, negative_pnl, losses):
     """Average win over average absolute loss; needs both groups."""
     if not wins or not losses:

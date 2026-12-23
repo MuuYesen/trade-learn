@@ -46,3 +46,11 @@ def test_quantile_interpolates_and_keeps_the_numeric_type():
     assert exact.quantile_exact([4, 1, 3, 2], 0.5) == 2.5
     assert exact.quantile_exact([Decimal("1"), Decimal("2")], 1) == Decimal("2")
     assert exact.quantile_exact([Decimal("1"), Decimal("3")], 0.25) == Decimal("1.5")
+
+
+def test_daily_win_rate_counts_only_days_that_moved():
+    # zero-return days are not in the denominator
+    assert exact.daily_win_rate([0.01, -0.02, 0.0, 0.03, 0.0]) == 2 / 3
+    assert exact.daily_win_rate([0, 0.0]) is None and exact.daily_win_rate([]) is None
+    assert exact.daily_win_rate([None, float("nan"), 0.5]) == 1.0
+    assert exact.daily_win_rate(Decimal(x) for x in ("1", "-1", "-2")) == 1 / 3
