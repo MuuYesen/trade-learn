@@ -7,6 +7,20 @@
 
 ## [Unreleased]
 
+### [0.5.7] - 2026-12-23
+
+- 适配器能力描述（券商通用化的唯一源头）：`leafquant_monitor.adapters`（`registry()`、`describe(name)`、`find_by_source`、`find_by_venue`、`validate`、`export`，命令行 `python -m leafquant_monitor.adapters`），schema 为 `descriptor.schema.json`；官方适配器描述在 `adapters/official/*.json`，tl-store 适配器经入口点组 `tradelearn.adapter_descriptors` 暴露；可选 `infra.terminal_build_label`。描述数据随 wheel 发布，并由安装后的 wheel 冒烟检查。
+- 描述的发现方式：tl-store 适配器的描述是数据文件（`tl_store/descriptors/*.json`，入口点值=文件路径），读取时不导入适配器包；读侧镜像不装适配器时，用 `python -m leafquant_monitor.adapters --export-extra <目录>` 把已装的非官方描述导出到包内 `adapters/extra/`，闭包（`source_inventory`）随之带上；闭包测试静态检查所有相对导入（含惰性导入）都在闭包内，并在只含闭包文件的包里解码一条 run_start、读适配器注册表。
+- 适配器之上不再出现券商名：`source_file_contract` 的来源格式由描述注册表生成，native-time anchor 的 `source_schema` 由 `ctrader-market-tape-opened.v1` 改名为 `market-tape-opened.v1`（无别名），脚本改读 `examples/live/examples.json`，测试与文案改用中性名；MT5 休市拒单的中文文案改由适配器归一化的 `MARKET_CLOSED` 原因类渲染（删除 `MT5_RETCODE_ZH`）。
+- `format.json` 增 `retired_kinds`（`order_margin` 至 2027-01-31）：解码器遇到退役种类的行时跳过并计入 `Decoder.retired`，不报错、不返回记录。
+- 账户轮询由适配器描述决定：描述新增必填 `account_updates`（`push` 官方适配器自己推送、从不查询；`poll` 要每个账户查询周期问一次，MT5、cTrader），`MonitorSettings.account_poll` 显式设置仍优先；删除“启动 60 秒宽限内见过账户状态就判为推送型、之后永不再查”的自动检测器（它把 MT5 误判，安静期 `ts_event` 停住）及 `account_push_grace_seconds`。
+- `tradelearn.metrics.daily_win_rate(daily_returns)`：日收益序列的日胜率，上涨日/(上涨日+下跌日)，零收益日与缺失不进分母，全无变动返回 `None`；与回转胜率 `win_rate_from_counts` 并存。
+- `instruments.quantity_unit`：基础币等于报价币时不写（IC MT5 的 BTCUSD CFD 终端给 USD/USD，0.5.6 误写成 USD）；MT5 的数量是基础资产量（手数×合约量），XAUUSD 为 XAU、EURUSD 为 EUR。
+- 新记录 `market_quote`：策略提交订单时，若 Nautilus cache 里有该品种最新 QuoteTick，就写一条（`client_order_id`、`instrument_id`、`quote_source=strategy_consumed_bbo_at_submit`、`bid_price`、`ask_price`、`ts_event_ns`，约 230 字节），三家适配器同一路径；cache 里没有报价则不写不猜。
+- `run_start` 增可选 `long_only_targets`（布尔，策略类属性 `monitor_long_only_targets` 声明，缺失不写）。
+- 删除已无调用的 v1 `framework_snapshot`/`native_info_value`；`leafquant_monitor/codec.py` 暂留（lq-trading 仍引用）。
+- `[tl-store]` extra 精确钉 `tl-store==0.2.5`（描述入口点、MT5 `infra` 标签；cTrader 账户值改读标准余额，`AccountState.info` 不再放适配器私有载荷）。
+
 ### [0.5.6] - 2026-12-23
 
 - `leafquant_monitor.backtest_summary.read_summary(content: bytes)`：回测摘要的唯一整文件校验（`Decoder` 逐行解码；1 个 `run_start`（`run_type=backtest`）+ 区间内日历的每个交易日各一条 `session_close`（收盘时间等于日历的 `session_close`）+ `lifecycle` closed/completed；最多 366 日/368 条/256 KiB），返回 `source`/`strategy_id`/`account_id` 供平台与受信绑定比对；`write()` 写前用同一函数自检，缺交易日或收盘时间不对的文件不会写出。
