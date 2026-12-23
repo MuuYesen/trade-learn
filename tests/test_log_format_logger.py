@@ -278,3 +278,16 @@ def test_order_margin_with_an_unknown_field_is_refused_by_the_one_decoder(tmp_pa
     with pytest.raises(InvalidRecord):
         decoder.feed(recorder.lines[1])
     logger.close()
+
+
+def test_the_adapter_private_info_of_the_account_state_is_never_logged(tmp_path):
+    usd = Currency.from_str("USD")
+    balance = AccountBalance(Money.from_str("1000.00 USD"), Money.from_str("0.00 USD"), Money.from_str("1000.00 USD"))
+    state = AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(),
+                         1_797_000_000_000_000_000, 1_797_000_000_000_000_000, usd,
+                         {"ctrader_funds": {"raw": {"balance": "1"}}, "ctrader_raw_snapshot": {"x": 1}})
+    logger, recorder = _logger(tmp_path)
+    assert logger.sample_account(_cache(state), observed_ts_ns=1_797_000_100_000_000_000)
+    snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert "info" not in snap.payload["state"] and "ctrader" not in json.dumps(snap.payload)
+    logger.close()

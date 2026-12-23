@@ -37,9 +37,12 @@ def order_report(order, *, account_id, ts_init):
 
 
 def account_state_dict(account_state):
-    """``AccountState.to_dict`` of the account's last event (nulls removed)."""
+    """``AccountState.to_dict`` of the account's last event (nulls removed), without ``info``: that field is the
+    adapter's private channel (raw funds, execution evidence) and is never part of the log, for any adapter."""
     from nautilus_trader.model import AccountState
-    return without_nulls(AccountState.to_dict(account_state))
+    state = without_nulls(AccountState.to_dict(account_state))
+    state.pop('info', None)
+    return state
 
 
 def open_price_valuation(cache, positions, *, observed_ns):
