@@ -94,7 +94,8 @@ receipt = {
         name: metadata.version(name) for name in ("trade-learn", "tl-store", "nautilus_trader")
     },
     "template_sha256": hashlib.sha256(
-        (ROOT / "examples/live/ctrader_monitor.py").read_bytes()
+        (ROOT / json.loads((ROOT / "examples/live/examples.json").read_text())[0]["path"])
+        .read_bytes()
     ).hexdigest(),
     "source_overlay": False,
     "public_pypi_release": False,

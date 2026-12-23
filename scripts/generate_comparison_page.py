@@ -25,7 +25,7 @@ COMPARISON_PROJECTS: tuple[ComparisonProject, ...] = (
     ComparisonProject(
         "vnpy",
         "交易系统与实盘网关生态",
-        "trade-learn 1.0 聚焦研究与回测 SDK,1.1 通过 QMT 补齐研究到实盘路径",
+        "trade-learn 1.0 聚焦研究与回测 SDK,1.1 补齐研究到实盘路径",
     ),
     ComparisonProject(
         "backtrader",
@@ -63,7 +63,7 @@ def render_comparison_page(projects: tuple[ComparisonProject, ...] = COMPARISON_
             "",
             "- tradelearn.engine 承接 Backtrader 风格高级策略",
             "- Rust 事件型撮合核负责回测一致性与性能",
-            "- QMT 实盘对接进入 1.1,不拖慢 1.0 发版",
+            "- 实盘对接进入 1.1,不拖慢 1.0 发版",
             "",
         ]
     )

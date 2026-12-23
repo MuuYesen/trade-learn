@@ -7,7 +7,6 @@ view) the delay rows are not shown at all, with ``timing`` a missing value shows
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
 from datetime import datetime, timedelta, timezone
 
 from .decode import Record
@@ -38,7 +37,6 @@ ERROR_KINDS = {"exception", "order_rejected", "order_denied"}
 # Sentinel, Review) shows these words from here, none keeps its own mapping.
 REASON_CLASS_ZH = {"limit_up": "涨停", "limit_down": "跌停", "suspended": "停牌", "price_band": "价格带限制", "other": "其他"}
 REASON_CODE_ZH = {"MARKET_CLOSED": "市场休市"}
-MT5_RETCODE_ZH = {"10018": "市场休市"}
 
 
 @dataclass(frozen=True)
@@ -72,9 +70,6 @@ def reason_text(reason: str) -> str:
     if code.strip() in REASON_CODE_ZH:
         rest = rest.strip()
         return REASON_CODE_ZH[code.strip()] + (f"（{rest}）" if rest else "")
-    match = re.search(r"\((\d{5})\)\s*$", reason)
-    if match and match.group(1) in MT5_RETCODE_ZH:
-        return f"{MT5_RETCODE_ZH[match.group(1)]}（{reason}）"
     return reason
 
 

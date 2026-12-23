@@ -1,0 +1,29 @@
+[
+  {
+    "id": "ctrader",
+    "title": "cTrader（tl-store）",
+    "path": "examples/live/ctrader_monitor.py",
+    "extras": [
+      "nautilus",
+      "tl-store"
+    ]
+  },
+  {
+    "id": "mt5",
+    "title": "MT5 Demo（tl-store）",
+    "path": "examples/live/mt5_monitor.py",
+    "extras": [
+      "nautilus",
+      "tl-store",
+      "tl-store[mt5]"
+    ]
+  },
+  {
+    "id": "ibkr",
+    "title": "IBKR 纸盘（官方 IB 适配器）",
+    "path": "examples/live/ibkr_monitor.py",
+    "extras": [
+      "nautilus"
+    ]
+  }
+]

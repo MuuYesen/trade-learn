@@ -23,21 +23,10 @@ from pathlib import Path
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLES = (
-    (
-        "ctrader",
-        "cTrader（tl-store）",
-        "examples/live/ctrader_monitor.py",
-        ["nautilus", "tl-store"],
-    ),
-    (
-        "mt5",
-        "MT5 Demo（tl-store）",
-        "examples/live/mt5_monitor.py",
-        ["nautilus", "tl-store", "tl-store[mt5]"],
-    ),
-    ("ibkr", "IBKR 纸盘（官方 IB 适配器）", "examples/live/ibkr_monitor.py", ["nautilus"]),
-)
+EXAMPLES = tuple(
+    (row["id"], row["title"], row["path"], row["extras"])
+    for row in json.loads((ROOT / "examples/live/examples.json").read_text(encoding="utf-8"))
+)  # the per-adapter entries live in the examples directory, not in this script
 
 
 def build(root: Path = ROOT, release_state: str = "candidate") -> dict:
@@ -55,8 +44,9 @@ def build(root: Path = ROOT, release_state: str = "candidate") -> dict:
         distribution = [
             "trade-learn[{}]=={}".format(",".join(e for e in extras if "[" not in e), version)
         ]
-        if "tl-store[mt5]" in extras:
-            distribution.append(f"tl-store[mt5]=={pin}")
+        for extra in extras:
+            if extra.startswith("tl-store["):
+                distribution.append(f"{extra}=={pin}")
         examples.append(
             dict(
                 id=ident,

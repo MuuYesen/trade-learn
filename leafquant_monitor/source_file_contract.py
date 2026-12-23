@@ -116,14 +116,22 @@ def validate_source_receipt(receipt, manifest, *, expected_binding_id):
     return dict(expected)
 
 
-SOURCE_FORMATS={'jsonl':'log_jsonl','log_text':'log_text','json':'json','binary':'binary',
-                **{f'{source}_native_{role}':'json' for source in ('ctrader','qmt','ibkr','bybit') for role in ('snapshot','history')}}
+_BASE_FORMATS={'jsonl':'log_jsonl','log_text':'log_text','json':'json','binary':'binary'}
+
+
+def source_formats():
+    """Trusted producer formats: the generic ones plus ``<adapter>_native_<role>`` for every adapter descriptor (adding
+    an adapter adds its formats; nothing here names a broker)."""
+    from .adapters import registry
+    return {**_BASE_FORMATS,
+            **{f'{name}_native_{role}':'json' for name in registry() for role in ('snapshot','history')}}
 
 
 def storage_content_kind(registered_format):
-    if not isinstance(registered_format,str) or registered_format not in SOURCE_FORMATS:
+    formats=source_formats()
+    if not isinstance(registered_format,str) or registered_format not in formats:
         raise ValueError('unknown trusted source producer format')
-    return SOURCE_FORMATS[registered_format]
+    return formats[registered_format]
 
 
 def validate_native_time_anchor(anchor):
@@ -132,6 +140,6 @@ def validate_native_time_anchor(anchor):
             or type(anchor['schema_version']) is not int or anchor['schema_version']!=1
             or not _integer(anchor['start_ts_ns'],1,2**63-1)
             or (anchor['end_ts_ns'] is not None and not _integer(anchor['end_ts_ns'],anchor['start_ts_ns'],2**63-1))
-            or anchor['source_schema'] not in {'native-log-file.v1','account-evidence-observed.v1','collector-commit-observed.v1','ctrader-market-tape-opened.v1','backtest-summary.v1'}):
+            or anchor['source_schema'] not in {'native-log-file.v1','account-evidence-observed.v1','collector-commit-observed.v1','market-tape-opened.v1','backtest-summary.v1'}):
         raise ValueError('invalid producer native time anchor')
     return dict(anchor)
