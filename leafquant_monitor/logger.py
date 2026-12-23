@@ -675,8 +675,11 @@ class TradeLogger:
             position_reports = [reports.position_report(p, account_id=native_account, ts_init=observed_ts_ns)
                                 for p in positions]
             positions_block = dict(complete=True, reports=position_reports)
-            # No adapter facts: value the positions with Nautilus' own marks (basis=portfolio); absent without a mark.
-            ext = reports.portfolio_valuation(cache, positions, observed_ns=observed_ts_ns)
+            # No adapter facts: value the positions at their open price (same for every adapter); absent when unknown.
+            ext = reports.open_price_valuation(cache, positions, observed_ns=observed_ts_ns)
+            scalars = reports.account_scalars(state)
+            if scalars is not None:
+                ext = dict(ext or {}, account=scalars)
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
         # report_id/ts_init are fresh per sample and must not make an unchanged account look changed
         def stable(rows):

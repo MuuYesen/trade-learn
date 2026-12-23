@@ -159,7 +159,7 @@ def _position(instrument="BTCUSD.CTRADER", qty="0.01"):
               ts_last=1_797_000_000_000_000_000, id=PositionId("P1"), avg_px_open=47000.0)
 
 
-def test_without_adapter_facts_exposure_is_valued_from_the_cache_marks_with_basis_portfolio(tmp_path):
+def test_without_adapter_facts_exposure_is_valued_at_the_open_price_from_the_cache(tmp_path):
     from decimal import Decimal
     from nautilus_trader.model import Currency, Money, Price
 
@@ -167,22 +167,25 @@ def test_without_adapter_facts_exposure_is_valued_from_the_cache_marks_with_basi
         def notional_value(self, quantity, price):
             return Money(Decimal(str(quantity)) * Decimal(str(price)), Currency.from_str("USD"))
 
+        def make_price(self, value):
+            return Price.from_str(f"{value:.2f}")
+
     logger, recorder = _logger(tmp_path)
     cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [_position()],
                orders_open=lambda **_: [], instrument=lambda _id: Instrument(),
-               price=lambda _id, kind: Price.from_str("47100.00") if str(kind) == "MID" else None)
+               price=lambda _id, kind: None)
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
-    assert snap.ext["gross_exposure"]["basis"] == "portfolio" and snap.ext["gross_exposure"]["method"] == "mark_mid"
-    assert snap.ext["gross_exposure"]["value"] == "471.0000" or snap.ext["gross_exposure"]["value"].startswith("471")
-    assert snap.ext["positions"]["BTCUSD.CTRADER"]["valuation"]["method"] == "mark_mid"
+    assert snap.ext["gross_exposure"]["method"] == "open_price" and "basis" not in snap.ext["gross_exposure"]
+    assert snap.ext["gross_exposure"]["value"].startswith("470")  # 0.01 x 47000, no mark needed
+    assert snap.ext["positions"]["BTCUSD.CTRADER"]["valuation"]["method"] == "open_price"
     logger.close()
 
 
-def test_a_position_without_a_mark_leaves_the_valuation_out_not_guessed(tmp_path):
+def test_a_position_without_an_open_price_leaves_the_valuation_out_not_guessed(tmp_path):
     logger, recorder = _logger(tmp_path)
     cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [_position()],
-               orders_open=lambda **_: [], instrument=lambda _id: object(), price=lambda _id, kind: None)
+               orders_open=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert "gross_exposure" not in snap.ext and "positions" not in snap.ext

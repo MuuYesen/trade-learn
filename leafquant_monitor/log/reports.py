@@ -90,34 +90,39 @@ def facts_snapshot(facts, *, account_id, ts_init):
     return {'complete': complete, 'reports': reports}, without_nulls(ext)
 
 
-def portfolio_valuation(cache, positions, *, observed_ns):
-    """``ext`` (gross exposure + per-position valuation, ``basis=portfolio``) from Nautilus' own objects: every open
-    position's notional at the cache's mark (mid, else last). Returns None when any position lacks a mark or an
-    instrument, or the notionals are in different currencies: a missing value is never replaced by a guess."""
+def open_price_valuation(cache, positions, *, observed_ns):
+    """``ext`` (gross exposure + per-position valuation, ``method=open_price``) from the node cache, the same for every
+    adapter: each open position's notional at its average open price (quantity x avg_px_open x multiplier, the
+    instrument's own ``notional_value``). Returns None when any position lacks an instrument or an open price, or the
+    notionals are in different currencies: a missing value is never replaced by a guess."""
     from decimal import Decimal
-    from nautilus_trader.model import PriceType
-    valuations, total, ccy, method = {}, Decimal(0), None, None
+    valuations, total, ccy = {}, Decimal(0), None
     for position in positions:
         instrument = cache.instrument(position.instrument_id)
-        price, used = cache.price(position.instrument_id, PriceType.MID), 'mark_mid'
-        if price is None:
-            price, used = cache.price(position.instrument_id, PriceType.LAST), 'mark_last'
-        if instrument is None or price is None:
+        avg = getattr(position, 'avg_px_open', None)
+        if instrument is None or avg is None:
             return None
-        notional = instrument.notional_value(position.quantity, price)
+        notional = instrument.notional_value(position.quantity, instrument.make_price(avg))
         code = notional.currency.code
-        if ccy not in (None, code) or method not in (None, used):
+        if ccy not in (None, code):
             return None
-        ccy, method = code, used
+        ccy = code
         value = notional.as_decimal()
         total += value
         valuations[str(position.instrument_id)] = {
-            'market_value': format(value, 'f'), 'valuation': {'method': used, 'ccy': code, 'ts': observed_ns},
-            'mark_price': str(price), 'position_id': str(getattr(position, 'id', '') or '') or None,
-            'avg_price': None if getattr(position, 'avg_px_open', None) is None else str(position.avg_px_open),
-            'basis': 'portfolio'}
-    if ccy is None:
-        return {'gross_exposure': {'value': '0', 'method': 'mark_mid', 'ccy': None, 'ts': observed_ns, 'basis': 'portfolio'}}
-    return without_nulls({'gross_exposure': {'value': format(total, 'f'), 'method': method, 'ccy': ccy,
-                                             'ts': observed_ns, 'basis': 'portfolio'},
-                          'positions': valuations})
+            'market_value': format(value, 'f'), 'valuation': {'method': 'open_price', 'ccy': code, 'ts': observed_ns},
+            'avg_price': str(avg), 'position_id': str(getattr(position, 'id', '') or '') or None}
+    return without_nulls({'gross_exposure': {'value': format(total, 'f'), 'method': 'open_price', 'ccy': ccy,
+                                             'ts': observed_ns},
+                          'positions': valuations or None})
+
+
+def account_scalars(state):
+    """``ext.account`` of the standard ``AccountState`` dict (base-currency balance): equity=total, margin_used=locked,
+    available_margin=free. ``None`` when the state has no balance. Facts the standard state does not have (cash balance,
+    unrealized) are simply absent."""
+    balances = state.get('balances') or []
+    base = next((b for b in balances if b.get('currency') == state.get('base_currency')), None) or (balances[0] if balances else None)
+    if base is None:
+        return None
+    return dict(equity=base['total'], margin_used=base['locked'], available_margin=base['free'])
