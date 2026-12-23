@@ -1,9 +1,10 @@
 import io
+from tests.samples import FULL as FULL_DEMO, start as demo_start
 from pathlib import Path
 
 from leafquant_monitor.log.cli import find_files, main, show
 
-DEMO = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo" / "mt5-log.jsonl"
+DEMO = FULL_DEMO
 
 
 def _run(**kw):
@@ -25,7 +26,7 @@ def test_account_and_market_are_opt_in_and_all_shows_everything():
 
 def test_raw_prints_the_jsonl_and_old_format_lines_are_reported_as_invalid():
     out = io.StringIO()
-    show(['{"schema_version":1,"source":"MT5","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}'], show_all=True, out=out)
+    show(['{"schema_version":1,"source":"TESTSRC","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}'], show_all=True, out=out)
     assert out.getvalue().startswith("[不合规]") and "schema_version" in out.getvalue()
     assert _run(raw=True).splitlines()[0].startswith('{"run"')
 

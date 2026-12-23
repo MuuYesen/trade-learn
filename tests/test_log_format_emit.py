@@ -6,16 +6,16 @@ from leafquant_monitor.log.emit import bar_payload, dumps, envelope, order_event
 
 def _start():
     return dumps(envelope('r1', 1, 'run_start', 1797670100000000000, {
-        'source': 'MT5', 'strategy_id': 's', 'account_id': 'a', 'trade_learn': '0.5.2', 'nautilus': '2.0.0rc7',
+        'source': 'TESTSRC', 'strategy_id': 's', 'account_id': 'a', 'trade_learn': '0.5.2', 'nautilus': '2.0.0rc7',
         'clock_domain': 'POSIX_MONOTONIC'}))
 
 
 def test_emitted_lines_decode_and_carry_no_nulls():
     decoder = Decoder()
     decoder.feed(_start())
-    bar = bar_payload({'instrument_id': 'BTCUSD.MT5', 'open': '1.0', 'high': '2.0', 'low': '0.5', 'close': '1.5',
+    bar = bar_payload({'instrument_id': 'BTCUSD.TESTVENUE', 'open': '1.0', 'high': '2.0', 'low': '0.5', 'close': '1.5',
                        'volume': '0.000', 'closed': True, 'close_ts_ns': None, 'instrument_metadata': {'id': 'x'}})
-    assert bar == {'i': 'BTCUSD.MT5', 'o': '1.0', 'h': '2.0', 'l': '0.5', 'c': '1.5', 'v': '0.000', 'closed': True}
+    assert bar == {'i': 'BTCUSD.TESTVENUE', 'o': '1.0', 'h': '2.0', 'l': '0.5', 'c': '1.5', 'v': '0.000', 'closed': True}
     record = decoder.feed(dumps(envelope('r1', 2, 'bar', 1797670148001158943, bar, ts=1797670148000000000)))
     assert record.identity['strategy_id'] == 's' and record.ts == 1797670148000000000
 

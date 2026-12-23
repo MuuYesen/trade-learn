@@ -29,11 +29,11 @@ class _FakeSQS:
 def _settings(state_dir: Path, **overrides):
     data = dict(
         state_dir=str(state_dir),
-        source='MT5',
+        source='TESTSRC',
         strategy_id='strat-demo-1s-100001',
         account_id='100001',
         framework_strategy_id='STRAT-001',
-        framework_account_id='MT5-100001',
+        framework_account_id='TESTSRC-100001',
         receipt_origin='https://receipt.example.com',
         archive_binding_id='archive-binding-v1',
         max_disk_bytes=1024 * 1024 * 64,
@@ -70,13 +70,13 @@ def test_migrates_matching_4tuple_binding_to_5tuple_atomically(tmp_path):
     make_private_test_directory(tmp_path)
     db_path = tmp_path / 'sender' / 'outbox.sqlite'
     queue_url = 'https://sqs.example.com/123/queue.fifo'
-    _create_4tuple_outbox(db_path, ['MT5', 'strat-demo-1s-100001', '100001', queue_url])
+    _create_4tuple_outbox(db_path, ['TESTSRC', 'strat-demo-1s-100001', '100001', queue_url])
 
     sender = RetryingSourceFileSender(
         db_path,
         _FakeSQS(),
         queue_url,
-        'MT5',
+        'TESTSRC',
         'strat-demo-1s-100001',
         '100001',
         'public-jsonl-v1',
@@ -86,7 +86,7 @@ def test_migrates_matching_4tuple_binding_to_5tuple_atomically(tmp_path):
     )
     try:
         stored = sender.db.execute("SELECT value FROM file_sender_meta WHERE key='binding'").fetchone()[0]
-        assert json.loads(stored) == ['MT5', 'strat-demo-1s-100001', '100001', queue_url, 'archive-binding-v1']
+        assert json.loads(stored) == ['TESTSRC', 'strat-demo-1s-100001', '100001', queue_url, 'archive-binding-v1']
     finally:
         sender.close()
 
@@ -94,11 +94,11 @@ def test_migrates_matching_4tuple_binding_to_5tuple_atomically(tmp_path):
 @pytest.mark.parametrize(
     'legacy_tuple',
     [
-        ['CTRADER', 'strat-demo-1s-100001', '100001', 'https://sqs.example.com/123/queue.fifo'],
-        ['MT5', 'other-strategy', '100001', 'https://sqs.example.com/123/queue.fifo'],
-        ['MT5', 'strat-demo-1s-100001', '999999', 'https://sqs.example.com/123/queue.fifo'],
-        ['MT5', 'strat-demo-1s-100001', '100001', 'https://sqs.example.com/123/other.fifo'],
-        ['MT5', 'strat-demo-1s-100001', '100001', 'https://sqs.example.com/123/queue.fifo', 'other-archive'],
+        ['OTHERSRC', 'strat-demo-1s-100001', '100001', 'https://sqs.example.com/123/queue.fifo'],
+        ['TESTSRC', 'other-strategy', '100001', 'https://sqs.example.com/123/queue.fifo'],
+        ['TESTSRC', 'strat-demo-1s-100001', '999999', 'https://sqs.example.com/123/queue.fifo'],
+        ['TESTSRC', 'strat-demo-1s-100001', '100001', 'https://sqs.example.com/123/other.fifo'],
+        ['TESTSRC', 'strat-demo-1s-100001', '100001', 'https://sqs.example.com/123/queue.fifo', 'other-archive'],
     ],
 )
 def test_rejects_mismatched_4tuple_or_5tuple_binding(tmp_path, legacy_tuple):
@@ -112,7 +112,7 @@ def test_rejects_mismatched_4tuple_or_5tuple_binding(tmp_path, legacy_tuple):
             db_path,
             _FakeSQS(),
             queue_url,
-            'MT5',
+            'TESTSRC',
             'strat-demo-1s-100001',
             '100001',
             'public-jsonl-v1',
@@ -166,7 +166,7 @@ def test_backlogged_segments_drain_in_order_without_duplicates_after_migration(t
     # Simulate legacy 4-tuple state as if produced by 0.4.0-7icdisk
     db_path = state_dir / 'sender' / 'outbox.sqlite'
     conn = sqlite3.connect(db_path)
-    conn.execute("UPDATE file_sender_meta SET value=? WHERE key='binding'", (canonical(['MT5', 'strat-demo-1s-100001', '100001', queue_url]),))
+    conn.execute("UPDATE file_sender_meta SET value=? WHERE key='binding'", (canonical(['TESTSRC', 'strat-demo-1s-100001', '100001', queue_url]),))
     conn.commit()
     conn.close()
 

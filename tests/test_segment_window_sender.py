@@ -54,7 +54,7 @@ def test_live_prefix_sent_before_seal_and_empty_seal_update_captured(tmp_path):
     try:
         sender.send_once()
         assert [m.kind for m in q.messages] == ['source_chunk']
-        with path.open('ab') as stream: stream.write(b'{"source":"BYBIT","strategy_id":"strategy","account_id":"account","kind":"heartbeat","fields":{}}\n')
+        with path.open('ab') as stream: stream.write(b'{"source":"TESTSRC","strategy_id":"strategy","account_id":"account","kind":"heartbeat","fields":{}}\n')
         publication(path, sealed=False, sequence=2)
         sender.send_once()
         assert [m.kind for m in q.messages] == ['source_chunk', 'source_chunk']

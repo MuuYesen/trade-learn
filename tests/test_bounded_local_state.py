@@ -126,7 +126,7 @@ def _outbox(tmp_path, retention=7 * 86400):
 
     make_private_test_directory(tmp_path)
     return RetryingSourceFileSender(
-        tmp_path / "outbox.sqlite", object(), "https://q/1.fifo", "MT5", "st", "ac", "public-jsonl-v1",
+        tmp_path / "outbox.sqlite", object(), "https://q/1.fifo", "TESTSRC", "st", "ac", "public-jsonl-v1",
         archive_binding_id="b1", mode="log", anchor_reader=lambda p: {}, retired_retention_seconds=retention)
 
 

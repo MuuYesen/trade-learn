@@ -8,7 +8,7 @@ from leafquant_monitor.log.decode import InvalidRecord
 from leafquant_monitor.log.declared import declared_registry_fields
 from leafquant_monitor.log.writer import LogWriter
 
-IDENTITY = dict(source="MT5", strategy_id="s", account_id="a", trade_learn="0.5.5", nautilus="2.0.0rc7",
+IDENTITY = dict(source="TESTSRC", strategy_id="s", account_id="a", trade_learn="0.5.5", nautilus="2.0.0rc7",
                 clock_domain="POSIX_MONOTONIC")
 
 

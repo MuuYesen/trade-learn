@@ -516,7 +516,7 @@
         "rev": "int"
       },
       "extra": "deny",
-      "doc": "成交的券商明细（已实现盈亏与费用拆分），关联同账户 trade_id 的 order_filled；常晚于成交到达（MT5 成交历史、cTrader 平仓明细），故独立成记录而不挂在 order_filled 上。同 trade_id 再次出现按 rev 较大者取代（rev 缺省 0）。realized 结构见 realized 节；TL 从标准 Nautilus 事件通用写，见 realized 节。"
+      "doc": "成交的券商明细（已实现盈亏与费用拆分），关联同账户 trade_id 的 order_filled；常晚于成交到达（券商成交历史、平仓明细），故独立成记录而不挂在 order_filled 上。同 trade_id 再次出现按 rev 较大者取代（rev 缺省 0）。realized 结构见 realized 节；TL 从标准 Nautilus 事件通用写，见 realized 节。"
     },
     "instrument_status": {
       "required": {

@@ -1,9 +1,10 @@
 from pathlib import Path
 
+from tests.samples import FULL as FULL_DEMO, start as demo_start
 from leafquant_monitor.log import Decoder
 from leafquant_monitor.log.render import render_record, should_show, tokyo
 
-DEMO = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo" / "mt5-log.jsonl"
+DEMO = FULL_DEMO
 
 
 def _records():
@@ -38,7 +39,7 @@ def test_console_default_hides_bars_and_account_changes():
 
 def _rejected(**p):
     from leafquant_monitor.log.decode import Record
-    body = {"type": "OrderRejected", "instrument_id": "BTCUSD.MT5", "client_order_id": "C1", "event_id": "e1",
+    body = {"type": "OrderRejected", "instrument_id": "BTCUSD.TESTVENUE", "client_order_id": "C1", "event_id": "e1",
             "ts_event": 1797670154344000000, "ts_init": 1797670154344000000, **p}
     return Record(kind="order_rejected", run="r", seq=1, obs=1797670154344000000, ts=1797670154344000000,
                   mono=None, payload=body, ext={}, identity={})
@@ -49,7 +50,7 @@ def test_market_closed_rejection_reads_in_chinese_from_one_place():
     text = render_record(_rejected(reason="MARKET_CLOSED: exchange session is closed")).text
     assert "原因：市场休市（exchange session is closed）" in text and "MARKET_CLOSED" not in text
     assert reason_text("MARKET_CLOSED") == "市场休市"
-    assert reason_text("MARKET_CLOSED: MT5 rejected the order (10018)") == "市场休市（MT5 rejected the order (10018)）"
+    assert reason_text("MARKET_CLOSED: broker rejected the order (10018)") == "市场休市（broker rejected the order (10018)）"
     assert reason_text("insufficient margin") == "insufficient margin"  # an unknown reason stays as written
 
 

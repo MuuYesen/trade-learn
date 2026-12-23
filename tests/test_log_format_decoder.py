@@ -16,7 +16,7 @@ def test_standard_samples_decode_with_run_identity():
     decoder = Decoder()
     records = [decoder.feed(line) for line in _lines()]
     assert [r.kind for r in records][:2] == ["run_start", "bar"]
-    assert records[3].identity["strategy_id"] == "synthetic-mt5-1s"
+    assert records[3].identity["strategy_id"] == json.loads(_lines()[0])["p"]["strategy_id"]
     assert records[3].mono == 1460738341737968
     assert records[3].payload["last_px"] == "47110.44"
 
@@ -105,7 +105,7 @@ def test_replay_duplicates_are_idempotent_and_conflicts_are_invalid():
 def test_stateless_decode_and_run_start_lookup():
     lines = _lines()
     start = run_start_of("run0001", lines)
-    assert start["strategy_id"] == "synthetic-mt5-1s"
+    assert start["strategy_id"] == json.loads(_lines()[0])["p"]["strategy_id"]
     record = decode_line(lines[3], start)
     assert record.identity is start and record.duplicate is False
     with pytest.raises(InvalidRecord, match="no run_start"):
@@ -130,7 +130,7 @@ def test_account_snapshot_is_one_atomic_record():
 
 def test_an_old_format_line_is_simply_invalid():
     with pytest.raises(InvalidRecord, match="schema_version"):
-        Decoder().feed('{"schema_version":1,"source":"MT5","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}')
+        Decoder().feed('{"schema_version":1,"source":"TESTSRC","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}')
 
 
 
