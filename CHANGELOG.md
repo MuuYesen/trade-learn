@@ -7,6 +7,15 @@
 
 ## [Unreleased]
 
+### [0.5.5] - 2026-12-23
+
+- 日志：所有适配器（官方 IB、tl-store MT5/cTrader）走同一条标准路径，不再有适配器私有来源：
+  - `fill_detail` 由 TL 从 Nautilus 标准事件通用写（`OrderFilled.commission` + 持仓事件累计 `realized_pnl` 的增量；开仓 `not_applicable`，平仓 `complete`，反手/对账补入/无基线为 `unknown`；标准事件没有的 swap 不写）。
+  - `account_snapshot`/`session_close`：持仓、估值与曝险取节点缓存（`数量×avg_px_open×乘数`，`method=open_price`），`ext.account` 取标准余额；`unrealized_pnl` 与现金 `balance` 由缓存标记价推导，无标记价则不写。适配器私有的 `account_facts` 路径与 `AccountState.info`（cTrader 资金/执行证据等）不再进入日志。
+  - 删除未写入过的 `broker_daily` 与无标准来源的 `order_margin` 两个 kind，以及 MT5 专有的 deal-coverage 样例；券商侧出入金/隔夜利息在 rc7 标准接口下不可达，记为已知缺口。
+- `run_start` 登记字段：`display_name`/`timezone`/`market`/`default_purpose`/`trading_calendar`/`daily_report_at`/`decision_interval_ns`（策略类属性声明），`instruments` 的 `multiplier`/`is_inverse` 在首单之前写入。
+- 回测摘要：`leafquant_monitor.backtest_summary.write` 一个 run 一份封口文件（anchor `backtest-summary.v1`，全部 chunk `archive_only`，≤256KiB，最多 366 日），`run_start` 增 `run_type`/`history_start`/`history_end`/`bar_interval_ns`。
+- `NautilusBroker.close_history_spill()`：关停时刷新并关闭终态订单历史。
 - 对齐 backtrader 1.9.78.123 的六项回测行为：修正 exact 模式下 StopLimit 盘中触发的成交价，暂存 `transmit=False` 订单，括号子单到期时撤销同组订单，恢复 `stdstats=True` 的三类默认观察器，为省略 `price` 的条件单使用下单时的参考价，并修复普通订单收到 `plimit` 时的异常。
 - 新增 backtrader 兼容性清单测试（`tests/unit/engine/test_bt_compat_matrix.py`，清单在 `bt_compat_matrix.py`）：对官方 backtrader 的 `Order.ExecTypes`、有效期常量、`Cerebro` 参数、`Strategy` 下单/目标/括号单参数、`BackBroker` 公开方法逐项自省，每项必须是「对照测试 / 调用即报错 / 不适用」之一，官方多出的项会使测试失败；`docs/guides/engine.md` 的「BT 兼容性清单」由同一份清单生成。
 - `engine.Cerebro().broker` 上未实现的 BackBroker 方法（`set_slippage_*`、`set_filler`、`set_coo`、`set_shortcash`、`set_checksubmit`、`set_eosbar`、`set_int2pnl`、`set_fund_history`、`add_order_history`、`get_leverage`、`get_value_lever`）改为抛 `NotImplementedError` 并说明替代做法，不再是裸 `AttributeError`。
