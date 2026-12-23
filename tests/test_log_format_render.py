@@ -34,3 +34,25 @@ def test_console_default_hides_bars_and_account_changes():
     shown = {r.kind for r in records if should_show(r)}
     assert "bar" not in shown and "account_snapshot" not in shown and "order_filled" in shown
     assert any(should_show(r, account=True) for r in records if r.kind == "account_snapshot")
+
+
+def _rejected(**p):
+    from leafquant_monitor.log.decode import Record
+    body = {"type": "OrderRejected", "instrument_id": "BTCUSD.MT5", "client_order_id": "C1", "event_id": "e1",
+            "ts_event": 1797670154344000000, "ts_init": 1797670154344000000, **p}
+    return Record(kind="order_rejected", run="r", seq=1, obs=1797670154344000000, ts=1797670154344000000,
+                  mono=None, payload=body, ext={}, identity={})
+
+
+def test_market_closed_rejection_reads_in_chinese_from_one_place():
+    from leafquant_monitor.log.render import reason_text
+    text = render_record(_rejected(reason="MARKET_CLOSED: exchange session is closed")).text
+    assert "原因：市场休市（exchange session is closed）" in text and "MARKET_CLOSED" not in text
+    assert reason_text("MARKET_CLOSED") == "市场休市"
+    assert "市场休市" in reason_text("MT5 rejected the order (10018)")
+    assert reason_text("insufficient margin") == "insufficient margin"  # an unknown reason stays as written
+
+
+def test_reason_class_is_shown_in_chinese():
+    assert "原因类别：涨停" in render_record(_rejected(reason="x", reason_class="limit_up")).text
+    assert "原因类别：停牌" in render_record(_rejected(reason_class="suspended")).text

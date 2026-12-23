@@ -57,10 +57,11 @@
         "tenant": "str",
         "segment": "int",
         "volume_available": "bool",
-        "format_rev": "int"
+        "format_rev": "int",
+        "timing_profile": "obj"
       },
       "extra": "deny",
-      "doc": "进程启动/重连后首行写，并由写入端每小时或每 5 万行（先到者）周期重写；不保证每个轮转段开头都有。读方不得依赖段首 run_start：统一用 run_start_of(run, lines) 并按 run 从 VL 查询（run_start 为流字段）+ 持久缓存；同一 run 内身份键必须与首次一致；benchmark={\"name\":<用户声明的基准标识>}（策略 lifecycle.start 声明；非字符串声明不记）"
+      "doc": "进程启动/重连后首行写，并由写入端每小时或每 5 万行（先到者）周期重写；不保证每个轮转段开头都有。读方不得依赖段首 run_start：统一用 run_start_of(run, lines) 并按 run 从 VL 查询（run_start 为流字段）+ 持久缓存；同一 run 内身份键必须与首次一致；benchmark={\"name\":<用户声明的基准标识>}（策略 lifecycle.start 声明；非字符串声明不记）；timing_profile={\"origin\":\"tl_callback_entry\"|\"sdk_submit_call\",\"cutover_ns\":int}（策略声明的执行时钟：订单延迟的起点与该起点开始适用的原生时间，策略类属性 monitor_timing_origin/monitor_timing_cutover_ns，两者同时声明；未声明则不写；平台由此派生计时配置，不再单独配置）"
     },
     "order_initialized": {
       "nautilus": "OrderInitialized",

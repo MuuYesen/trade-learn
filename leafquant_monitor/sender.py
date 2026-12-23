@@ -43,6 +43,7 @@ class SegmentSender:
             raise ValueError('trusted HTTPS receipt origin required for source sender')
         self.settings=settings
         self._sidecar_error=False
+        self._bad_segments={}
         self.root=Path(settings.state_dir)
         folder=self.root/'sender';folder.mkdir(parents=True,exist_ok=True)
         old_path=folder/'outbox.sqlite'
@@ -102,7 +103,9 @@ class SegmentSender:
         return result
 
     def maintenance_error(self):
-        return 'source_sidecar_gc_failed' if self._sidecar_error else self.outbox.retry_error()
+        if self._sidecar_error:
+            return 'source_sidecar_gc_failed'
+        return 'segment_capture_failed' if self._bad_segments else self.outbox.retry_error()
 
     def _capture_path(self,path):
         anchor=self._native_anchor(path)
@@ -121,10 +124,21 @@ class SegmentSender:
             receipt_error = exc
         self._retire_source_metadata()
         sent=self.outbox.send_once()
+        bad={}
         for path in sorted((self.root/'segments').glob('*.log')):
-            if path.is_symlink() or not re.fullmatch(r'[a-f0-9]{32}-[0-9]{20}\.log',path.name):
-                raise ValueError('unexpected sealed segment identity')
-            self._capture_path(path)
+            try:
+                if path.is_symlink() or not re.fullmatch(r'[a-f0-9]{32}-[0-9]{20}\.log',path.name):
+                    raise ValueError('unexpected sealed segment identity')
+                self._capture_path(path)
+            except Exception as exc:
+                # One bad segment must not hold back the segments behind it. It stays untouched in place (never
+                # deleted or moved), is retried on every pass and reported through maintenance_error()/health.
+                bad[path.name]=type(exc).__name__
+                if path.name not in self._bad_segments:
+                    logging.getLogger(__name__).error(
+                        'sealed segment %s cannot be captured and stays in place (%s); later segments continue',
+                        path.name,type(exc).__name__)
+        self._bad_segments=bad
         sent+=self.outbox.send_once()
         self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve)
         if receipt_error is not None:
