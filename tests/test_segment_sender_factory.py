@@ -6,6 +6,12 @@ import pytest
 from leafquant_monitor.logger import MonitorSettings,TradeLogger
 from leafquant_monitor.sender import BackgroundSender
 from tests.test_segment_sender import source,Queue
+from tests.windows_private_directory import make_private_test_directory
+
+
+@pytest.fixture(autouse=True)
+def _private_tmp_directory(tmp_path):
+    make_private_test_directory(tmp_path)
 
 
 

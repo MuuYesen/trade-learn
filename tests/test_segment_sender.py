@@ -8,6 +8,12 @@ import pytest
 from leafquant_monitor.logger import MonitorSettings
 from leafquant_monitor.sender import SegmentSender,BackgroundSender
 from leafquant_monitor.sqs_transport import Envelope
+from tests.windows_private_directory import make_private_test_directory
+
+
+@pytest.fixture(autouse=True)
+def _private_tmp_directory(tmp_path):
+    make_private_test_directory(tmp_path)
 
 class Queue:
     def __init__(self):self.messages=[];self.offline=False

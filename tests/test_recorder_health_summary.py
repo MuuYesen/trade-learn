@@ -2,6 +2,7 @@
 import json,tempfile,unittest
 from types import SimpleNamespace
 from leafquant_monitor.logger import MonitorSettings,TradeLogger
+from tests.windows_private_directory import make_private_test_directory
 class Recorder:
  def __init__(self,error=None,closed=False,accept=False):self.error=error;self.closed=closed;self.accept=accept;self.calls=0
  def status(self):
@@ -9,7 +10,7 @@ class Recorder:
  def append(self,raw):return self.accept
 class Health(unittest.TestCase):
  def make(self,recorder):
-  t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);return TradeLogger(MonitorSettings('SOURCE_SECRET','STRATEGY_SECRET','ACCOUNT_SECRET',t.name,account_source='framework'),recorder=recorder)
+  t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);make_private_test_directory(t.name);return TradeLogger(MonitorSettings('SOURCE_SECRET','STRATEGY_SECRET','ACCOUNT_SECRET',t.name,account_source='framework'),recorder=recorder)
  def test_rejection_reports_real_safe_storage_code_and_keeps_error_contract(self):
   r=Recorder('storage: Permission denied (os error 13): /PATH_SECRET TOKEN_SECRET');logger=self.make(r)
   with self.assertLogs('leafquant_monitor.logger',level='ERROR') as logs:

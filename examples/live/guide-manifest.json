@@ -14,7 +14,7 @@
     {
       "id": "mt5",
       "install": [
-        "pip install \"trade-learn[nautilus,tl-store]==0.5.3\" \"tl-store[mt5]==0.2.1\""
+        "pip install \"trade-learn[nautilus,tl-store]==0.5.3\" \"tl-store[mt5]==0.2.2\""
       ],
       "path": "examples/live/mt5_monitor.py",
       "sha256": "b50d1e68d4da11db0e5db5fb56a7237c25bcd7d3bd9182217289bc4ca87e5d87",
@@ -35,6 +35,6 @@
     }
   ],
   "release_state": "candidate",
-  "tl_store": "0.2.1",
+  "tl_store": "0.2.2",
   "trade_learn": "0.5.3"
 }

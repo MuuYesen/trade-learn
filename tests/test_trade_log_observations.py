@@ -10,6 +10,12 @@ from leafquant_monitor import MonitorSettings, TradeLogger, TradeLogStrategy
 from nautilus_trader.trading import StrategyConfig
 from nautilus_trader.model import StrategyId
 from tests.log_recorder import Recorder
+from tests.windows_private_directory import make_private_test_directory
+
+
+@pytest.fixture(autouse=True)
+def _private_tmp_directory(tmp_path):
+    make_private_test_directory(tmp_path)
 
 TS=1792886400_000000000
 
