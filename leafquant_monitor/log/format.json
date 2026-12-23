@@ -402,28 +402,6 @@
       "extra": "deny",
       "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}；open_orders={complete:bool,reports:[OrderStatusReport.to_dict 去空值]}，取自 Nautilus cache.orders_open()（与 positions 同模式）；complete=false 表示未取得，读方不得发布挂单序列，空列表=无挂单；必填；适配器没有 account_facts 时，gross_exposure 与 positions 估值由 Nautilus 持仓×缓存标记价（mid，无则 last）通用估算，带 basis=\"portfolio\"，任一持仓缺标记价或币种不一致则整体缺省（不写估值）"
     },
-    "order_margin": {
-      "required": {
-        "client_order_id": "str",
-        "fill_id": "str",
-        "instrument_id": "str",
-        "margin": "dec",
-        "margin_ccy": "str",
-        "method": "str",
-        "calculated_at_ns": "ns"
-      },
-      "optional": {
-        "venue_order_id": "str",
-        "side": "str",
-        "qty": "dec",
-        "qty_unit": "str",
-        "price": "dec",
-        "quote_ccy": "str",
-        "event_ts_ns": "ns"
-      },
-      "extra": "deny",
-      "doc": "开仓保证金估计（旧格式 order_context opening_margin_estimate.estimate，去掉身份键 account_id）：按成交 fill_id 关联；估计在成交之后产生"
-    },
     "order_pending_update": {
       "nautilus": "OrderPendingUpdate",
       "required": {

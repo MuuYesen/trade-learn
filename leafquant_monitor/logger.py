@@ -411,8 +411,6 @@ class TradeLogger:
             # Adapter-owned records with no standard form (coverage markers, ...): name + fields, nothing else.
             return self._emit('ext', dict(name=fields['name'], fields=without_nulls(public_value(dict(fields['fields'])))),
                               source_ts_ns=source_ts_ns, **clocks)
-        if kind == 'order_margin':
-            return self._emit('order_margin', public_value(dict(fields)), source_ts_ns=source_ts_ns, **clocks)
         raise ValueError(f'no trading-log mapping for fact kind {kind!r}')
 
     def register_instrument(self, metadata):
