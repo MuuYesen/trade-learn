@@ -200,6 +200,8 @@ class SourceFileSender:
         are archive_only; it is pinned permanently and cannot rewind counters.
         """
         anchor=canonical(validate_native_time_anchor(native_time_anchor))
+        # A backtest summary is a record of an offline run, never live business input: every chunk is archive_only.
+        archive_only=json.loads(anchor)['source_schema']=='backtest-summary.v1'
         path=Path(path).absolute()
         try: info,data=self._read(path)
         except OSError as exc: raise ValueError('source file unavailable') from exc
@@ -268,7 +270,7 @@ class SourceFileSender:
                 payload=data[cursor:limit]
                 digest=hashlib.sha256(payload).hexdigest()
                 record_id=f'{self.generation}:{file_id}:{cursor}:{digest}'
-                claim=dict(producer_id=self.producer_id,generation=self.generation,file_id=file_id,revision=0,offset=cursor,length=len(payload),sha256=digest,record_id=record_id,purpose='archive_only' if cursor<start or (self.mode=='log' and cursor>=tail_start) else 'business')
+                claim=dict(producer_id=self.producer_id,generation=self.generation,file_id=file_id,revision=0,offset=cursor,length=len(payload),sha256=digest,record_id=record_id,purpose='archive_only' if archive_only or cursor<start or (self.mode=='log' and cursor>=tail_start) else 'business')
                 envelope=SourceEnvelope.for_chunk(*self.identity,claim,payload)
                 self._enqueue(file_id,envelope)
                 count+=1
