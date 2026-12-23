@@ -126,7 +126,8 @@
         "required": [
           "key",
           "secret",
-          "required"
+          "required",
+          "delivery"
         ],
         "properties": {
           "key": {
@@ -137,9 +138,28 @@
           },
           "required": {
             "type": "boolean"
+          },
+          "delivery": {
+            "enum": [
+              "value",
+              "file",
+              "value_or_file"
+            ],
+            "description": "how the credential reaches the adapter: the value itself, a path to a private file holding it, or either"
+          },
+          "file_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "binding key that carries the file path when delivered as a file (null for value-only)"
+          },
+          "doc": {
+            "type": "string"
           }
         }
-      }
+      },
+      "description": "credentials the adapter needs (not strategy options): key, secret?, required?, delivery. Non-secret startup options are not credentials."
     },
     "quantity_unit": {
       "type": "object",

@@ -31,11 +31,15 @@
   },
   "credential_schema": [
     {
+      "delivery": "value",
+      "file_key": null,
       "key": "api_key",
       "required": true,
       "secret": true
     },
     {
+      "delivery": "value",
+      "file_key": null,
       "key": "api_secret",
       "required": true,
       "secret": true
