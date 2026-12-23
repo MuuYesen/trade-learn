@@ -66,9 +66,13 @@ with tempfile.TemporaryDirectory() as directory:
     recording = "passed"
 
 # The adapter descriptors (schema + official descriptors) must be inside the installed wheel.
-from leafquant_monitor import adapters as _adapters
+def _check_adapter_descriptors():
+    from leafquant_monitor import adapters
 
-assert {"ibkr", "bybit", "qmt"} <= set(_adapters.registry()), "adapter descriptors missing from the wheel"
+    assert {"ibkr", "bybit", "qmt"} <= set(adapters.registry()), "adapter descriptors missing from the wheel"
+
+
+_check_adapter_descriptors()
 
 print(
     json.dumps(
