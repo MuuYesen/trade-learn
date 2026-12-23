@@ -76,6 +76,12 @@ def _validate_payload(kind, payload):
     for key, allowed in spec.get("enum", {}).items():
         if key in payload and payload[key] not in allowed:
             raise InvalidRecord(f"{kind}.{key}: must be one of {allowed}")
+    if kind == "run_start":
+        from .declared import check_registry_fields
+        try:
+            check_registry_fields(payload)
+        except ValueError as exc:
+            raise InvalidRecord(f"run_start: {exc}") from exc
     if kind == "session_close" and "account" in payload:
         _check_type(payload["account"].get("ccy"), "str", "session_close.account.ccy")
     if kind == "lifecycle" and payload["phase"] not in FORMAT["lifecycle_phases"]:
