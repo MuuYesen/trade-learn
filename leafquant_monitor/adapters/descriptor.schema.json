@@ -59,8 +59,10 @@
         "kind": {
           "enum": [
             "tl_store",
-            "official"
-          ]
+            "official",
+            "preserved"
+          ],
+          "description": "preserved = no online adapter, only already-persisted history"
         },
         "package": {
           "type": "string",
@@ -196,7 +198,8 @@
       "required": [
         "mode",
         "timeout_s",
-        "grace_s"
+        "open_grace_s",
+        "close_grace_s"
       ],
       "properties": {
         "mode": {
@@ -216,7 +219,11 @@
           "type": "integer",
           "minimum": 0
         },
-        "grace_s": {
+        "open_grace_s": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "close_grace_s": {
           "type": "integer",
           "minimum": 0
         }
@@ -260,9 +267,11 @@
     "fill_position_inference": {
       "enum": [
         "standard_events",
+        "position_id",
         "deal_history",
         "none"
-      ]
+      ],
+      "description": "position_id = open/close inferred from the position id (no position_effect on fills)"
     },
     "has_deal_history": {
       "type": "boolean",
@@ -328,20 +337,31 @@
       "required": [
         "mode"
       ],
+      "description": "mode full requires timezone, provenance and valuation_profile (values already persisted, never renamed)",
       "properties": {
         "mode": {
           "enum": [
             "none",
-            "window",
             "full"
           ]
         },
-        "days": {
+        "timezone": {
           "type": [
-            "integer",
+            "string",
             "null"
-          ],
-          "minimum": 1
+          ]
+        },
+        "provenance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "valuation_profile": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -417,19 +437,22 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "native_deals",
-        "own_business_days",
         "detail_views",
-        "long_only_targets",
         "equity_returns",
-        "boundary_valuation",
-        "review_settings",
-        "native_account_prefix"
+        "fill_realized",
+        "own_business_days"
       ],
-      "description": "inputs of monitor_core SourceCapabilities; instrument/account specific facts (native_symbol, instrument_id, currency, multiplier, quantity unit such as BTC) are NOT here, they come from the registration/log (run_start.instruments)",
+      "description": "adapter-level review capabilities (SourceCapabilities inputs). Strategy/account/instrument-level facts (long_only_targets, review_settings, deal_contract, native_symbol, instrument_id, currency, multiplier, order reference unit such as BTC) are NOT here: they come from the log/registration",
       "properties": {
-        "native_deals": {
+        "detail_views": {
           "type": "boolean"
+        },
+        "equity_returns": {
+          "type": "boolean"
+        },
+        "fill_realized": {
+          "type": "boolean",
+          "description": "fills carry the broker's realized PnL (fill_detail.realized)"
         },
         "own_business_days": {
           "enum": [
@@ -437,58 +460,6 @@
             "declared_review_projection",
             null
           ]
-        },
-        "detail_views": {
-          "type": "boolean"
-        },
-        "long_only_targets": {
-          "type": "boolean"
-        },
-        "equity_returns": {
-          "type": "boolean"
-        },
-        "boundary_valuation": {
-          "type": "boolean"
-        },
-        "review_settings": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "clock_domain",
-            "profile",
-            "source_stream",
-            "contract"
-          ],
-          "properties": {
-            "clock_domain": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "profile": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "source_stream": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "contract": {
-              "type": "object"
-            }
-          }
-        },
-        "native_account_prefix": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "derivable from account_identity.account_id_template; None when the adapter has no native account stream"
         }
       }
     }

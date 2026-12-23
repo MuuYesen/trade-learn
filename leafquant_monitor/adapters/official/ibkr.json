@@ -19,7 +19,7 @@
   },
   "bar_price": "LAST",
   "calendar": {
-    "id": null,
+    "id": "XNYS",
     "type": "exchange"
   },
   "collector": {
@@ -65,32 +65,26 @@
     "unrealized_pnl": true
   },
   "preserved_history": {
-    "days": null,
-    "mode": "none"
+    "mode": "none",
+    "provenance": null,
+    "timezone": null,
+    "valuation_profile": null
   },
   "quantity_unit": {
     "kind": "shares",
     "note": "stocks/ETFs in shares; futures/options in contracts"
   },
   "review_capabilities": {
-    "boundary_valuation": false,
-    "detail_views": false,
+    "detail_views": true,
     "equity_returns": true,
-    "long_only_targets": false,
-    "native_account_prefix": null,
-    "native_deals": false,
-    "own_business_days": null,
-    "review_settings": {
-      "clock_domain": null,
-      "contract": {},
-      "profile": null,
-      "source_stream": null
-    }
+    "fill_realized": false,
+    "own_business_days": null
   },
   "run_state_policy": {
-    "calendar": null,
-    "grace_s": 0,
+    "calendar": "XNYS",
+    "close_grace_s": 900,
     "mode": "calendar",
+    "open_grace_s": 300,
     "timeout_s": 300
   },
   "schema_version": 1,

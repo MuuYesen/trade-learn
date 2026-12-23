@@ -75,32 +75,26 @@
     "unrealized_pnl": true
   },
   "preserved_history": {
-    "days": null,
-    "mode": "none"
+    "mode": "none",
+    "provenance": null,
+    "timezone": null,
+    "valuation_profile": null
   },
   "quantity_unit": {
     "kind": "base_currency",
     "note": ""
   },
   "review_capabilities": {
-    "boundary_valuation": false,
     "detail_views": false,
     "equity_returns": true,
-    "long_only_targets": false,
-    "native_account_prefix": null,
-    "native_deals": false,
-    "own_business_days": null,
-    "review_settings": {
-      "clock_domain": null,
-      "contract": {},
-      "profile": null,
-      "source_stream": null
-    }
+    "fill_realized": false,
+    "own_business_days": null
   },
   "run_state_policy": {
     "calendar": null,
-    "grace_s": 0,
+    "close_grace_s": 0,
     "mode": "always",
+    "open_grace_s": 0,
     "timeout_s": 300
   },
   "schema_version": 1,

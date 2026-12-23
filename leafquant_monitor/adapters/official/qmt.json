@@ -1,0 +1,85 @@
+{
+  "account_identity": {
+    "account_id_template": "QMT-{account}",
+    "fields": [
+      {
+        "name": "account",
+        "type": "str"
+      }
+    ],
+    "identity_template": "QMT:{account}"
+  },
+  "bar_price": "LAST",
+  "calendar": {
+    "id": null,
+    "type": "exchange"
+  },
+  "collector": {
+    "account_ipc": "none",
+    "market_ipc": "none",
+    "roles": []
+  },
+  "credential_schema": [],
+  "derivatives_risk": {
+    "isolated_margin": false,
+    "leverage": false,
+    "liquidation_price": false
+  },
+  "distribution": {
+    "kind": "preserved",
+    "package": "none"
+  },
+  "fee_liquidity_split": false,
+  "fill_position_inference": "none",
+  "flat_check": {
+    "kind": "none"
+  },
+  "funds_shape": {
+    "cash_balance": true,
+    "margin_account": false,
+    "unrealized_pnl": false
+  },
+  "has_deal_history": false,
+  "margin_breakdown": {
+    "initial": false,
+    "maintenance": false,
+    "order": false,
+    "position": false
+  },
+  "name": "qmt",
+  "native_timing_log": false,
+  "position_valuation": {
+    "mark_price": false,
+    "notional": false,
+    "unrealized_pnl": false
+  },
+  "preserved_history": {
+    "mode": "full",
+    "provenance": "preserved_qmt_history",
+    "timezone": "Asia/Shanghai",
+    "valuation_profile": "qmt_session_close_v1"
+  },
+  "quantity_unit": {
+    "kind": "shares",
+    "note": "retired; only persisted history remains"
+  },
+  "review_capabilities": {
+    "detail_views": false,
+    "equity_returns": true,
+    "fill_realized": false,
+    "own_business_days": null
+  },
+  "run_state_policy": {
+    "calendar": null,
+    "close_grace_s": 0,
+    "mode": "manual",
+    "open_grace_s": 0,
+    "timeout_s": 0
+  },
+  "schema_version": 1,
+  "source": "QMT",
+  "valuation_policy": {
+    "method": "open_price"
+  },
+  "venue": "QMT"
+}
