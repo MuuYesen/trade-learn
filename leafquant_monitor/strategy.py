@@ -45,6 +45,17 @@ class TradeLogStrategy(Strategy):
     # configuration from the log instead of configuring it separately; both None = nothing declared.
     monitor_timing_origin = None
     monitor_timing_cutover_ns = None
+    # Optional registry declarations written into run_start (display name, IANA time zone, market CN|US|JP|CRYPTO,
+    # default purpose rebalance|trade, trading calendar trading_days|24x7, daily report time "HH:MM" in that time
+    # zone); None = not declared, nothing is written or guessed.
+    monitor_display_name = None
+    monitor_timezone = None
+    monitor_market = None
+    monitor_default_purpose = None
+    monitor_trading_calendar = None
+    monitor_daily_report_at = None
+    # The decision clock the strategy declares (positive ns); only the granularity, no strategy parameters.
+    monitor_decision_interval_ns = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -165,6 +176,7 @@ class TradeLogStrategy(Strategy):
         if self._monitor_clock is None:
             self._observe(self.prepare_monitor)
         self._declare_timing_profile()
+        self._declare_registry_fields()
         self._monitor_running = True
         self._monitor_last_account_ns = None
         self._monitor_last_account_snapshot_ns = None
@@ -176,6 +188,15 @@ class TradeLogStrategy(Strategy):
         profile = declared_timing_profile(self.monitor_timing_origin, self.monitor_timing_cutover_ns)
         if profile is not None:
             self.logger.writer.update_identity(timing_profile=profile)
+
+    def _declare_registry_fields(self):
+        from .log.declared import declared_registry_fields
+        fields = declared_registry_fields(
+            display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
+            default_purpose=self.monitor_default_purpose, trading_calendar=self.monitor_trading_calendar,
+            daily_report_at=self.monitor_daily_report_at, decision_interval_ns=self.monitor_decision_interval_ns)
+        if fields:
+            self.logger.writer.update_identity(**fields)
 
     def _set_monitor_timer(self):
         if self._monitor_clock is None:
