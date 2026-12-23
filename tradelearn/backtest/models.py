@@ -354,6 +354,8 @@ class Order:
         close_line = getattr(self.data, "close", None)
         close = float(close_line[0]) if close_line is not None else float("nan")
         price = close if not self.price and not self.pricelimit else self.price
+        if self._bt_dates and self.exectype == self.StopLimit and price is None:
+            price = self.pricelimit
         self.created = SimpleNamespace(dt=date, size=self.size, price=price,
             pricelimit=self.pricelimit or price, pclose=close,
             trailamount=self.trailamount, trailpercent=self.trailpercent)

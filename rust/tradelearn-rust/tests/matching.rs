@@ -140,12 +140,11 @@ fn stop_orders_trigger_to_market_and_stop_limit_requires_both_prices() {
 
     let stop_buy_fill = match_order(&stop_buy, &bar(), &options()).expect("buy stop fills");
     let stop_sell_fill = match_order(&stop_sell, &bar(), &options()).expect("sell stop fills");
-    let stop_limit_fill = match_order(&stop_limit, &bar(), &options()).expect("stop limit fills");
 
     // Intrabar triggers cannot execute at the earlier, more favorable open.
     assert_eq!(stop_buy_fill.price, 11.5);
     assert_eq!(stop_sell_fill.price, 8.5);
-    assert_eq!(stop_limit_fill.price, 9.5);
+    assert!(match_order(&stop_limit, &bar(), &options()).is_none());
     assert!(match_order(&missed_stop, &bar(), &options()).is_none());
 }
 
@@ -304,9 +303,9 @@ fn smart_stop_limit_never_uses_a_pre_trigger_limit_touch() {
         ..bar()
     };
     assert!(match_order_smart(&sell, &sell_bar, &options()).is_none());
-    // Exact mode intentionally retains its documented unordered OHLC contract.
-    assert!(match_order(&buy, &buy_bar, &options()).is_some());
-    assert!(match_order(&sell, &sell_bar, &options()).is_some());
+    // The exact path also excludes these pre-trigger touches.
+    assert!(match_order(&buy, &buy_bar, &options()).is_none());
+    assert!(match_order(&sell, &sell_bar, &options()).is_none());
 }
 
 #[test]

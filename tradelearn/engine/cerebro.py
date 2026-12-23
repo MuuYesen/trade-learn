@@ -13,7 +13,7 @@ from tradelearn.core.strategy_events import invoke_component
 from tradelearn.engine.analyzer import AnalyzerCollection
 from tradelearn.engine.base import TimeFrame, Params, engine_context
 from tradelearn.engine.datafeed import DataFeed
-from tradelearn.engine.observers import ObserverCollection, Value
+from tradelearn.engine.observers import Broker, BuySell, ObserverCollection, Trades
 from tradelearn.engine.sizers import FixedSize
 from tradelearn.engine.strategy import Strategy
 
@@ -98,8 +98,8 @@ class Cerebro:
         self.stats_mode = stats_mode
         self.optreturn = bool(kwargs.pop("optreturn", True))
         self.kwargs = kwargs
-        from tradelearn.backtest.broker import RustBroker
-        self.setbroker(RustBroker(cash=10000.0,match_mode=match_mode))
+        from tradelearn.engine.broker import BackBroker
+        self.setbroker(BackBroker(cash=10000.0,match_mode=match_mode))
         self.broker.configure_matching(
             trade_on_close=self.trade_on_close,
             slippage=slippage or FixedSlippage(),
@@ -552,10 +552,12 @@ class Cerebro:
     def _attach_observers(self, strategy: Any) -> None:
         strategy.observers = ObserverCollection()
         strategy._observer_runonce = bool(getattr(getattr(self, "p", None), "runonce", True))
-        observer_specs = ObserverCollection(self.observers)
-        if self.stdstats:
-            observer_specs.setdefault("value", (Value, {}))
-        for name, spec in observer_specs.items():
+        defaults = (
+            ("broker", (Broker, {})),
+            ("buysell", (BuySell, {"barplot": True})),
+            ("trades", (Trades, {})),
+        ) if self.stdstats else ()
+        for name, spec in (*defaults, *self.observers.items()):
             if len(spec) == 3:
                 observer_cls, observer_args, observer_kwargs = spec
             else:

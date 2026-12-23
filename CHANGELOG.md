@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+- 对齐 backtrader 1.9.78.123 的六项回测行为：修正 exact 模式下 StopLimit 盘中触发的成交价，暂存 `transmit=False` 订单，括号子单到期时撤销同组订单，恢复 `stdstats=True` 的三类默认观察器，为省略 `price` 的条件单使用下单时的参考价，并修复普通订单收到 `plimit` 时的异常。
+- 新增 backtrader 兼容性清单测试（`tests/unit/engine/test_bt_compat_matrix.py`，清单在 `bt_compat_matrix.py`）：对官方 backtrader 的 `Order.ExecTypes`、有效期常量、`Cerebro` 参数、`Strategy` 下单/目标/括号单参数、`BackBroker` 公开方法逐项自省，每项必须是「对照测试 / 调用即报错 / 不适用」之一，官方多出的项会使测试失败；`docs/guides/engine.md` 的「BT 兼容性清单」由同一份清单生成。
+- `engine.Cerebro().broker` 上未实现的 BackBroker 方法（`set_slippage_*`、`set_filler`、`set_coo`、`set_shortcash`、`set_checksubmit`、`set_eosbar`、`set_int2pnl`、`set_fund_history`、`add_order_history`、`get_leverage`、`get_value_lever`）改为抛 `NotImplementedError` 并说明替代做法，不再是裸 `AttributeError`。
+- StopTrail/StopTrailLimit 缺 `trailamount`/`trailpercent` 时下单即抛 `ValueError`；此前订单被接受后永远不会成交。
+- `buy/sell/close` 的未知附加关键字保存到 `order.info`（与 backtrader 一致），broker 接受的原生下单控制项继续用于提交。
+- `buy_bracket/sell_bracket` 的 `oargs` 里再给 `valid`/`trailamount`/`trailpercent` 时覆盖同名参数（与 backtrader 一致），此前抛 `TypeError`。
 - PR 的 CI 测试矩阵精简为 Ubuntu Python 3.11–3.14、macOS 和 Windows Python 3.13（6 个组合）；push 到 master、publish/**、release/** 仍跑全部 12 个组合，手动运行 CI 时可用 `full: true` 跑全部 12 个组合。
 - 仅修改 `docs/**` 或 Markdown 文件的 PR 跳过矩阵测试、一致性测试、oracle-readiness 和 official NA 边界检查。仓库根目录的 `README*.md` 和 `CHANGELOG.md` 仍触发普通 PR 的 6 格检查。
 

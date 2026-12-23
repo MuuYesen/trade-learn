@@ -12,7 +12,7 @@ import backtrader as official
 
 
 @pytest.mark.parametrize('valid', CASES)
-@pytest.mark.parametrize('tif', [None, 'ioc'])
+@pytest.mark.parametrize('tif', [None, 'IOC', 'GTC', 'DAY'])
 def test_plain_engine_market_valid_keeps_bt_public_value_and_native_tif(valid, tif):
     native = native_host()
     sent = []
@@ -29,7 +29,8 @@ def test_plain_engine_market_valid_keeps_bt_public_value_and_native_tif(valid, t
 
     class Business(bt.Strategy):
         def next(self):
-            self.order = self.buy(size=1, valid=valid, **({} if tif is None else {'tif': tif}))
+            self.order = self.buy(size=1, valid=valid, order_label='native market',
+                                  **({} if tif is None else {'tif': tif}))
 
     runtime = StrategyRuntime(Business, feeds={'EURUSD': 'bar'}, broker=broker)
     try:
@@ -37,7 +38,9 @@ def test_plain_engine_market_valid_keeps_bt_public_value_and_native_tif(valid, t
         runtime.step_market('EURUSD', dict(ts='2026-01-01T09:30:00Z', open=10,
                                           high=10, low=10, close=10, volume=1))
         assert len(sent) == 1 and sent[0].order_type.name == 'MARKET'
-        assert sent[0].time_in_force.name == ('GTC' if tif is None else 'IOC')
+        assert sent[0].time_in_force.name == (tif or 'GTC')
+        assert runtime.strategy.order.info['order_label'] == 'native market'
+        assert 'tif' not in runtime.strategy.order.info
         assert not hasattr(sent[0], 'expire_time_ns')
         expected = observations(official, 'Market', valid)[0]
         if expected is None:

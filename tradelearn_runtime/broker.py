@@ -49,6 +49,13 @@ class _ClosedGateway:
 
 
 class NautilusBroker:
+    _order_control_keys = frozenset({
+        'client_oid', 'tif', 'valid', 'reduce_only', 'position_id', 'pricelimit',
+        'trailamount', 'trailpercent', 'parent', 'oco', 'transmit', 'info', 'post_only',
+        'display_qty', 'trigger_type', 'emulation_trigger', 'exec_algorithm_id',
+        'exec_algorithm_params',
+    })
+
     def __init__(self, gateway):
         self.gateway = gateway
         self._refs = count(1)
@@ -139,7 +146,7 @@ class NautilusBroker:
         self._check_mutation()
         if self._unresolved or self._recovery_blocks:
             raise RuntimeError('unresolved submission blocks new orders until reconciliation')
-        unsupported = set(kwargs) - {'client_oid','tif','valid','reduce_only','position_id','pricelimit','trailamount','trailpercent','parent','oco','transmit','info','post_only','display_qty','trigger_type','emulation_trigger','exec_algorithm_id','exec_algorithm_params'}
+        unsupported = kwargs.keys() - self._order_control_keys
         if unsupported:
             raise ValueError(f'unsupported live order controls: {sorted(unsupported)}')
         info = dict(kwargs.pop('info', {}))

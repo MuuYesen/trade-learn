@@ -52,9 +52,10 @@ def fresh_broker(broker):
 
     from tradelearn.backtest.broker import RustBroker
 
-    if type(broker) is not RustBroker:
+    # RustBroker and its facade subclass for engine.Cerebro; foreign broker objects are rejected.
+    if not isinstance(broker, RustBroker):
         raise TypeError("historical search requires the historical RustBroker")
-    clone = RustBroker(
+    clone = type(broker)(
         cash=broker._cash,
         commission=broker.commission_ratio,
         mult=broker._mult,
