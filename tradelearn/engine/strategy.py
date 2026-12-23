@@ -222,7 +222,12 @@ class Strategy(_BaseStrategy, LineRoot):
         if not transmit:
             controls["transmit"] = transmit
         _require_order_prices(exectype, controls)
-        extra = {key: controls.pop(key) for key in tuple(controls) if key not in _ORDER_CONTROL_KEYS}
+        broker_controls = getattr(self.broker, "_order_control_keys", ())
+        extra = {
+            key: controls.pop(key)
+            for key in tuple(controls)
+            if key not in _ORDER_CONTROL_KEYS and key not in broker_controls
+        }
         if extra:
             # Backtrader keeps unknown buy/sell keywords on ``order.info``.
             controls["info"] = {**extra, **dict(controls.get("info") or {})}
