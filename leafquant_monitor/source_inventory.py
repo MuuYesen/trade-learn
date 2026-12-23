@@ -8,9 +8,16 @@ TRANSPORT_MODULES = ('__init__.py', 'codec.py', 'sqs_transport.py', 'source_file
 LOG_MODULES = ('__init__.py', 'decode.py', 'declared.py', 'render.py', 'timing.py', 'format.json')
 
 
+# The adapter descriptors (schema, reader and the official descriptors) are read by ``source_file_contract``.
+ADAPTER_MODULES = ('__init__.py', 'descriptor.schema.json')
+
+
 def transport_sources():
     root = Path(__file__).resolve().parent
     result = {'leafquant_monitor/' + name: root / name for name in TRANSPORT_MODULES}
+    result.update({'leafquant_monitor/adapters/' + name: root / 'adapters' / name for name in ADAPTER_MODULES})
+    result.update({'leafquant_monitor/adapters/official/' + path.name: path
+                   for path in sorted((root / 'adapters' / 'official').glob('*.json'))})
     result.update({'leafquant_monitor/log/' + name: root / 'log' / name for name in LOG_MODULES})
     if any(path.is_symlink() or not path.is_file() for path in result.values()):
         raise ValueError('regular public transport source closure required')
