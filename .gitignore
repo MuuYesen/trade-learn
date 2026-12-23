@@ -201,7 +201,7 @@ design/
 benchmarks/output/
 zoo/
 
-# Local production workflow captures and QMT-only diagnostic fixtures.
+# Local production workflow captures and one-off diagnostic fixtures.
 /ops/n8n/*.applied.json
 /ops/n8n/*.dry-run.json
 /ops/n8n/*.before.json

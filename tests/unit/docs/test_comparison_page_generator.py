@@ -26,7 +26,7 @@ def test_render_comparison_page_states_tradelearn_positioning() -> None:
     assert "传统策略与 ML 策略共用 API" in rendered
     assert "tradelearn.engine" in rendered
     assert "Rust 事件型撮合核" in rendered
-    assert "QMT" in rendered
+    assert "实盘对接进入 1.1" in rendered
 
 
 def test_write_comparison_page_creates_expected_markdown(tmp_path) -> None:

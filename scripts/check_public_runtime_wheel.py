@@ -16,7 +16,11 @@ pinned = json.loads(
 )
 assert pinned["nautilus_version"] == "2.0.0rc7"
 assert len(pinned["adapters"]) == 19
-assert not any(row["package"] == "ctrader" for row in pinned["adapters"])
+store_adapters = {
+    row["id"] for row in json.loads((Path(__file__).resolve().parents[1] / "examples/live/examples.json").read_text())
+    if "tl-store" in row["extras"]
+}
+assert not any(row["package"] in store_adapters for row in pinned["adapters"])  # tl-store adapters are not official ones
 
 distribution = metadata.distribution("trade-learn")
 license_files = [
