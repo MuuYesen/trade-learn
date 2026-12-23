@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +14,7 @@ def test_manifest_is_current_and_versions_come_from_the_tree():
     import tomllib
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert manifest["trade_learn"] == project["version"] and manifest["release_state"] == "candidate"
-    assert {e["id"] for e in manifest["examples"]} == {"ctrader", "mt5", "ibkr"}
+    assert {e["id"] for e in manifest["examples"]} == {e["id"] for e in json.loads((ROOT / "examples/live/examples.json").read_text())}
     assert all(project["version"] in e["install"][0] for e in manifest["examples"])
 
 

@@ -9,7 +9,7 @@ from leafquant_monitor.log.writer import LogWriter
 
 
 def _writer(lines):
-    return LogWriter("run-1", dict(source="MT5", strategy_id="s", account_id="a", trade_learn="0.5.3",
+    return LogWriter("run-1", dict(source="TESTSRC", strategy_id="s", account_id="a", trade_learn="0.5.3",
                                    nautilus="2.0.0rc7", clock_domain="POSIX_MONOTONIC"),
                      lambda line: lines.append(line) or True)
 

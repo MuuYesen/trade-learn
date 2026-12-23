@@ -46,7 +46,7 @@ def test_a_full_local_directory_rolls_instead_of_stopping_the_strategy(tmp_path,
     segments.mkdir()
     for n in range(6):
         _segment(segments, f"r0-{n:020d}", 4000, age=600 - n)
-    settings = MonitorSettings("MT5", "s", "a", str(tmp_path), max_disk_bytes=25_000)
+    settings = MonitorSettings("TESTSRC", "s", "a", str(tmp_path), max_disk_bytes=25_000)
     logger = TradeLogger(settings, recorder=Recorder())
     before = usage(segments)
     with caplog.at_level(logging.WARNING):
@@ -73,7 +73,7 @@ def test_with_a_sender_nothing_unconfirmed_is_deleted_only_warned(tmp_path, capl
     segments.mkdir()
     for n in range(6):
         _segment(segments, f"r0-{n:020d}", 4000, age=600 - n)
-    settings = MonitorSettings("MT5", "s", "a", str(tmp_path), max_disk_bytes=25_000)
+    settings = MonitorSettings("TESTSRC", "s", "a", str(tmp_path), max_disk_bytes=25_000)
     logger = TradeLogger(settings, recorder=Recorder())
     logger.sender = object()  # a configured sender: its receipts decide deletion
     before = usage(segments)

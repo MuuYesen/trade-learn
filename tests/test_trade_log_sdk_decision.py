@@ -23,14 +23,14 @@ def request(strategy, order, anchor='clock'):
 class DecisionTests(unittest.TestCase):
  def make(self, cls=TradeLogStrategy):
   d=TemporaryDirectory();self.addCleanup(d.cleanup);make_private_test_directory(d.name);r=Recorder()
-  s=cls(StrategyConfig(strategy_id=StrategyId('strategy-001')),monitor=MonitorSettings('CTRADER','strategy-001','CTRADER-1',d.name,account_source='framework'),recorder=r)
+  s=cls(StrategyConfig(strategy_id=StrategyId('strategy-001')),monitor=MonitorSettings('TESTSRC','strategy-001','TESTSRC-1',d.name,account_source='framework'),recorder=r)
   self.clock=1000
   def mono():self.clock+=10;return self.clock
   s._event_monotonic_ns=mono;s._wall_ns=lambda:1793330000000000000+self.clock
   return s,r
- def quote(self,instrument='BTCUSD.CTRADER'):
+ def quote(self,instrument='BTCUSD.TESTVENUE'):
   return NS(instrument_id=instrument,bid_price='100',ask_price='101',ts_event=123,ts_init=124)
- def order(self,cid='cid',instrument='BTCUSD.CTRADER'):
+ def order(self,cid='cid',instrument='BTCUSD.TESTVENUE'):
   return NS(client_order_id=cid,instrument_id=instrument,side='BUY',quantity='0.01',price=None)
  def requests(self,r):return [v for v in r.records if v['kind']=='order_intent']
  def intent(self,s,order,anchor=None):
@@ -52,7 +52,7 @@ class DecisionTests(unittest.TestCase):
  def test_no_latest_quote_fallback_and_instrument_mismatch(self):
   s,r=self.make();s.on_quote(self.quote());request(s,self.order())
   self.assertIsNone(self.requests(r)[0]['p'].get('causal_market'))
-  order=self.order(instrument='OTHER.CTRADER')
+  order=self.order(instrument='OTHER.TESTVENUE')
   class User(TradeLogStrategy):
    def on_strategy_quote(self,q):request(self,order)
   s,r=self.make(User);s.on_quote(self.quote())

@@ -1,9 +1,9 @@
 """Conformance checks of a recorded run against the trading log format (the release gate of every adapter combination).
 
 ``check(lines, expect=...)`` returns a list of failures (empty = conforming). Run it on the local segment files of a real
-node run (TL + official IB / TL + tl-store MT5 / TL + tl-store cTrader)::
+node run (any installed adapter: official or tl-store)::
 
-    python -m leafquant_monitor.log.conformance <files or dirs> --source MT5 --require-fill-detail
+    python -m leafquant_monitor.log.conformance <files or dirs> --source <SOURCE> --require-fill-detail
 """
 from __future__ import annotations
 

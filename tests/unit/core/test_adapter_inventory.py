@@ -37,7 +37,7 @@ def test_private_or_unknown_adapter_is_not_advertised_as_official():
     dist = SimpleNamespace(
         version="2.0.0rc7",
         files=[
-            "nautilus_trader/adapters/ctrader/__init__.py",
+            "nautilus_trader/adapters/privatevenue/__init__.py",
         ],
     )
     with pytest.raises(ValueError, match="pinned official inventory"):

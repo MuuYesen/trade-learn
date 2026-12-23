@@ -29,8 +29,8 @@ class _Recorder:
 
 def _logger(tmp_path, **identity):
     make_private_test_directory(tmp_path)
-    settings = MonitorSettings("CTRADER", "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
-                               framework_account_id="CTRADER-123")
+    settings = MonitorSettings("TESTSRC", "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
+                               framework_account_id="TESTSRC-123")
     settings = replace(settings, **identity) if identity else settings
     recorder = _Recorder()
     return TradeLogger(settings, recorder=recorder), recorder
@@ -82,13 +82,13 @@ def test_replaying_an_old_event_after_a_revision_is_not_a_new_correction(tmp_pat
 
 def test_a_reused_trade_id_on_another_instrument_is_an_independent_execution(tmp_path):
     logger, recorder = _logger(tmp_path)
-    btc = order_filled("btc-order", "same-native-id", instrument="BTCUSD.CTRADER", px="100", venue_order_id="V1")
-    eth = order_filled("eth-order", "same-native-id", instrument="ETHUSD.CTRADER", px="200", venue_order_id="V2")
+    btc = order_filled("btc-order", "same-native-id", instrument="BTCUSD.TESTVENUE", px="100", venue_order_id="V1")
+    eth = order_filled("eth-order", "same-native-id", instrument="ETHUSD.TESTVENUE", px="200", venue_order_id="V2")
     logger.record_event("order_filled", btc)
     logger.record_event("order_filled", eth)
     first, second = (r.payload for r in _records(recorder, "order_filled"))
     assert first.get("revision", 0) == second.get("revision", 0) == 0
-    logger.record_event("order_filled", order_filled("btc-order", "same-native-id", instrument="BTCUSD.CTRADER",
+    logger.record_event("order_filled", order_filled("btc-order", "same-native-id", instrument="BTCUSD.TESTVENUE",
                                                      px="101", venue_order_id="V1"))
     assert _records(recorder, "order_filled")[-1].payload["correction_of"] == str(btc.event_id)
     logger.record_event("order_filled", eth)
@@ -111,12 +111,12 @@ def test_explicit_actor_mapping_keeps_the_business_identity_and_the_raw_actor(tm
 
 def test_without_an_explicit_mapping_the_event_actor_must_equal_the_business_identity(tmp_path):
     make_private_test_directory(tmp_path)
-    settings = MonitorSettings("CTRADER", "ic-test", "CTRADER-123", str(tmp_path))
+    settings = MonitorSettings("TESTSRC", "ic-test", "TESTSRC-123", str(tmp_path))
     logger = TradeLogger(settings, recorder=_Recorder())
     with pytest.raises(ValueError, match="identity"):
         logger.record_event("order_accepted", order_accepted("C1", strategy="Other-001"))
     with pytest.raises(ValueError):
-        MonitorSettings("CTRADER", "ic-test", "123", str(tmp_path), framework_strategy_id="  actor")
+        MonitorSettings("TESTSRC", "ic-test", "123", str(tmp_path), framework_strategy_id="  actor")
     logger.close()
 
 
@@ -124,13 +124,13 @@ def test_the_account_binding_is_checked_and_an_extra_cannot_rewrite_the_validate
     logger, recorder = _logger(tmp_path)
     logger.record_event("order_accepted", order_accepted("C1"))
     with pytest.raises(ValueError, match="identity"):
-        logger.record_event("order_accepted", order_accepted("C2", account="CTRADER-999"))
+        logger.record_event("order_accepted", order_accepted("C2", account="TESTSRC-999"))
     with pytest.raises(ValueError, match="identity"):
         logger.record_event("order_accepted", order_accepted("C3"), extra={"strategy_id": "Other-001"})
     with pytest.raises(ValueError, match="identity"):
-        logger.record_event("order_accepted", order_accepted("C4"), extra={"framework_account_id": "CTRADER-999"})
+        logger.record_event("order_accepted", order_accepted("C4"), extra={"framework_account_id": "TESTSRC-999"})
     with pytest.raises(ValueError):
-        MonitorSettings("CTRADER", "ic-test", "123", str(tmp_path), framework_account_id=" bad")
+        MonitorSettings("TESTSRC", "ic-test", "123", str(tmp_path), framework_account_id=" bad")
     logger.close()
 
 

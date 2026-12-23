@@ -36,7 +36,7 @@ class Recorder:
 
 
 def settings(tmp_path):
-    return MonitorSettings('CTRADER','business-001','123456',str(tmp_path),account_source='framework',sender_config='/state/sender.json',receipt_origin='https://receipts.example.org',archive_binding_id='internal-test')
+    return MonitorSettings('TESTSRC','business-001','123456',str(tmp_path),account_source='framework',sender_config='/state/sender.json',receipt_origin='https://receipts.example.org',archive_binding_id='internal-test')
 
 def test_injected_sender_provider_is_background_and_logging_does_not_wait(tmp_path,monkeypatch):
     import leafquant_monitor.sender as module

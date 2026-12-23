@@ -92,7 +92,7 @@ def test_events_before_their_intent_are_matched_once_the_intent_arrives():
 
 
 def test_converted_demo_day_produces_delays_for_every_fill_with_an_intent():
-    demo = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo" / "mt5-log.jsonl"
+    from tests.samples import FULL as demo
     decoder, index, fills = Decoder(), TimingIndex(), []
     for line in demo.read_text().splitlines():
         record = decoder.feed(line)

@@ -30,8 +30,8 @@ class _Recorder:
 
 
 def _settings(state_dir):
-    return MonitorSettings("CTRADER", "ic-test", "123", str(state_dir), framework_strategy_id="IC-001",
-                           framework_account_id="CTRADER-123")
+    return MonitorSettings("TESTSRC", "ic-test", "123", str(state_dir), framework_strategy_id="IC-001",
+                           framework_account_id="TESTSRC-123")
 
 
 def _fills(recorder):

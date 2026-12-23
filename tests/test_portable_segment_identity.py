@@ -68,7 +68,7 @@ def test_source_file_sender_migrates_legacy_device_and_survives_st_dev_change(
     db_path = tmp_path / 'outbox.sqlite'
     q = Queue()
     sender = SourceFileSender(
-        db_path, q, 'https://test.fifo', 'IBKR', 'strategy', 'account',
+        db_path, q, 'https://test.fifo', 'TESTSRC', 'strategy', 'account',
         'public-jsonl-v1', archive_binding_id='internal-test',
     )
     sender.close()
@@ -133,7 +133,7 @@ def test_source_file_sender_migrates_legacy_device_and_survives_st_dev_change(
     monkeypatch.setattr(pub_mod.os, 'stat', lambda p, *a, **kw: shifted_stat(orig_os_stat(p, *a, **kw)) if kw.get('dir_fd') is not None else orig_os_stat(p, *a, **kw))
 
     migrated = SourceFileSender(
-        db_path, q, 'https://test.fifo', 'IBKR', 'strategy', 'account',
+        db_path, q, 'https://test.fifo', 'TESTSRC', 'strategy', 'account',
         'public-jsonl-v1', archive_binding_id='internal-test',
     )
     try:

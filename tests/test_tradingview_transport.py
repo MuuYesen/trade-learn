@@ -337,7 +337,7 @@ def test_research_bars_adjustment_metadata_matches_transport_request(monkeypatch
     ({'exchange':'ICE','prefix':'FX_IDC','source_id':'IGNORED','symbol':'CHFTRY'}, 'FX_IDC:CHFTRY'),
     ({'exchange':'FXCM','prefix':'FX','symbol':'EURUSD'}, 'FX:EURUSD'),
     ({'exchange':'Capital.com','source_id':'CAPITALCOM','symbol':'CHFTRY'}, 'CAPITALCOM:CHFTRY'),
-    ({'exchange':'Interactive Brokers','source2':{'id':'IBKR'},'symbol':'CHFTRY'}, 'IBKR:CHFTRY'),
+    ({'exchange':'Some Broker','source2':{'id':'SOMEBROKER'},'symbol':'CHFTRY'}, 'SOMEBROKER:CHFTRY'),
     ({'exchange':'NASDAQ Global','symbol':'AAPL'}, 'NASDAQ:AAPL'),
 ])
 def test_search_preserves_resolvable_source_identity(monkeypatch,row,expected):

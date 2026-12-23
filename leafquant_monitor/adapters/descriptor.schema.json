@@ -36,7 +36,7 @@
     "name": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]*$",
-      "description": "registry key; equals the tl-store entry-point name, or the official alias (ibkr, bybit)"
+      "description": "registry key; equals the tl-store entry-point name, or the official alias"
     },
     "venue": {
       "type": "string",
@@ -81,11 +81,11 @@
       "properties": {
         "account_id_template": {
           "type": "string",
-          "description": "Nautilus AccountId, e.g. MT5-{login}"
+          "description": "Nautilus AccountId template, e.g. VENUE-{login}"
         },
         "identity_template": {
           "type": "string",
-          "description": "stable account identity string, e.g. MT5:{environment}:{server}:{login}"
+          "description": "stable account identity string, e.g. VENUE:{environment}:{server}:{login}"
         },
         "fields": {
           "type": "array",

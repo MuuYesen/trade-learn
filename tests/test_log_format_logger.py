@@ -32,15 +32,15 @@ class Recorder:
 def _logger(tmp_path):
     make_private_test_directory(tmp_path)
     recorder = Recorder()
-    settings = MonitorSettings("CTRADER", "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
-                               framework_account_id="CTRADER-123")
+    settings = MonitorSettings("TESTSRC", "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
+                               framework_account_id="TESTSRC-123")
     return TradeLogger(settings, recorder=recorder), recorder
 
 
 def _account_state(equity="1000.00", ts=1_797_000_000_000_000_000):
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str(f"{equity} USD"), Money.from_str("0.00 USD"), Money.from_str(f"{equity} USD"))
-    return AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd)
+    return AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd)
 
 
 def _cache(state):
@@ -54,7 +54,7 @@ def test_every_written_line_decodes_run_start_first_and_orders_carry_the_officia
     decoder = Decoder()
     records = [decoder.feed(line) for line in recorder.lines]
     assert [r.kind for r in records] == ["run_start", "order_filled"]
-    assert records[0].payload["source"] == "CTRADER" and records[0].payload["framework_account_id"] == "CTRADER-123"
+    assert records[0].payload["source"] == "TESTSRC" and records[0].payload["framework_account_id"] == "TESTSRC-123"
     fill = records[1]
     assert fill.payload["type"] == "OrderFilled" and fill.payload["trade_id"] == "T1" and fill.payload["last_px"] == "100.25"
     assert fill.mono is not None and fill.identity["strategy_id"] == "ic-test"
@@ -86,10 +86,10 @@ def test_fact_kinds_without_a_mapping_are_refused_not_dropped(tmp_path):
 
 def test_order_intent_precedes_events_and_carries_reference_and_clocks(tmp_path):
     logger, recorder = _logger(tmp_path)
-    logger.bind_order("C1", "trace1", reference=dict(instrument_id="BTCUSD.CTRADER", side="BUY", price="100.25",
+    logger.bind_order("C1", "trace1", reference=dict(instrument_id="BTCUSD.TESTVENUE", side="BUY", price="100.25",
         price_currency="USD", quantity_unit="BTC", source_ts_ns=1_797_000_000_000_000_000,
         source_reference="strategy_consumed_quote_at_submit"))
-    request = dict(client_order_id="C1", instrument_id="BTCUSD.CTRADER", side="BUY", quantity="0.01",
+    request = dict(client_order_id="C1", instrument_id="BTCUSD.TESTVENUE", side="BUY", quantity="0.01",
                    submit_mono_ns=500, submit_utc_ns=1_797_000_000_100_000_000)
     logger.log_order_intent(request, dispatch=dict(nautilus_api_entry_mono_ns=520,
                             nautilus_api_entry_utc_ns=1_797_000_000_100_000_100),
@@ -112,11 +112,11 @@ def test_startup_flatten_is_a_lifecycle_phase_and_its_orders_are_traceable(tmp_p
     """restart -> startup flatten -> the closing fill is traceable through the standard order flow."""
     logger, recorder = _logger(tmp_path)
     logger.log_lifecycle("startup_flatten", state="engaged", reason="inherited position")
-    logger.log_order_intent(dict(client_order_id="FLAT-1", instrument_id="BTCUSD.CTRADER", side="SELL", quantity="0.01",
+    logger.log_order_intent(dict(client_order_id="FLAT-1", instrument_id="BTCUSD.TESTVENUE", side="SELL", quantity="0.01",
                                  submit_mono_ns=10, submit_utc_ns=1_797_000_000_000_000_000),
                             dispatch=dict(nautilus_api_entry_mono_ns=12, nautilus_api_entry_utc_ns=1_797_000_000_000_000_100))
     logger.record_event("order_filled", order_filled("FLAT-1", "T-FLAT"))
-    logger.log_fill_detail(trade_id="T-FLAT", client_order_id="FLAT-1", instrument_id="BTCUSD.CTRADER",
+    logger.log_fill_detail(trade_id="T-FLAT", client_order_id="FLAT-1", instrument_id="BTCUSD.TESTVENUE",
                            realized=dict(status="complete", position_effect="CLOSE", amount="-0.19", ccy="USD"))
     logger.log_lifecycle("startup_flatten", state="released")
     decoder = Decoder()
@@ -158,7 +158,7 @@ def test_unrealized_and_cash_balance_come_from_the_cache_marks_and_are_absent_wi
         tmp_path = tmp_path / "again"
 
 
-def _position(instrument="BTCUSD.CTRADER", qty="0.01"):
+def _position(instrument="BTCUSD.TESTVENUE", qty="0.01"):
     from nautilus_trader.model import InstrumentId, PositionId, PositionSide, Quantity
     return NS(instrument_id=InstrumentId.from_str(instrument), side=PositionSide.LONG, quantity=Quantity.from_str(qty),
               ts_last=1_797_000_000_000_000_000, id=PositionId("P1"), avg_px_open=47000.0)
@@ -183,7 +183,7 @@ def test_without_adapter_facts_exposure_is_valued_at_the_open_price_from_the_cac
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert snap.ext["gross_exposure"]["method"] == "open_price" and "basis" not in snap.ext["gross_exposure"]
     assert snap.ext["gross_exposure"]["value"].startswith("470")  # 0.01 x 47000, no mark needed
-    assert snap.ext["positions"]["BTCUSD.CTRADER"]["valuation"]["method"] == "open_price"
+    assert snap.ext["positions"]["BTCUSD.TESTVENUE"]["valuation"]["method"] == "open_price"
     logger.close()
 
 
@@ -200,10 +200,10 @@ def test_a_position_without_an_open_price_leaves_the_valuation_out_not_guessed(t
 def test_an_empty_account_state_is_never_written_and_market_health_may_lack_session_flags(tmp_path):
     logger, recorder = _logger(tmp_path)
     usd = __import__("nautilus_trader.model", fromlist=["Currency"]).Currency.from_str("USD")
-    empty = AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [], [], True, UUID4(), 1_797_000_000_000_000_000,
+    empty = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [], [], True, UUID4(), 1_797_000_000_000_000_000,
                          1_797_000_000_000_000_000, usd)
     assert logger.sample_account(_cache(empty), observed_ts_ns=1_797_000_100_000_000_000) is None
-    logger.record("market_health", {"instrument_id": "BTCUSD.CTRADER", "session_active": None,
+    logger.record("market_health", {"instrument_id": "BTCUSD.TESTVENUE", "session_active": None,
                                     "subscription_expected": None, "last_callback_ts_ns": None})
     decoder = Decoder()
     kinds = [decoder.feed(line).kind for line in recorder.lines]
@@ -254,11 +254,11 @@ def test_rebalance_batch_records_decode_render_and_terminals_need_outcome(tmp_pa
 def test_the_adapter_private_info_of_the_account_state_is_never_logged(tmp_path):
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str("1000.00 USD"), Money.from_str("0.00 USD"), Money.from_str("1000.00 USD"))
-    state = AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(),
+    state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(),
                          1_797_000_000_000_000_000, 1_797_000_000_000_000_000, usd,
-                         {"ctrader_funds": {"raw": {"balance": "1"}}, "ctrader_raw_snapshot": {"x": 1}})
+                         {"vendor_funds": {"raw": {"balance": "1"}}, "vendor_raw_snapshot": {"x": 1}})
     logger, recorder = _logger(tmp_path)
     assert logger.sample_account(_cache(state), observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
-    assert "info" not in snap.payload["state"] and "ctrader" not in json.dumps(snap.payload)
+    assert "info" not in snap.payload["state"] and "vendor_" not in json.dumps(snap.payload)
     logger.close()

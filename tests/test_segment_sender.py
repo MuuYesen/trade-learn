@@ -21,11 +21,11 @@ class Queue:
         if self.offline:raise OSError('offline')
         self.messages.append(Envelope.from_json(kw['MessageBody']))
 
-def settings(path):return MonitorSettings('BYBIT','strategy','account',str(path),receipt_origin='https://receipts.example.org',archive_binding_id='internal-test')
+def settings(path):return MonitorSettings('TESTSRC','strategy','account',str(path),receipt_origin='https://receipts.example.org',archive_binding_id='internal-test')
 def source(path):
     folder=path/'segments';folder.mkdir()
     p=folder/('a'*32+'-00000000000000000000.log')
-    p.write_bytes(b'{"source":"BYBIT","strategy_id":"strategy","account_id":"account","kind":"heartbeat","fields":{}}\n')
+    p.write_bytes(b'{"source":"TESTSRC","strategy_id":"strategy","account_id":"account","kind":"heartbeat","fields":{}}\n')
     p.with_suffix('.native-time.json').write_text(json.dumps(dict(schema_version=1,start_ts_ns=1760000000000000000,end_ts_ns=None,source_schema='native-log-file.v1')));p.with_suffix('.native-time.json').chmod(0o600)
     return p
 class Receipts:

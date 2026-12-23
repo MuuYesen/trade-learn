@@ -146,11 +146,11 @@ def test_store_run_declares_identity_calendar_benchmark_and_serves_account_clock
             native = None
 
     monkeypatch.setattr(value, "_build_node", ReplayNode)
-    engine.run(monitor={"source": "IBKR", "strategy_id": "ibkr-sheet", "account_id": "DU1",
+    engine.run(monitor={"source": "TESTSRC", "strategy_id": "sheet-strategy", "account_id": "DU1",
                         "calendar": "XNYS", "benchmark": "SPY.ARCA"})
     now, fresh_enough, too_old, owned, everyone = api[0]
     assert now > 0 and fresh_enough is True and too_old is False and owned == [] and everyone == []
-    assert declared[0] == ("IBKR", "ibkr-sheet", "XNYS", "SPY.ARCA")
+    assert declared[0] == ("TESTSRC", "sheet-strategy", "XNYS", "SPY.ARCA")
     assert seen and seen[0][0]["ts_init"] > 0 and seen[0][1]["bid"] == 999.5 and seen[0][1]["mid"] == 1000.0
     assert seen[0][2] == 1000000.0
 
