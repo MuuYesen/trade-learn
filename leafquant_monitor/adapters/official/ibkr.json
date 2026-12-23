@@ -31,10 +31,16 @@
     ]
   },
   "credential_schema": [],
+  "derivatives_risk": {
+    "isolated_margin": false,
+    "leverage": false,
+    "liquidation_price": false
+  },
   "distribution": {
     "kind": "official",
     "package": "nautilus_trader.adapters.interactive_brokers"
   },
+  "fee_liquidity_split": false,
   "fill_position_inference": "standard_events",
   "flat_check": {
     "kind": "positions_zero"
@@ -42,11 +48,22 @@
   "funds_shape": {
     "cash_balance": true,
     "margin_account": true,
-    "unrealized_pnl": true
+    "unrealized_pnl": false
   },
   "has_deal_history": false,
+  "margin_breakdown": {
+    "initial": false,
+    "maintenance": false,
+    "order": false,
+    "position": false
+  },
   "name": "ibkr",
   "native_timing_log": false,
+  "position_valuation": {
+    "mark_price": true,
+    "notional": true,
+    "unrealized_pnl": true
+  },
   "preserved_history": {
     "days": null,
     "mode": "none"
@@ -54,6 +71,21 @@
   "quantity_unit": {
     "kind": "shares",
     "note": "stocks/ETFs in shares; futures/options in contracts"
+  },
+  "review_capabilities": {
+    "boundary_valuation": false,
+    "detail_views": false,
+    "equity_returns": true,
+    "long_only_targets": false,
+    "native_account_prefix": null,
+    "native_deals": false,
+    "own_business_days": null,
+    "review_settings": {
+      "clock_domain": null,
+      "contract": {},
+      "profile": null,
+      "source_stream": null
+    }
   },
   "run_state_policy": {
     "calendar": null,

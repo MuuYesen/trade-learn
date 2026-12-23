@@ -41,10 +41,16 @@
       "secret": true
     }
   ],
+  "derivatives_risk": {
+    "isolated_margin": true,
+    "leverage": true,
+    "liquidation_price": true
+  },
   "distribution": {
     "kind": "official",
     "package": "nautilus_trader.adapters.bybit"
   },
+  "fee_liquidity_split": true,
   "fill_position_inference": "standard_events",
   "flat_check": {
     "kind": "positions_zero"
@@ -55,8 +61,19 @@
     "unrealized_pnl": true
   },
   "has_deal_history": false,
+  "margin_breakdown": {
+    "initial": true,
+    "maintenance": true,
+    "order": true,
+    "position": true
+  },
   "name": "bybit",
   "native_timing_log": false,
+  "position_valuation": {
+    "mark_price": true,
+    "notional": true,
+    "unrealized_pnl": true
+  },
   "preserved_history": {
     "days": null,
     "mode": "none"
@@ -64,6 +81,21 @@
   "quantity_unit": {
     "kind": "base_currency",
     "note": ""
+  },
+  "review_capabilities": {
+    "boundary_valuation": false,
+    "detail_views": false,
+    "equity_returns": true,
+    "long_only_targets": false,
+    "native_account_prefix": null,
+    "native_deals": false,
+    "own_business_days": null,
+    "review_settings": {
+      "clock_domain": null,
+      "contract": {},
+      "profile": null,
+      "source_stream": null
+    }
   },
   "run_state_policy": {
     "calendar": null,

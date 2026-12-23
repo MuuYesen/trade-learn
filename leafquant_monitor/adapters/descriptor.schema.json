@@ -3,71 +3,494 @@
   "title": "Adapter descriptor (the single definition of what a broker adapter is, for everything above the adapter)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "name", "venue", "source", "distribution", "account_identity", "credential_schema",
-               "quantity_unit", "bar_price", "calendar", "run_state_policy", "valuation_policy", "funds_shape",
-               "fill_position_inference", "has_deal_history", "native_timing_log", "collector", "flat_check",
-               "preserved_history"],
+  "required": [
+    "schema_version",
+    "name",
+    "venue",
+    "source",
+    "distribution",
+    "account_identity",
+    "credential_schema",
+    "quantity_unit",
+    "bar_price",
+    "calendar",
+    "run_state_policy",
+    "valuation_policy",
+    "funds_shape",
+    "fill_position_inference",
+    "has_deal_history",
+    "native_timing_log",
+    "collector",
+    "flat_check",
+    "preserved_history",
+    "position_valuation",
+    "derivatives_risk",
+    "margin_breakdown",
+    "fee_liquidity_split",
+    "review_capabilities"
+  ],
   "properties": {
-    "schema_version": {"const": 1},
-    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$", "description": "registry key; equals the tl-store entry-point name, or the official alias (ibkr, bybit)"},
-    "venue": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$", "description": "Nautilus Venue code; instrument ids are <symbol>.<venue>"},
-    "source": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$", "description": "run_start.source / Sentinel source value"},
-    "distribution": {
-      "type": "object", "additionalProperties": false, "required": ["kind", "package"],
-      "properties": {"kind": {"enum": ["tl_store", "official"]}, "package": {"type": "string", "minLength": 1}}
+    "schema_version": {
+      "const": 1
     },
-    "account_identity": {
-      "type": "object", "additionalProperties": false, "required": ["account_id_template", "identity_template", "fields"],
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "description": "registry key; equals the tl-store entry-point name, or the official alias (ibkr, bybit)"
+    },
+    "venue": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "description": "Nautilus Venue code; instrument ids are <symbol>.<venue>"
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "description": "run_start.source / Sentinel source value"
+    },
+    "distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "package"
+      ],
       "properties": {
-        "account_id_template": {"type": "string", "description": "Nautilus AccountId, e.g. MT5-{login}"},
-        "identity_template": {"type": "string", "description": "stable account identity string, e.g. MT5:{environment}:{server}:{login}"},
-        "fields": {"type": "array", "items": {
-          "type": "object", "additionalProperties": false, "required": ["name", "type"],
-          "properties": {"name": {"type": "string"}, "type": {"enum": ["int", "str", "enum"]},
-                         "values": {"type": "array", "items": {"type": "string"}}}}}
+        "kind": {
+          "enum": [
+            "tl_store",
+            "official"
+          ]
+        },
+        "package": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
-    "credential_schema": {"type": "array", "items": {
-      "type": "object", "additionalProperties": false, "required": ["key", "secret", "required"],
-      "properties": {"key": {"type": "string"}, "secret": {"type": "boolean"}, "required": {"type": "boolean"}}}},
-    "quantity_unit": {
-      "type": "object", "additionalProperties": false, "required": ["kind"],
-      "properties": {"kind": {"enum": ["lots", "units", "shares", "contracts", "base_currency"]}, "note": {"type": "string"}}
+    "account_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id_template",
+        "identity_template",
+        "fields"
+      ],
+      "properties": {
+        "account_id_template": {
+          "type": "string",
+          "description": "Nautilus AccountId, e.g. MT5-{login}"
+        },
+        "identity_template": {
+          "type": "string",
+          "description": "stable account identity string, e.g. MT5:{environment}:{server}:{login}"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "type"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "int",
+                  "str",
+                  "enum"
+                ]
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "bar_price": {"enum": ["BID", "ASK", "MID", "LAST"]},
+    "credential_schema": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "secret",
+          "required"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "quantity_unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "lots",
+            "units",
+            "shares",
+            "contracts",
+            "base_currency"
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "bar_price": {
+      "enum": [
+        "BID",
+        "ASK",
+        "MID",
+        "LAST"
+      ]
+    },
     "calendar": {
-      "type": "object", "additionalProperties": false, "required": ["type"],
-      "properties": {"type": {"enum": ["24x7", "exchange"]}, "id": {"type": ["string", "null"], "description": "exchange_calendars id when type=exchange"}}
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "24x7",
+            "exchange"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "exchange_calendars id when type=exchange"
+        }
+      }
     },
     "run_state_policy": {
-      "type": "object", "additionalProperties": false, "required": ["mode", "timeout_s", "grace_s"],
-      "properties": {"mode": {"enum": ["always", "calendar", "manual"]}, "calendar": {"type": ["string", "null"]},
-                     "timeout_s": {"type": "integer", "minimum": 0}, "grace_s": {"type": "integer", "minimum": 0}}
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "timeout_s",
+        "grace_s"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "always",
+            "calendar",
+            "manual"
+          ]
+        },
+        "calendar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "grace_s": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     },
     "valuation_policy": {
-      "type": "object", "additionalProperties": false, "required": ["method"],
-      "properties": {"method": {"enum": ["open_price"]}}
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method"
+      ],
+      "properties": {
+        "method": {
+          "enum": [
+            "open_price"
+          ]
+        }
+      }
     },
     "funds_shape": {
-      "type": "object", "additionalProperties": false, "required": ["margin_account", "cash_balance", "unrealized_pnl"],
-      "properties": {"margin_account": {"type": "boolean"}, "cash_balance": {"type": "boolean", "description": "ext.account.balance derivable (needs marks)"},
-                     "unrealized_pnl": {"type": "boolean"}}
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "margin_account",
+        "cash_balance",
+        "unrealized_pnl"
+      ],
+      "properties": {
+        "margin_account": {
+          "type": "boolean"
+        },
+        "cash_balance": {
+          "type": "boolean",
+          "description": "ext.account.balance derivable (needs marks)"
+        },
+        "unrealized_pnl": {
+          "type": "boolean"
+        }
+      }
     },
-    "fill_position_inference": {"enum": ["standard_events", "deal_history", "none"]},
-    "has_deal_history": {"type": "boolean", "description": "the adapter can fetch broker deal history for reconciliation"},
-    "native_timing_log": {"type": "boolean"},
+    "fill_position_inference": {
+      "enum": [
+        "standard_events",
+        "deal_history",
+        "none"
+      ]
+    },
+    "has_deal_history": {
+      "type": "boolean",
+      "description": "the adapter can fetch broker deal history for reconciliation"
+    },
+    "native_timing_log": {
+      "type": "boolean"
+    },
     "collector": {
-      "type": "object", "additionalProperties": false, "required": ["roles", "market_ipc", "account_ipc"],
-      "properties": {"roles": {"type": "array", "items": {"enum": ["strategy", "collector", "gateway"]}},
-                     "market_ipc": {"enum": ["none", "unix_socket", "tcp"]}, "account_ipc": {"enum": ["none", "unix_socket", "tcp"]}}
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "roles",
+        "market_ipc",
+        "account_ipc"
+      ],
+      "properties": {
+        "roles": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "strategy",
+              "collector",
+              "gateway"
+            ]
+          }
+        },
+        "market_ipc": {
+          "enum": [
+            "none",
+            "unix_socket",
+            "tcp"
+          ]
+        },
+        "account_ipc": {
+          "enum": [
+            "none",
+            "unix_socket",
+            "tcp"
+          ]
+        }
+      }
     },
     "flat_check": {
-      "type": "object", "additionalProperties": false, "required": ["kind"],
-      "properties": {"kind": {"enum": ["positions_zero", "command", "none"]}}
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "positions_zero",
+            "command",
+            "none"
+          ]
+        }
+      }
     },
     "preserved_history": {
-      "type": "object", "additionalProperties": false, "required": ["mode"],
-      "properties": {"mode": {"enum": ["none", "window", "full"]}, "days": {"type": ["integer", "null"], "minimum": 1}}
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "window",
+            "full"
+          ]
+        },
+        "days": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "position_valuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unrealized_pnl",
+        "notional",
+        "mark_price"
+      ],
+      "properties": {
+        "unrealized_pnl": {
+          "type": "boolean"
+        },
+        "notional": {
+          "type": "boolean"
+        },
+        "mark_price": {
+          "type": "boolean"
+        }
+      }
+    },
+    "derivatives_risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "liquidation_price",
+        "leverage",
+        "isolated_margin"
+      ],
+      "properties": {
+        "liquidation_price": {
+          "type": "boolean"
+        },
+        "leverage": {
+          "type": "boolean"
+        },
+        "isolated_margin": {
+          "type": "boolean"
+        }
+      }
+    },
+    "margin_breakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "initial",
+        "order",
+        "position",
+        "maintenance"
+      ],
+      "properties": {
+        "initial": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "boolean"
+        },
+        "position": {
+          "type": "boolean"
+        },
+        "maintenance": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fee_liquidity_split": {
+      "type": "boolean",
+      "description": "maker/taker split of fills is available"
+    },
+    "review_capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "native_deals",
+        "own_business_days",
+        "detail_views",
+        "long_only_targets",
+        "equity_returns",
+        "boundary_valuation",
+        "review_settings",
+        "native_account_prefix"
+      ],
+      "description": "inputs of monitor_core SourceCapabilities; instrument/account specific facts (native_symbol, instrument_id, currency, multiplier, quantity unit such as BTC) are NOT here, they come from the registration/log (run_start.instruments)",
+      "properties": {
+        "native_deals": {
+          "type": "boolean"
+        },
+        "own_business_days": {
+          "enum": [
+            "always",
+            "declared_review_projection",
+            null
+          ]
+        },
+        "detail_views": {
+          "type": "boolean"
+        },
+        "long_only_targets": {
+          "type": "boolean"
+        },
+        "equity_returns": {
+          "type": "boolean"
+        },
+        "boundary_valuation": {
+          "type": "boolean"
+        },
+        "review_settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "clock_domain",
+            "profile",
+            "source_stream",
+            "contract"
+          ],
+          "properties": {
+            "clock_domain": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_stream": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "contract": {
+              "type": "object"
+            }
+          }
+        },
+        "native_account_prefix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "derivable from account_identity.account_id_template; None when the adapter has no native account stream"
+        }
+      }
     }
   }
 }
