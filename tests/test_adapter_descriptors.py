@@ -66,3 +66,14 @@ def test_export_is_deterministic_json(tmp_path):
     data = json.loads(text)
     assert data["schema_version"] == 1 and set(data["adapters"]) >= {"ibkr", "bybit", "qmt"}
     assert adapters.main(["ibkr"]) == 0
+
+
+def test_infra_is_optional_and_checked():
+    descriptor = copy.deepcopy(adapters.describe("ibkr"))
+    adapters.validate(descriptor)  # absent is fine
+    descriptor["infra"] = {"terminal_build_label": "org.example.terminal-build"}
+    adapters.validate(descriptor)
+    for bad in ({"terminal_build_label": ""}, {"unknown": "x"}, {"terminal_build_label": 1}):
+        descriptor["infra"] = bad
+        with pytest.raises(adapters.InvalidDescriptor):
+            adapters.validate(descriptor)

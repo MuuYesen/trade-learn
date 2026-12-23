@@ -491,6 +491,17 @@
           ]
         }
       }
+    },
+    "infra": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "terminal_build_label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "label name of the adapter's own terminal image build (e.g. org.leafquant.mt5-terminal-build); absent when the adapter has no terminal image"
+        }
+      }
     }
   }
 }
