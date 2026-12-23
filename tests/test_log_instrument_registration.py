@@ -58,3 +58,13 @@ def test_the_strategy_registers_the_instrument_of_an_order_before_writing_its_in
     TradeLogStrategy._write_intent(fake, SimpleNamespace(), (1, 2), (3, 4))
     assert [step for step, _ in seen] == ["register", "intent"]
     assert seen[0][1]["multiplier"] == "100"
+
+
+@pytest.mark.parametrize("public_type,base,expected", [
+    ("Equity", None, "shares"), ("FuturesContract", None, "contracts"), ("OptionContract", "USD", "contracts"),
+    ("Cfd", "BTC", "BTC"), ("CurrencyPair", "EUR", "EUR"), ("CryptoPerpetual", "ETH", "ETH"),
+    ("Cfd", None, None), ("Commodity", None, None),
+])
+def test_quantity_unit_comes_from_the_standard_instrument_facts_or_is_absent(public_type, base, expected):
+    from leafquant_monitor.log.declared import quantity_unit
+    assert quantity_unit(public_type, base) == expected

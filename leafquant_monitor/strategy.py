@@ -192,7 +192,7 @@ class TradeLogStrategy(Strategy):
             self.logger.writer.update_identity(timing_profile=profile)
 
     def _declare_registry_fields(self):
-        from .log.declared import declared_registry_fields
+        from .log.declared import declared_registry_fields, quantity_unit
         fields = declared_registry_fields(
             display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
             default_purpose=self.monitor_default_purpose, trading_calendar=self.monitor_trading_calendar,
@@ -612,10 +612,14 @@ class TradeLogStrategy(Strategy):
             return None
         # These are public instrument facts, not inferred trading units. The
         # server still validates its registered source/instrument profile.
-        return dict(public_fields(instrument, ('id', 'base_currency', 'quote_currency', 'settlement_currency',
+        facts = dict(public_fields(instrument, ('id', 'base_currency', 'quote_currency', 'settlement_currency',
             'price_precision', 'size_precision', 'price_increment', 'size_increment',
             'multiplier', 'is_inverse', 'asset_class', 'instrument_class')),
             public_type=type(instrument).__name__)
+        unit = quantity_unit(facts['public_type'], facts.get('base_currency'))
+        if unit is not None:
+            facts['quantity_unit'] = unit
+        return facts
 
     def _event_monotonic_ns(self):
         return monotonic_ns()
