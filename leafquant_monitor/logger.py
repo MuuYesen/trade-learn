@@ -216,7 +216,10 @@ class TradeLogger:
             for path in sorted((Path(self.settings.state_dir) / 'segments').glob('*.log')):
                 with path.open('rb') as stream:
                     yield from stream
-        identity = {k: getattr(self.settings, k) for k in ('source', 'strategy_id', 'account_id')}
+        # The framework binding is part of the identity: a changed native account/strategy mapping must not adopt the
+        # fill revisions of the previous one (a run_start without the keys is a binding of None).
+        identity = {k: getattr(self.settings, k) for k in (
+            'source', 'strategy_id', 'account_id', 'framework_strategy_id', 'framework_account_id')}
         for raw in durable_records():
             if not raw.endswith(b'\n'):
                 continue  # Interrupted tail is archive-only, never a recovered business fact.
