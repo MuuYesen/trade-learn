@@ -8,7 +8,17 @@
 ## [Unreleased]
 
 - PR 的 CI 测试矩阵精简为 Ubuntu Python 3.11–3.14、macOS 和 Windows Python 3.13（6 个组合）；push 到 master、publish/**、release/** 仍跑全部 12 个组合，手动运行 CI 时可用 `full: true` 跑全部 12 个组合。
-- 仅修改 `docs/**` 或 Markdown 文件的 PR 跳过矩阵测试、一致性测试、oracle-readiness 和 official NA 边界检查。仓库根目录的 `README*.md` 和 `CHANGELOG.md` 仍触发完整的默认检查。
+- 仅修改 `docs/**` 或 Markdown 文件的 PR 跳过矩阵测试、一致性测试、oracle-readiness 和 official NA 边界检查。仓库根目录的 `README*.md` 和 `CHANGELOG.md` 仍触发普通 PR 的 6 格检查。
+
+### [0.5.4] - 2026-12-23
+
+- `[tl-store]` extra 精确钉 `tl-store==0.2.2`。
+- 修复：`SegmentSender.send_once` 遇到一个有问题的封口段不再整体抛错、挡住后面所有段；坏段原地保留、每轮重试、逐段记一次日志并以 `segment_capture_failed` 进入发送器健康状态。
+- 修复：v2 重启恢复重新核对 `framework_strategy_id`/`framework_account_id`，换了底层账户/策略映射不会把旧成交修订接到新账户。
+- 渲染：休市拒单等原因由渲染层统一显示中文（`MARKET_CLOSED`、MT5 返回码 10018 → “市场休市”，`reason_class` → 涨停/跌停/停牌/价格带限制/其他），Ledger/Sentinel/Review 共用。
+- `run_start.timing_profile`（`origin`、`cutover_ns`）：策略类属性 `monitor_timing_origin`/`monitor_timing_cutover_ns` 声明执行时钟，平台由日志派生计时配置。
+- 发布流程简化：tag 流水线自己跑门禁（Linux CPython 3.13 完整测试、构建 wheel 后安装冒烟、official NA 边界），不再要求 master push CI 全绿；CI 测试并行（`pytest -n auto`）。
+- 测试：被强杀/秒退的 run、被占用状态目录的第二个写入者的回归测试；日志测试迁移。
 
 ### [0.5.3] - 2026-12-22
 
