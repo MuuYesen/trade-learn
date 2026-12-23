@@ -1,0 +1,53 @@
+name: Build wheels
+
+# Called by Release for the Linux/Windows legs and, separately, for macOS so that publishing never waits for the macOS
+# runner queue.
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      cibw-archs:
+        type: string
+        required: true
+      cibw-build:
+        type: string
+        required: true
+      consumer_linux_only:
+        type: boolean
+        default: false
+      consumer_python:
+        type: string
+        default: "3.13"
+
+jobs:
+  build:
+    name: Build wheels on ${{ inputs.os }} (${{ inputs.cibw-archs }})
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: docker/setup-qemu-action@v3
+        if: inputs.os == 'ubuntu-latest' && inputs.cibw-archs == 'aarch64'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install cibuildwheel
+        run: python -m pip install --upgrade cibuildwheel
+      - name: Verify Windows recorder platform semantics
+        if: inputs.os == 'windows-latest'
+        run: python scripts/check_recorder_platform.py
+      - name: Build wheels
+        env:
+          CIBW_ARCHS: ${{ inputs.cibw-archs }}
+          CIBW_BUILD: ${{ inputs.consumer_linux_only && inputs.consumer_python == '3.11' && 'cp311-manylinux_x86_64' || inputs.cibw-build }}
+        run: python -m cibuildwheel --output-dir wheelhouse
+      - name: Normalize SBOM source references without changing native bytes
+        shell: bash  # the Windows runner defaults to PowerShell
+        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python scripts/finalize_wheel.py --directory wheelhouse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ inputs.os }}-${{ inputs.cibw-archs }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error

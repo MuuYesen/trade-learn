@@ -110,16 +110,20 @@ def test_cibuildwheel_smoke_test_imports_rust_extension() -> None:
 
 
 def test_release_workflow_builds_cross_platform_artifacts_and_publishes_with_oidc() -> None:
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    # The wheel build steps live in the reusable build-wheels workflow used by the Linux/Windows and the macOS jobs.
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8") + (
+        RELEASE_WORKFLOW.parent / "build-wheels.yml"
+    ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch" in workflow
     assert "tags:" in workflow
     assert "v*" in workflow
     assert "ubuntu-latest" in workflow
     assert "macos-26" in workflow
-    assert '"os":"macos-26","cibw-archs":"arm64"' in workflow
+    assert "os: macos-26" in workflow and "cibw-archs: arm64" in workflow
+    assert "publish-macos:" in workflow and "needs.release-metadata.outputs.publish" in workflow
     assert "windows-latest" in workflow
-    assert "CIBW_ARCHS: ${{ matrix.cibw-archs }}" in workflow
+    assert "CIBW_ARCHS: ${{ inputs.cibw-archs }}" in workflow
     assert "python -m build --sdist" in workflow
     assert "python -m cibuildwheel --output-dir wheelhouse" in workflow
     assert "id-token: write" in workflow

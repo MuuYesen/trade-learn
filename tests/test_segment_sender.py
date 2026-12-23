@@ -96,7 +96,8 @@ def test_legacy_seal_fingerprint_must_match_before_cursor_migration(tmp_path):
     db.execute('INSERT INTO cursors VALUES(?,?,?)',(str(p.resolve()),p.stem,p.stat().st_size))
     db.execute('INSERT INTO sealed VALUES(?,?,?)',(p.name,'0'*64,p.stat().st_size));db.commit();db.close()
     q=Queue();s=SegmentSender(settings(tmp_path),q,'queue',receipt_client=Receipts(q))
-    with pytest.raises(ValueError):s.send_once()
+    s.send_once()  # the bad segment is isolated and reported, never silently skipped or deleted
+    assert s.maintenance_error()=='segment_capture_failed'
     assert p.exists() and q.messages==[];s.close()
 
 def test_gc_unlink_ack_unknown_finishes_without_needing_deleted_raw(tmp_path,monkeypatch):
@@ -121,5 +122,6 @@ def test_crash_tail_full_proof_allows_gc_but_not_recovery_fact(tmp_path):
 
 def test_missing_native_anchor_never_guesses_from_payload_or_mtime(tmp_path):
     p=source(tmp_path);p.with_suffix('.native-time.json').unlink();q=Queue();s=SegmentSender(settings(tmp_path),q,'queue')
-    with pytest.raises(ValueError,match='anchor'):s.send_once()
+    s.send_once()  # no anchor is guessed: the segment stays untouched and the failure is reported
+    assert s._bad_segments=={p.name:'ValueError'} and s.maintenance_error()=='segment_capture_failed'
     assert p.exists() and not q.messages;s.close()
