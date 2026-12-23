@@ -69,7 +69,8 @@ with tempfile.TemporaryDirectory() as directory:
 def _check_adapter_descriptors():
     from leafquant_monitor import adapters
 
-    assert {"ibkr", "bybit", "qmt"} <= set(adapters.registry()), "adapter descriptors missing from the wheel"
+    names = set(adapters.registry())
+    assert {"ibkr", "bybit", "qmt"} <= names, "adapter descriptors missing from the wheel"
 
 
 _check_adapter_descriptors()
