@@ -16,7 +16,7 @@
 - `--source MT5 --account-id <登录号> --require-fill-detail`。
 - 每笔成交都有 `fill_detail`（`realized.status`：开仓 `not_applicable`，平仓 `complete` 且有 `amount`/`ccy`/`gross_realized_pnl`/`swap`），按 `trade_id` 与 `order_filled` 对得上；`fee_gross_paid−fee_gross_rebate` 与 `order_filled.commission` 同一笔费用的两种口径，不相加。
 - 开仓成交之后出现 `order_margin`（`fill_id` 对得上成交）。
-- 流水/成交覆盖标记以 `ext` 记录出现（`name` 为 `account_flow_coverage`、`mt5_deal_coverage`）；没有 `mt5_deal`、`fill_fact`、`clock_calibration`、`order_event` 记录。
+- 没有 `mt5_deal`、`mt5_deal_coverage`、`account_flow_coverage`、`fill_fact`、`clock_calibration`、`order_event` 记录。
 - 首个应答是 Nautilus `OrderAccepted`（其 `mono` 是应答接收时钟）；失败下单是 `OrderRejected`/`OrderDenied`，各带 `reason`。
 - 账户快照的 `ext.account` 有 `equity`/`available_margin`/`margin_used`，`ext.gross_exposure.method=open_price`；`ext.positions` 每个持仓有 `market_value`、`valuation`、`avg_price`。
 
