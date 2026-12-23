@@ -85,3 +85,19 @@ def test_infra_is_optional_and_checked():
         descriptor["infra"] = bad
         with pytest.raises(adapters.InvalidDescriptor):
             adapters.validate(descriptor)
+
+
+def test_export_extra_writes_only_the_installed_non_official_descriptors(monkeypatch, tmp_path):
+    installed = copy.deepcopy(adapters.describe("ibkr"))
+    installed.update(name="xtra", venue="XTRA", source="XTRA")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "xtra.json").write_text(json.dumps(installed))
+
+    class Point:
+        name = "xtra"
+        value = "xtra.json"
+        dist = SimpleNamespace(locate_file=lambda value: tmp_path / "src" / value)
+    monkeypatch.setattr(adapters, "entry_points", lambda group: [Point()])
+    assert adapters.export_extra(tmp_path / "extra") == ["xtra"]
+    assert [p.name for p in (tmp_path / "extra").iterdir()] == ["xtra.json"]  # no official copy
+    assert json.loads((tmp_path / "extra" / "xtra.json").read_text())["source"] == "XTRA"
