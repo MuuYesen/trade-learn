@@ -5789,7 +5789,7 @@ wheels = [
 
 [[package]]
 name = "trade-learn"
-version = "0.5.4"
+version = "0.5.5"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
