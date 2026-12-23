@@ -161,6 +161,8 @@ include = [
     { path = "NOTICE", format = "sdist" },
     { path = "THIRD_PARTY_LICENSES/**/*", format = ["sdist", "wheel"] },
     { path = "tradelearn_runtime/official_adapters.json", format = ["sdist", "wheel"] },
+    { path = "leafquant_monitor/adapters/descriptor.schema.json", format = ["sdist", "wheel"] },
+    { path = "leafquant_monitor/adapters/official/*.json", format = ["sdist", "wheel"] },
     { path = "tradelearn/indicators/native/kunquant_split_state.hpp", format = ["sdist", "wheel"] },
     { path = "tradelearn/indicators/capabilities.json", format = ["sdist", "wheel"] },
 ]
