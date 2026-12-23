@@ -67,3 +67,20 @@ def _check_backtest_fields(payload):
     interval = payload["bar_interval_ns"]
     if type(interval) is not int or not 0 < interval <= 2**63 - 1:
         raise ValueError("bar_interval_ns must be a positive integer (nanoseconds)")
+
+
+_SHARE_TYPES = frozenset({"Equity"})
+_CONTRACT_TYPES = frozenset({"FuturesContract", "FuturesSpread", "OptionContract", "OptionSpread", "BinaryOption",
+                            "BettingInstrument"})
+
+
+def quantity_unit(public_type, base_currency):
+    """The unit of an instrument's quantity from Nautilus' standard instrument facts, or ``None`` (never guessed):
+    equities trade in ``shares``, futures/options in ``contracts``, and an instrument with a base currency (currency
+    pair, crypto, CFD) in that base currency's code (BTCUSD CFD -> ``BTC``)."""
+    if public_type in _SHARE_TYPES:
+        return "shares"
+    if public_type in _CONTRACT_TYPES:
+        return "contracts"
+    code = None if base_currency is None else str(getattr(base_currency, "code", base_currency))
+    return code or None
