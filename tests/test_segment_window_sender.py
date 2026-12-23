@@ -6,6 +6,12 @@ import pytest
 from tests.test_segment_sender import source, settings, Queue, Receipts
 from leafquant_monitor.logger import TradeLogger
 from leafquant_monitor.sender import SegmentSender
+from tests.windows_private_directory import make_private_test_directory
+
+
+@pytest.fixture(autouse=True)
+def _private_tmp_directory(tmp_path):
+    make_private_test_directory(tmp_path)
 
 class Recorder:
     """Records what the logger hands to the native recorder, decoded."""

@@ -9,6 +9,7 @@ from nautilus_trader.trading import StrategyConfig
 from nautilus_trader.model import StrategyId
 from leafquant_monitor.strategy import TradeLogStrategy
 from leafquant_monitor.logger import MonitorSettings
+from tests.windows_private_directory import make_private_test_directory
 import json
 class Recorder:
  def __init__(self):self.records=[]
@@ -19,7 +20,7 @@ class Recorder:
 
 class DecisionTests(unittest.TestCase):
  def make(self, cls=TradeLogStrategy):
-  d=TemporaryDirectory();self.addCleanup(d.cleanup);r=Recorder()
+  d=TemporaryDirectory();self.addCleanup(d.cleanup);make_private_test_directory(d.name);r=Recorder()
   s=cls(StrategyConfig(strategy_id=StrategyId('strategy-001')),monitor=MonitorSettings('CTRADER','strategy-001','CTRADER-1',d.name,account_source='framework'),recorder=r)
   self.clock=1000
   def mono():self.clock+=10;return self.clock

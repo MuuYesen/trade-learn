@@ -14,6 +14,12 @@ from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from leafquant_monitor.logger import MonitorSettings
 from leafquant_monitor.strategy import TradeLogStrategy
 from tests.log_recorder import Recorder
+from tests.windows_private_directory import make_private_test_directory
+
+
+@pytest.fixture(autouse=True)
+def _private_tmp_directory(tmp_path):
+    make_private_test_directory(tmp_path)
 
 
 def settings(tmp_path, *, account_source='framework'):

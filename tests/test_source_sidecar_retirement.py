@@ -6,6 +6,7 @@ import pytest
 from leafquant_monitor.publications import retire_source_sidecars
 from leafquant_monitor.source_file_sender import SourceFileSender
 from leafquant_monitor.sqs_transport import Envelope
+from tests.windows_private_directory import make_private_test_directory
 
 ANCHOR={'schema_version':1,'start_ts_ns':1760000000000000000,'end_ts_ns':None,'source_schema':'native-log-file.v1'}
 class Queue:
@@ -14,6 +15,7 @@ class Queue:
 
 @pytest.fixture
 def outbox(tmp_path):
+    make_private_test_directory(tmp_path)
     folder=tmp_path/'segments';folder.mkdir();q=Queue()
     sender=SourceFileSender(tmp_path/'outbox.sqlite',q,'https://test.fifo','BYBIT','strategy','account','public-jsonl-v1',archive_binding_id='internal-test')
     yield sender,folder,q
