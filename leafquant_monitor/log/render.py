@@ -25,7 +25,7 @@ NAMES = {
     "order_updated": "订单修改", "order_filled": "订单成交", "order_notify": "订单通知",
     "account_snapshot": "账户快照", "session_close": "收盘记录", "heartbeat": "心跳", "market_health": "行情健康",
     "risk_check": "风控检查", "signal": "信号", "calculation": "计算", "exception": "异常", "lifecycle": "运行状态", "rebalance_batch": "调仓批次",
-    "ext": "扩展信息", "fill_detail": "成交明细",
+    "ext": "扩展信息", "fill_detail": "成交明细", "market_quote": "提交时报价",
 }
 ENUMS = {"BUY": "买入", "SELL": "卖出", "MARKET": "市价", "LIMIT": "限价", "STOP_MARKET": "止损市价",
          "STOP_LIMIT": "止损限价", "TAKER": "吃单", "MAKER": "挂单", "LONG": "多", "SHORT": "空", "FLAT": "空仓"}
@@ -147,6 +147,8 @@ def render_record(record: Record, *, timing: dict | None = None) -> Rendered:
             rows.append("补采：是")
         if "account" in p:
             rows.append(f"权益：{p['account'].get('equity', 'NA')} {p['account'].get('ccy', '')}".rstrip())
+    elif kind == "market_quote":
+        rows.append(f"买一 {p['bid_price']} / 卖一 {p['ask_price']}")
     elif kind == "fill_detail":
         realized = p["realized"]
         _take(rows, "成交", p, "trade_id")

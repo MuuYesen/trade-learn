@@ -181,3 +181,20 @@ def test_a_retired_kind_is_skipped_and_counted_not_raised_or_returned():
     import re
     assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) for day in FORMAT["retired_kinds"].values())
     assert not set(FORMAT["retired_kinds"]) & set(FORMAT["kinds"])  # a kind is either live or retired
+
+
+def test_market_quote_is_a_closed_record_of_the_submit_time_best_bid_ask():
+    decoder = Decoder()
+    decoder.feed(_lines()[0])
+    row = {"run": "run0001", "seq": 40, "kind": "market_quote", "obs": 1797670160000000000,
+           "p": {"client_order_id": "C1", "instrument_id": "X.Y", "quote_source": "strategy_consumed_bbo_at_submit",
+                 "bid_price": "10000.00", "ask_price": "10001.00", "ts_event_ns": 1797670159000000000}}
+    assert decoder.feed(json.dumps(row)).kind == "market_quote"
+    row["seq"] = 41
+    row["p"]["quote_source"] = "guessed"
+    with pytest.raises(InvalidRecord):
+        decoder.feed(json.dumps(row))
+    row["seq"], row["p"]["quote_source"] = 42, "strategy_consumed_bbo_at_submit"
+    row["p"]["mid"] = "1"
+    with pytest.raises(InvalidRecord):
+        decoder.feed(json.dumps(row))

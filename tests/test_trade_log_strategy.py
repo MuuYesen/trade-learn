@@ -454,3 +454,44 @@ def test_a_failed_first_intent_does_not_skip_the_later_orders_of_a_batch(tmp_pat
     finally:
         engine.dispose()
 
+
+
+@pytest.mark.parametrize('after_quote', [True, False])
+def test_the_best_bid_ask_in_the_cache_at_submit_is_written_per_order_and_never_guessed(tmp_path, after_quote):
+    from nautilus_trader.model import OrderSide
+    recorder = Recorder()
+
+    class User(TradeLogStrategy):
+        sent = False
+
+        def on_strategy_start(self):
+            self.subscribe_quotes(instrument.id)
+            if not after_quote:  # no quote has reached the cache yet
+                self.submit_order(self.order_factory.market(instrument.id, OrderSide.BUY, Quantity.from_str('0.001000')))
+                User.sent = True
+
+        def on_strategy_quote(self, quote):
+            if after_quote and not User.sent:
+                User.sent = True
+                self.submit_order(self.order_factory.market(instrument.id, OrderSide.BUY, Quantity.from_str('0.001000')))
+    strategy = User(StrategyConfig(strategy_id=StrategyId('strategy-001')),
+        monitor=MonitorSettings('BINANCE', 'strategy-001', 'BINANCE-001', str(tmp_path)), recorder=recorder)
+    engine, instrument = backtest_engine()
+    try:
+        engine.add_strategy(strategy)
+        engine.run()
+        quotes = [row for row in recorder.records if row['kind'] == 'market_quote']
+        intents = [row for row in recorder.records if row['kind'] == 'order_intent']
+        assert len(intents) == 1 and User.sent
+        if after_quote:
+            (quote,) = quotes
+            assert quote['p']['client_order_id'] == intents[0]['p']['client_order_id']
+            assert (quote['p']['bid_price'], quote['p']['ask_price']) == ('10000.00', '10001.00')
+            assert quote['p']['quote_source'] == 'strategy_consumed_bbo_at_submit' and quote['p']['ts_event_ns'] > 0
+            assert quote['seq'] > intents[0]['seq'] and len(json.dumps(quote)) < 400
+        else:
+            assert quotes == []
+        assert strategy.monitor_error is None
+    finally:
+        User.sent = False
+        engine.dispose()

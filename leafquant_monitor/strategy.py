@@ -575,6 +575,10 @@ class TradeLogStrategy(Strategy):
         dispatch = dict(nautilus_api_entry_mono_ns=public_anchor[0], nautilus_api_entry_utc_ns=public_anchor[1])
         self.logger.log_order_intent(request, dispatch=dispatch, decision=self.logger.take_tl_entry(),
                                      observed_ts_ns=public_anchor[1], observed_mono_ns=public_anchor[0])
+        quote = None if self._monitor_cache is None else self._monitor_cache.quote(order.instrument_id)
+        if quote is not None:  # the strategy's own latest quote; none in the cache = nothing written, nothing guessed
+            self.logger.log_market_quote(client_order_id=order.client_order_id, instrument_id=order.instrument_id,
+                                         quote=quote, observed_ts_ns=public_anchor[1], observed_mono_ns=public_anchor[0])
 
     def _before_native_submission(self,order,position_id=None,client_id=None,params=None):
         """Executor preflight; exceptions block dispatch and are never observer-isolated."""
