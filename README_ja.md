@@ -106,7 +106,7 @@ uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
 pip install "trade-learn[research]==0.5.2"
 ```
 
-統一lockと必須CIは合格済みです。`[tl-store]`は公開`tl-store==0.2.2`、`[nautilus]`は公式`nautilus_trader==2.0.0rc7`に固定します。他のPython ABIではNAがmarkerで除外され、ブリッジは実行できません。CLIは`new/lab/doctor`とhelp/versionのみです。研究環境はJupyterLab、研究フロー Skill、ローカルMLflow記録を提供し、追加サービスを自動起動しません。
+統一lockと必須CIは合格済みです。`[tl-store]`は公開`tl-store==0.2.4`、`[nautilus]`は公式`nautilus_trader==2.0.0rc7`に固定します。他のPython ABIではNAがmarkerで除外され、ブリッジは実行できません。CLIは`new/lab/doctor`とhelp/versionのみです。研究環境はJupyterLab、研究フロー Skill、ローカルMLflow記録を提供し、追加サービスを自動起動しません。
 
 実wheelはMac arm64/Windows AMD64/Linux x64のCP310–314、Linux ARM64のCP313を対象とします。Linux CP313+Storea8+NA2rc7のfreshインストールとMac CP312研究実物を検証済みです。Storeの他OSビルド、自然venue、KQのWindows未実装/LinuxARM未検証は区別します。
 

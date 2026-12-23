@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### [0.5.6] - 2026-12-23
+
+- `leafquant_monitor.backtest_summary.read_summary(content: bytes)`：回测摘要的唯一整文件校验（`Decoder` 逐行解码；1 个 `run_start`（`run_type=backtest`）+ 区间内日历的每个交易日各一条 `session_close`（收盘时间等于日历的 `session_close`）+ `lifecycle` closed/completed；最多 366 日/368 条/256 KiB），返回 `source`/`strategy_id`/`account_id` 供平台与受信绑定比对；`write()` 写前用同一函数自检，缺交易日或收盘时间不对的文件不会写出。
+- `run_start.instruments` 增 `quantity_unit`：取自 Nautilus 品种标准字段（股票 `shares`、期货/期权 `contracts`、有 `base_currency` 的外汇/加密/CFD 为币种代码，如 BTCUSD CFD 为 `BTC`），推不出则不写。
+- `[tl-store]` extra 精确钉 `tl-store==0.2.4`（0.2.3：去掉 `daily_settlement` 扩展，MT5 只发标准 `AccountState`；0.2.4：MT5 history 模式改为适配器启动参数 `history_mode`，休市拒单原因归一化为 `MARKET_CLOSED`）。
+
 ### [0.5.5] - 2026-12-23
 
 - 日志：所有适配器（官方 IB、tl-store MT5/cTrader）走同一条标准路径，不再有适配器私有来源：
