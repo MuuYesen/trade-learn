@@ -132,6 +132,6 @@ def validate_native_time_anchor(anchor):
             or type(anchor['schema_version']) is not int or anchor['schema_version']!=1
             or not _integer(anchor['start_ts_ns'],1,2**63-1)
             or (anchor['end_ts_ns'] is not None and not _integer(anchor['end_ts_ns'],anchor['start_ts_ns'],2**63-1))
-            or anchor['source_schema'] not in {'native-log-file.v1','account-evidence-observed.v1','collector-commit-observed.v1','ctrader-market-tape-opened.v1'}):
+            or anchor['source_schema'] not in {'native-log-file.v1','account-evidence-observed.v1','collector-commit-observed.v1','ctrader-market-tape-opened.v1','backtest-summary.v1'}):
         raise ValueError('invalid producer native time anchor')
     return dict(anchor)

@@ -7,6 +7,7 @@ guessed: an undeclared field is not written, an invalid declaration is refused.
 from __future__ import annotations
 
 import re
+from datetime import date
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .decode import FORMAT
@@ -36,6 +37,8 @@ def check_registry_fields(payload):
     interval = payload.get("decision_interval_ns")
     if interval is not None and (type(interval) is not int or not 0 < interval <= 2**63 - 1):
         raise ValueError("decision_interval_ns must be a positive integer (nanoseconds)")
+    if "run_type" in payload or any(k in payload for k in ("history_start", "history_end", "bar_interval_ns")):
+        _check_backtest_fields(payload)
     at = payload.get("daily_report_at")
     if at is not None and (not isinstance(at, str) or _HHMM.fullmatch(at) is None):
         raise ValueError('daily_report_at must be "HH:MM"')
@@ -49,3 +52,18 @@ def declared_registry_fields(**declared):
     fields = {key: value for key, value in declared.items() if value is not None}
     check_registry_fields(fields)
     return fields
+
+
+def _check_backtest_fields(payload):
+    """A backtest summary declares its run type, inclusive history dates and the coarsest bar granularity together."""
+    if payload.get("run_type") != "backtest" or not all(k in payload for k in ("history_start", "history_end", "bar_interval_ns")):
+        raise ValueError("run_type 'backtest' with history_start, history_end and bar_interval_ns (all together) required")
+    try:
+        start, end = (date.fromisoformat(payload[k]) for k in ("history_start", "history_end"))
+    except (TypeError, ValueError) as error:
+        raise ValueError("history_start/history_end must be YYYY-MM-DD dates") from error
+    if not start <= end or (end - start).days + 1 > 366:
+        raise ValueError("history_start..history_end must be ordered and at most 366 days")
+    interval = payload["bar_interval_ns"]
+    if type(interval) is not int or not 0 < interval <= 2**63 - 1:
+        raise ValueError("bar_interval_ns must be a positive integer (nanoseconds)")
