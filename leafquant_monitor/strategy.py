@@ -172,14 +172,10 @@ class TradeLogStrategy(Strategy):
         self._monitor_tick(None)
 
     def _declare_timing_profile(self):
-        origin, cutover = self.monitor_timing_origin, self.monitor_timing_cutover_ns
-        if origin is None and cutover is None:
-            return
-        if (origin not in ('tl_callback_entry', 'sdk_submit_call') or type(cutover) is not int
-                or not 0 < cutover <= 2**63 - 1):
-            raise ValueError('timing declaration needs origin tl_callback_entry|sdk_submit_call and a positive native '
-                             'cutover_ns (both or neither)')
-        self.logger.writer.update_identity(timing_profile=dict(origin=origin, cutover_ns=cutover))
+        from .log.timing import declared_timing_profile
+        profile = declared_timing_profile(self.monitor_timing_origin, self.monitor_timing_cutover_ns)
+        if profile is not None:
+            self.logger.writer.update_identity(timing_profile=profile)
 
     def _set_monitor_timer(self):
         if self._monitor_clock is None:

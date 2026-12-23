@@ -1,10 +1,10 @@
 """run_start carries the timing declaration of the strategy (origin, cutover_ns) so the platform can derive it."""
 import json
-from types import SimpleNamespace
 
 import pytest
 
 from leafquant_monitor.log import Decoder
+from leafquant_monitor.log.timing import declared_timing_profile
 from leafquant_monitor.log.writer import LogWriter
 
 
@@ -35,18 +35,11 @@ def test_nothing_declared_writes_no_timing_profile():
 @pytest.mark.parametrize("origin,cutover", [("x", 1), ("tl_callback_entry", None), (None, 5), ("sdk_submit_call", -1),
                                             ("sdk_submit_call", True), ("sdk_submit_call", 2**63)])
 def test_incomplete_or_invalid_declaration_is_refused(origin, cutover):
-    from leafquant_monitor.strategy import TradeLogStrategy
-    fake = SimpleNamespace(monitor_timing_origin=origin, monitor_timing_cutover_ns=cutover, logger=None)
     with pytest.raises(ValueError, match="timing declaration"):
-        TradeLogStrategy._declare_timing_profile(fake)
+        declared_timing_profile(origin, cutover)
 
 
-def test_a_complete_declaration_reaches_the_writer_identity():
-    from leafquant_monitor.strategy import TradeLogStrategy
-    seen = {}
-    writer = SimpleNamespace(update_identity=lambda **kw: seen.update(kw))
-    fake = SimpleNamespace(monitor_timing_origin="sdk_submit_call", monitor_timing_cutover_ns=1797000000000000000,
-                           logger=SimpleNamespace(writer=writer))
-    TradeLogStrategy._declare_timing_profile(fake)
-    assert seen == {"timing_profile": {"origin": "sdk_submit_call", "cutover_ns": 1797000000000000000}}
-    TradeLogStrategy._declare_timing_profile(SimpleNamespace(monitor_timing_origin=None, monitor_timing_cutover_ns=None))
+def test_a_complete_declaration_gives_the_profile_and_nothing_gives_none():
+    assert declared_timing_profile("sdk_submit_call", 1797000000000000000) == {
+        "origin": "sdk_submit_call", "cutover_ns": 1797000000000000000}
+    assert declared_timing_profile(None, None) is None
