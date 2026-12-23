@@ -251,35 +251,6 @@ def test_rebalance_batch_records_decode_render_and_terminals_need_outcome(tmp_pa
         decoder.feed(recorder.lines[-1])
 
 
-def test_order_margin_is_written_in_its_own_form(tmp_path):
-    """MT5: the opening margin estimate links to its fill by ``fill_id``."""
-    logger, recorder = _logger(tmp_path)
-    logger.record("order_margin", dict(client_order_id="C1", fill_id="T1", instrument_id="BTCUSD.MT5", margin="0.93",
-                                       margin_ccy="USD", method="mt5_order_calc_margin",
-                                       calculated_at_ns=1_797_000_000_300_000_000, side="BUY", qty="0.01",
-                                       qty_unit="BTC", price="46388.33", quote_ccy="USD"))
-    decoder = Decoder()
-    records = [decoder.feed(line) for line in recorder.lines]
-    assert [r.kind for r in records] == ["run_start", "order_margin"]
-    assert records[1].payload["fill_id"] == "T1" and records[1].payload["margin"] == "0.93"
-    logger.close()
-
-
-def test_order_margin_with_an_unknown_field_is_refused_by_the_one_decoder(tmp_path):
-    """The writer does not judge a payload; the one decoder (``extra: deny``) is what every reader and the checker use."""
-    from leafquant_monitor.log import InvalidRecord
-
-    logger, recorder = _logger(tmp_path)
-    logger.record("order_margin", dict(client_order_id="C1", fill_id="T1", instrument_id="BTCUSD.MT5", margin="0.93",
-                                       margin_ccy="USD", method="mt5_order_calc_margin",
-                                       calculated_at_ns=1_797_000_000_300_000_000, secret="x"))
-    decoder = Decoder()
-    decoder.feed(recorder.lines[0])
-    with pytest.raises(InvalidRecord):
-        decoder.feed(recorder.lines[1])
-    logger.close()
-
-
 def test_the_adapter_private_info_of_the_account_state_is_never_logged(tmp_path):
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str("1000.00 USD"), Money.from_str("0.00 USD"), Money.from_str("1000.00 USD"))

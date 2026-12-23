@@ -402,28 +402,6 @@
       "extra": "deny",
       "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}；open_orders={complete:bool,reports:[OrderStatusReport.to_dict 去空值]}，取自 Nautilus cache.orders_open()（与 positions 同模式）；complete=false 表示未取得，读方不得发布挂单序列，空列表=无挂单；必填；三家适配器同一实现（无适配器私有字段）：gross_exposure 与 positions 估值取节点缓存持仓 数量×avg_px_open×乘数（method=open_price，历史口径），任一持仓缺开仓价/品种或币种不一致则整体缺省；ext.account 的 equity/margin_used/available_margin 取标准 AccountBalance（total/locked/free），unrealized_pnl 为持仓按缓存标记价（mid，无则 last）的未实现盈亏之和，balance=equity−unrealized_pnl（现金余额），任一持仓无标记价则这两项不写。"
     },
-    "order_margin": {
-      "required": {
-        "client_order_id": "str",
-        "fill_id": "str",
-        "instrument_id": "str",
-        "margin": "dec",
-        "margin_ccy": "str",
-        "method": "str",
-        "calculated_at_ns": "ns"
-      },
-      "optional": {
-        "venue_order_id": "str",
-        "side": "str",
-        "qty": "dec",
-        "qty_unit": "str",
-        "price": "dec",
-        "quote_ccy": "str",
-        "event_ts_ns": "ns"
-      },
-      "extra": "deny",
-      "doc": "开仓保证金估计（旧格式 order_context opening_margin_estimate.estimate，去掉身份键 account_id）：按成交 fill_id 关联；估计在成交之后产生"
-    },
     "order_pending_update": {
       "nautilus": "OrderPendingUpdate",
       "required": {
@@ -531,7 +509,7 @@
         "rev": "int"
       },
       "extra": "deny",
-      "doc": "成交的券商明细（已实现盈亏与费用拆分），关联同账户 trade_id 的 order_filled；常晚于成交到达（MT5 成交历史、cTrader 平仓明细），故独立成记录而不挂在 order_filled 上。同 trade_id 再次出现按 rev 较大者取代（rev 缺省 0）。realized 结构见 realized 节；适配器无此事实时不写。"
+      "doc": "成交的券商明细（已实现盈亏与费用拆分），关联同账户 trade_id 的 order_filled；常晚于成交到达（MT5 成交历史、cTrader 平仓明细），故独立成记录而不挂在 order_filled 上。同 trade_id 再次出现按 rev 较大者取代（rev 缺省 0）。realized 结构见 realized 节；TL 从标准 Nautilus 事件通用写，见 realized 节。"
     },
     "instrument_status": {
       "required": {
@@ -602,7 +580,7 @@
     "records": 50000
   },
   "realized": {
-    "doc": "fill_detail.realized：成交的已实现盈亏与费用拆分（券商中立）。status=complete|not_applicable|unknown；position_effect=OPEN|CLOSE；amount/ccy=净已实现盈亏（status=complete 时必有）；gross_realized_pnl（平仓毛盈亏，来源：适配器平仓明细，如 cTrader closePositionDetail.grossProfit、MT5 deal.profit）、swap（隔夜利息）可选；fee_gross_paid/fee_gross_rebate 为非负的支付/返还拆分，commission=fee_gross_paid−fee_gross_rebate。适配器无此事实时不写。",
+    "doc": "fill_detail.realized：成交的已实现盈亏与费用拆分（券商中立）。status=complete|not_applicable|unknown；position_effect=OPEN|CLOSE；amount/ccy=净已实现盈亏（status=complete 时必有）；gross_realized_pnl（平仓毛盈亏=净额+手续费，仅在手续费与盈亏同币种时写）、swap（隔夜利息，标准事件没有，TL 通用路径不写）可选；fee_gross_paid/fee_gross_rebate 为非负的支付/返还拆分，commission=fee_gross_paid−fee_gross_rebate。TL 对所有适配器从标准事件写（OrderFilled.commission 与持仓事件累计 realized_pnl 的增量；开仓 not_applicable，历史未知/对账补入的成交 unknown），不依赖适配器或策略代码。",
     "required": {
       "status": "str",
       "position_effect": "str"

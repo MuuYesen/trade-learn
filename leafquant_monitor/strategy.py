@@ -24,6 +24,7 @@ _CALLBACKS = frozenset(name for name in dir(Strategy) if name.startswith('on_'))
 _CONCRETE_EVENTS = frozenset(name for name in _CALLBACKS
                             if name.startswith(('on_order_', 'on_position_'))
                             and name not in ('on_order_event', 'on_position_event'))
+_FILL_DETAIL_EVENTS = frozenset({'on_order_filled', 'on_position_opened', 'on_position_changed', 'on_position_closed'})
 # Legacy grid callbacks are absent from official v2. Silently accepting them
 # would look migrated while dropping every quote/book delivery.
 _RESERVED = _CALLBACKS | {'on_order_cancelled', 'on_quote_tick', 'on_order_book_deltas',
@@ -89,6 +90,7 @@ class TradeLogStrategy(Strategy):
         self._monitor_last_account_ns = None
         self._monitor_last_account_snapshot_ns = None
         self._monitor_close_observer = None
+        self._fill_details = None
         self._monitor_last_close_poll_ns = 0
         self._monitor_benchmark_closes, self._monitor_benchmark_requested = {}, set()
         self._monitor_account_query_pending = False
@@ -618,6 +620,29 @@ class TradeLogStrategy(Strategy):
     def _event_monotonic_ns(self):
         return monotonic_ns()
 
+    def _derive_fill_detail(self, name, event):
+        """``fill_detail`` of every fill from the standard events (commission of ``OrderFilled``, cumulative
+        ``realized_pnl`` of the position event), whatever the adapter."""
+        from decimal import Decimal
+        from .fill_detail import FillDetailDeriver
+
+        def money(value):
+            return None if value is None else (Decimal(str(value.as_decimal())), str(value.currency))
+        if self._fill_details is None:
+            self._fill_details = FillDetailDeriver()
+        deriver = self._fill_details
+        if name == 'on_order_filled':
+            detail = deriver.on_fill(
+                trade_id=str(event.trade_id), client_order_id=str(event.client_order_id),
+                instrument_id=str(event.instrument_id),
+                position_id=None if event.position_id is None else str(event.position_id),
+                side=str(event.order_side), commission=money(event.commission), reconciliation=event.reconciliation)
+        else:
+            detail = deriver.on_position(name[len('on_position_'):], position_id=str(event.position_id),
+                                         position_side=str(event.side), realized=money(event.realized_pnl))
+        if detail is not None:
+            self.logger.log_fill_detail(**detail)
+
     def _capture_event(self, callback, event):
         # Capture the first public callback boundary before metadata/log work.
         monotonic, observed = self._event_monotonic_ns(), self._wall_ns()
@@ -632,6 +657,8 @@ def _callback_entry(name):
         market_token = self._monitor_market_context.set(None)
         if name in _CONCRETE_EVENTS:
             self._observe(self._capture_event, name, args[0])
+        if name in _FILL_DETAIL_EVENTS:
+            self._observe(self._derive_fill_detail, name, args[0])
         hook = 'on_strategy_fill' if name == 'on_order_filled' else 'on_strategy_' + name[3:]
         try:
             return self._business(hook, *args)
