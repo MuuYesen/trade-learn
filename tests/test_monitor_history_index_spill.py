@@ -15,9 +15,9 @@ from tests.windows_private_directory import make_private_test_directory
 
 def settings(directory, *, hot=0, max_history=100_000, batch=2):
     return MonitorSettings(
-        "CTRADER", "ic-test", "123", directory, max_event_history=max_history,
+        "TESTSRC", "ic-test", "123", directory, max_event_history=max_history,
         history_hot_limit=hot, history_spill_batch=batch,
-        framework_strategy_id="IC-001", framework_account_id="CTRADER-123",
+        framework_strategy_id="IC-001", framework_account_id="TESTSRC-123",
     )
 
 
@@ -119,7 +119,7 @@ def test_setitem_does_not_drop_cold_pointer_before_acknowledgement():
 
 def test_low_max_event_history_without_spill_opt_in_still_valid():
     with tempfile.TemporaryDirectory() as directory:
-        MonitorSettings("CTRADER", "s", "a", directory, max_event_history=1024, history_hot_limit=0)
+        MonitorSettings("TESTSRC", "s", "a", directory, max_event_history=1024, history_hot_limit=0)
 
 
 def test_recovery_compact_keeps_fill_and_reference_exact_fields():
@@ -412,7 +412,7 @@ def test_corrupt_or_foreign_index_file_fails_closed_at_startup(tmp_path):
     good.acknowledge("B", "run:B")
     good.maybe_spill()
     good.close()
-    foreign = MonitorSettings("CTRADER", "other-strategy", "123", str(tmp_path), history_hot_limit=1, history_spill_batch=1)
+    foreign = MonitorSettings("TESTSRC", "other-strategy", "123", str(tmp_path), history_hot_limit=1, history_spill_batch=1)
     with pytest.raises(ValueError, match="identity mismatch"):
         len(BoundedPackedHistory(foreign, namespace="fill_event", hot_limit=1, batch=1,
                                  max_bytes=foreign.history_index_max_bytes))

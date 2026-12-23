@@ -21,11 +21,11 @@ TS=1792886400_000000000
 
 
 def reference():
-    return dict(instrument_id='BTCUSDT.BYBIT',side='BUY',price='100.01',price_currency='USDT',
+    return dict(instrument_id='BTCUSDT.TESTVENUE',side='BUY',price='100.01',price_currency='USDT',
         quantity_unit='BTC',source_ts_ns=TS,source_reference='strategy_quote_at_submit')
 
 
-def settings(path):return MonitorSettings('BYBIT','actor-001','BYBIT-001',str(path),account_source='framework')
+def settings(path):return MonitorSettings('TESTSRC','actor-001','TESTSRC-001',str(path),account_source='framework')
 
 
 def make(path,cls=TradeLogStrategy):
@@ -34,7 +34,7 @@ def make(path,cls=TradeLogStrategy):
 
 
 def bar(source='INTERNAL'):
-    return Bar(BarType.from_str('BTCUSDT.BYBIT-1-MINUTE-LAST-'+source),Price.from_str('100.00'),
+    return Bar(BarType.from_str('BTCUSDT.TESTVENUE-1-MINUTE-LAST-'+source),Price.from_str('100.00'),
         Price.from_str('101.00'),Price.from_str('99.00'),Price.from_str('100.50'),Quantity.from_str('2.000'),TS,TS+60_000000000)
 
 
@@ -113,7 +113,7 @@ def test_the_signal_and_the_hook_calculation_share_one_run_and_survive_a_busines
             self.logger.signal({'logic': 'test'})
             raise LookupError('business failure')
     strategy, recorder = make(tmp_path, User)
-    quote = QuoteTick(InstrumentId.from_str('BTCUSDT.BYBIT'), Price.from_str('100'), Price.from_str('101'),
+    quote = QuoteTick(InstrumentId.from_str('BTCUSDT.TESTVENUE'), Price.from_str('100'), Price.from_str('101'),
                       Quantity.from_str('1'), Quantity.from_str('1'), TS, TS)
     with pytest.raises(LookupError):
         strategy.on_quote(quote)
@@ -153,11 +153,11 @@ def test_a_bound_reference_is_immutable_and_its_budget_fails_visibly(tmp_path):
 
 def _bound_logger(tmp_path):
     from dataclasses import replace
-    config = replace(settings(tmp_path), framework_strategy_id='IC-001', framework_account_id='CTRADER-123')
+    config = replace(settings(tmp_path), framework_strategy_id='IC-001', framework_account_id='TESTSRC-123')
     recorder = Recorder()
     logger = TradeLogger(config, recorder=recorder)
     logger.bind_order('C1', 'trace', reference=reference())
-    logger.log_order_intent(dict(client_order_id='C1', instrument_id='BTCUSDT.BYBIT', side='BUY', quantity='1',
+    logger.log_order_intent(dict(client_order_id='C1', instrument_id='BTCUSDT.TESTVENUE', side='BUY', quantity='1',
                                  submit_mono_ns=10, trace_id='trace'),
                             dispatch={'nautilus_api_entry_mono_ns': 12}, observed_ts_ns=TS, observed_mono_ns=12)
     return config, logger, recorder
@@ -166,7 +166,7 @@ def _bound_logger(tmp_path):
 def test_a_reference_is_written_with_the_intent_restored_after_restart_and_cannot_be_rebound(tmp_path):
     from tests.log_events import order_filled
     config, logger, recorder = _bound_logger(tmp_path)
-    logger.record_event('order_filled', order_filled('C1', 'T1', instrument='BTCUSDT.BYBIT', venue_order_id='V1'))
+    logger.record_event('order_filled', order_filled('C1', 'T1', instrument='BTCUSDT.TESTVENUE', venue_order_id='V1'))
     ref = recorder.records[-1]['ext']['order_reference']
     assert ref['price'] == '100.01' and ref['origin_run_id'] == logger.run_id
     assert _kinds(recorder, 'order_intent')[0]['p']['reference_id'] == ref['reference_id']
@@ -184,7 +184,7 @@ def test_an_extra_cannot_erase_an_existing_immutable_order_reference(tmp_path):
     from tests.log_events import order_accepted
     _, logger, _ = _bound_logger(tmp_path)
     with pytest.raises(ValueError, match='identity'):
-        logger.record_event('order_accepted', order_accepted('C1', strategy='IC-001', account='CTRADER-123'),
+        logger.record_event('order_accepted', order_accepted('C1', strategy='IC-001', account='TESTSRC-123'),
                             extra={'order_reference': None})
 
 

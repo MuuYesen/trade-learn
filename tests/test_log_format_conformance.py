@@ -1,9 +1,10 @@
 import json
+from tests.samples import FULL as FULL_DEMO, start as demo_start
 from pathlib import Path
 
 from leafquant_monitor.log.conformance import check
 
-DEMO = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo" / "mt5-log.jsonl"
+DEMO = FULL_DEMO
 
 
 def _lines():
@@ -11,16 +12,16 @@ def _lines():
 
 
 def test_a_wellformed_run_reports_the_gaps_it_really_has():
-    failures = check(_lines(), source="MT5", account_id="99000001")
+    failures = check(_lines(), source=demo_start()["source"], account_id=demo_start()["account_id"])
     # the converted five-minute window has orders whose intent/response lie outside it: reported, never ignored
     assert any("without an order_intent" in f or "no fill has" in f or "without an OrderAccepted" in f for f in failures)
     assert not any(f.startswith("line ") for f in failures)  # but every line is valid
 
 
 def test_identity_legacy_lines_and_old_kinds_are_failures():
-    legacy = ['{"schema_version":1,"source":"MT5","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}']
+    legacy = ['{"schema_version":1,"source":"TESTSRC","strategy_id":"s","account_id":"a","run_id":"r","record_id":"r:1","kind":"heartbeat","source_ts_ns":null,"observed_ts_ns":1797670100000000000,"observed_mono_ns":1,"fields":{}}']
     assert any("schema_version" in f for f in check(legacy, require_account=False, require_delays=False))
-    wrong = check(_lines(), source="IBKR", require_account=False, require_delays=False)
+    wrong = check(_lines(), source="ANOTHER", require_account=False, require_delays=False)
     assert any("run_start source" in f for f in wrong)
 
 

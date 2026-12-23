@@ -1,7 +1,7 @@
 """Quick successive runs against ONE state directory: no run's records may be left behind.
 
 Real native recorder, one OS process per run (so a run can be SIGKILLed mid-window), real sender with a mock queue.
-Mirrors the 2026-12-20 MT5 incident: run A stops cleanly, run B runs and is killed, run C exits seconds after start,
+Mirrors the 2026-12-20 production incident: run A stops cleanly, run B runs and is killed, run C exits seconds after start,
 run D runs on. Every run's records must reach the queue as source chunks, and no segment may be deleted before its
 archive receipt."""
 import json
@@ -18,7 +18,7 @@ CHILD = r'''
 import os, signal, sys, time
 from leafquant_monitor.logger import MonitorSettings, TradeLogger
 state, tag, n, how = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
-lg = TradeLogger(MonitorSettings("MT5", "s", "a", state))
+lg = TradeLogger(MonitorSettings("TESTSRC", "s", "a", state))
 for i in range(n):
     lg.record("ext", dict(name="marker", fields=dict(tag=tag, i=i)), source_ts_ns=time.time_ns())
 lg.recorder.flush()
@@ -72,7 +72,7 @@ def test_every_run_left_behind_by_kill_or_fast_exit_is_delivered_before_any_segm
 
     state = tmp_path / "state"
     state.mkdir(mode=0o700)
-    settings = MonitorSettings("MT5", "s", "a", str(state), receipt_origin="https://receipts.example.org",
+    settings = MonitorSettings("TESTSRC", "s", "a", str(state), receipt_origin="https://receipts.example.org",
                                archive_binding_id="internal-test")
     queue = Queue()
     for tag, how in (("A", "close"), ("B", "kill"), ("C", "exit"), ("D", "close")):
@@ -118,7 +118,7 @@ def test_a_second_process_on_a_held_state_directory_fails_loudly_and_loses_nothi
         holder.stderr.close()
     # The killed holder's records, and a later clean run, are both delivered.
     assert _run(state, "D", "close").returncode == 0
-    settings = MonitorSettings("MT5", "s", "a", str(state), receipt_origin="https://receipts.example.org",
+    settings = MonitorSettings("TESTSRC", "s", "a", str(state), receipt_origin="https://receipts.example.org",
                                archive_binding_id="internal-test")
     queue = Queue()
     sender = SegmentSender(settings, queue, "queue", receipt_client=NoReceipts())

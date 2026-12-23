@@ -33,8 +33,8 @@ class _Recorder:
 
 def _settings(tmp_path, **changes):
     make_private_test_directory(tmp_path)
-    settings = MonitorSettings("CTRADER", "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
-                               framework_account_id="CTRADER-123")
+    settings = MonitorSettings("TESTSRC", "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
+                               framework_account_id="TESTSRC-123")
     return replace(settings, **changes) if changes else settings
 
 
@@ -42,7 +42,7 @@ def test_a_foreign_account_and_a_rejected_append_are_visible(tmp_path):
     recorder = _Recorder()
     logger = TradeLogger(_settings(tmp_path), recorder=recorder)
     with pytest.raises(ValueError):
-        logger.record_event("order_filled", order_filled("C1", "T1", account="CTRADER-999"))
+        logger.record_event("order_filled", order_filled("C1", "T1", account="TESTSRC-999"))
     recorder.append = lambda _: False
     with pytest.raises(RuntimeError):
         logger.record("heartbeat", {"expected_running": True})

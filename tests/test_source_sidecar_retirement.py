@@ -17,7 +17,7 @@ class Queue:
 def outbox(tmp_path):
     make_private_test_directory(tmp_path)
     folder=tmp_path/'segments';folder.mkdir();q=Queue()
-    sender=SourceFileSender(tmp_path/'outbox.sqlite',q,'https://test.fifo','BYBIT','strategy','account','public-jsonl-v1',archive_binding_id='internal-test')
+    sender=SourceFileSender(tmp_path/'outbox.sqlite',q,'https://test.fifo','TESTSRC','strategy','account','public-jsonl-v1',archive_binding_id='internal-test')
     yield sender,folder,q
     sender.close()
 

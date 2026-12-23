@@ -72,8 +72,8 @@ def test_snapshot_account_mapping_queries_native_but_keeps_outer_binding():
     seen = []
     cache = NS(account=lambda identity: seen.append(str(identity)))
     result = framework_snapshot(cache, 'stable-business-account', 'business-grid',
-        observed_ts_ns=200, framework_account_id='BYBIT-001', framework_strategy_id='Grid-000')
-    assert seen == ['BYBIT-001']
+        observed_ts_ns=200, framework_account_id='TESTSRC-001', framework_strategy_id='Grid-000')
+    assert seen == ['TESTSRC-001']
     assert result['account_id'] == 'stable-business-account'
-    assert result['framework_account_id'] == 'BYBIT-001'
+    assert result['framework_account_id'] == 'TESTSRC-001'
     assert result['framework_strategy_id'] == 'Grid-000'

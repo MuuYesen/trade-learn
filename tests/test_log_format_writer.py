@@ -5,7 +5,7 @@ import pytest
 from leafquant_monitor.log import Decoder
 from leafquant_monitor.log.writer import LogWriter
 
-IDENT = dict(source="MT5", strategy_id="s", account_id="a", trade_learn="0.5.2", nautilus="2.0.0rc7",
+IDENT = dict(source="TESTSRC", strategy_id="s", account_id="a", trade_learn="0.5.2", nautilus="2.0.0rc7",
              clock_domain="POSIX_MONOTONIC")
 T0 = 1797670100000000000
 

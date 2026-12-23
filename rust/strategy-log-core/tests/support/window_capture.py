@@ -6,7 +6,7 @@ from leafquant_monitor.sqs_transport import Envelope
 class Queue:
  def __init__(self): self.messages=[]
  def send_message(self,**kwargs):self.messages.append(kwargs['MessageBody'])
-q=Queue(); d=Path(sys.argv[1]); s=SourceFileSender(d/'outbox.sqlite',q,'https://test.fifo','BYBIT','strategy','account','public-jsonl-v1',archive_binding_id='test')
+q=Queue(); d=Path(sys.argv[1]); s=SourceFileSender(d/'outbox.sqlite',q,'https://test.fifo','TESTSRC','strategy','account','public-jsonl-v1',archive_binding_id='test')
 expected=b''
 for line in sys.stdin:
  cmd=line.strip()

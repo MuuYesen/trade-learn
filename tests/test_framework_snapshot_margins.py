@@ -48,24 +48,24 @@ def test_cash_margin_not_applicable_and_missing_margin_report_remain_distinct():
 def test_snapshot_uses_explicit_native_actor_filter_and_keeps_original_owner():
     captured=[]
     account=NS(account_type=AccountType.CASH,last_event=NS(ts_event=1,ts_init=2,is_reported=True,info={},margins=[]),balances=lambda:{})
-    position=NS(id='p',instrument_id=InstrumentId.from_str('BTCUSDT.BYBIT'),account_id=AccountId('BYBIT-001'),strategy_id='NativeGrid-000',quantity=1)
+    position=NS(id='p',instrument_id=InstrumentId.from_str('BTCUSDT.TESTVENUE'),account_id=AccountId('TESTSRC-001'),strategy_id='NativeGrid-000',quantity=1)
     def positions(**kwargs):captured.append(kwargs);return [position] if str(kwargs['strategy_id'])=='NativeGrid-000' else []
     cache=NS(account=lambda _:account,positions_open=positions,orders_open=lambda **kwargs:captured.append(kwargs) or [],orders_inflight=lambda **kwargs:captured.append(kwargs) or [])
-    result=framework_snapshot(cache,'BYBIT-001','business-grid',framework_strategy_id='NativeGrid-000',observed_ts_ns=3)
+    result=framework_snapshot(cache,'TESTSRC-001','business-grid',framework_strategy_id='NativeGrid-000',observed_ts_ns=3)
     assert all(str(item['strategy_id'])=='NativeGrid-000' for item in captured)
     assert result['framework_strategy_id']=='NativeGrid-000'
     assert result['positions'][0]['strategy_id']=='NativeGrid-000'
 
 
-def test_official_account_state_preserves_ctrader_funds_info_without_computation():
+def test_official_account_state_preserves_adapter_private_info_without_computation():
     currency=Currency.from_str('USD')
-    info={'ctrader_funds':{'schema_version':1,'currency':'USD','raw':{'balance':'100.001','equity':'102.002'}}}
-    event=AccountState(AccountId('CTRADER-123'),AccountType.MARGIN,
+    info={'vendor_funds':{'schema_version':1,'currency':'USD','raw':{'balance':'100.001','equity':'102.002'}}}
+    event=AccountState(AccountId('TESTSRC-123'),AccountType.MARGIN,
         [AccountBalance(Money.from_str('102.00 USD'),Money.from_str('12.00 USD'),Money.from_str('90.00 USD'))],
         [],True,UUID4(),100,101,base_currency=currency,info=info)
     account=NS(account_type=AccountType.MARGIN,last_event=event,balances=lambda:{currency:event.balances[0]})
     cache=NS(account=lambda _:account,positions_open=lambda **_:[],orders_open=lambda **_:[],orders_inflight=lambda **_:[])
-    result=framework_snapshot(cache,'CTRADER-123','strategy-001',observed_ts_ns=200)
+    result=framework_snapshot(cache,'TESTSRC-123','strategy-001',observed_ts_ns=200)
     assert result['native_info']==info
     assert result['equity'] is None
     assert result['missing']['equity']=='not_exposed_as_standard_field'

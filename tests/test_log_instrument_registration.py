@@ -13,7 +13,7 @@ class _Logger:
     def __init__(self, lines):
         from leafquant_monitor.logger import TradeLogger
         self._instruments = {}
-        self.writer = LogWriter("run-1", dict(source="MT5", strategy_id="s", account_id="a", trade_learn="0.5.5",
+        self.writer = LogWriter("run-1", dict(source="TESTSRC", strategy_id="s", account_id="a", trade_learn="0.5.5",
                                               nautilus="2.0.0rc7", clock_domain="POSIX_MONOTONIC"),
                                 lambda line: lines.append(line) or True)
         self.register_instrument = lambda metadata: TradeLogger.register_instrument(self, metadata)
@@ -26,23 +26,23 @@ def _start_records(lines):
 def test_an_instrument_is_in_run_start_before_the_first_record_after_registration():
     lines = []
     logger = _Logger(lines)
-    logger.register_instrument(dict(id="XAUUSD.MT5", multiplier="100", is_inverse=False, quote_currency="USD"))
-    logger.writer.emit("order_intent", dict(client_order_id="C1", instrument_id="XAUUSD.MT5", side="BUY",
+    logger.register_instrument(dict(id="XAUUSD.TESTVENUE", multiplier="100", is_inverse=False, quote_currency="USD"))
+    logger.writer.emit("order_intent", dict(client_order_id="C1", instrument_id="XAUUSD.TESTVENUE", side="BUY",
                                             decision_mono_ns=1, submit_mono_ns=2, timing_origin="sdk_submit_call"),
                        obs=1797670154000000000)
     start = _start_records(lines)[0]["p"]
-    assert start["instruments"] == [dict(id="XAUUSD.MT5", multiplier="100", is_inverse=False, quote_currency="USD")]
+    assert start["instruments"] == [dict(id="XAUUSD.TESTVENUE", multiplier="100", is_inverse=False, quote_currency="USD")]
     assert json.loads(lines[0])["kind"] == "run_start"  # written before the order_intent that follows
 
 
 def test_a_second_registration_of_the_same_instrument_changes_nothing_and_unknown_metadata_is_ignored():
     lines = []
     logger = _Logger(lines)
-    logger.register_instrument(dict(id="BTCUSD.MT5", multiplier="1", is_inverse=False))
-    logger.register_instrument(dict(id="BTCUSD.MT5", multiplier="2", is_inverse=True))
+    logger.register_instrument(dict(id="BTCUSD.TESTVENUE", multiplier="1", is_inverse=False))
+    logger.register_instrument(dict(id="BTCUSD.TESTVENUE", multiplier="2", is_inverse=True))
     logger.register_instrument(None)
     logger.register_instrument({})
-    assert logger._instruments == {"BTCUSD.MT5": dict(id="BTCUSD.MT5", multiplier="1", is_inverse=False)}
+    assert logger._instruments == {"BTCUSD.TESTVENUE": dict(id="BTCUSD.TESTVENUE", multiplier="1", is_inverse=False)}
 
 
 def test_the_strategy_registers_the_instrument_of_an_order_before_writing_its_intent():
@@ -54,7 +54,7 @@ def test_the_strategy_registers_the_instrument_of_an_order_before_writing_its_in
                              take_tl_entry=lambda: None)
     fake = SimpleNamespace(
         logger=logger, _intent_request=lambda order, anchor: dict(client_order_id="C1"),
-        _instrument_metadata=lambda order: dict(id="XAUUSD.MT5", multiplier="100", is_inverse=False))
+        _instrument_metadata=lambda order: dict(id="XAUUSD.TESTVENUE", multiplier="100", is_inverse=False))
     TradeLogStrategy._write_intent(fake, SimpleNamespace(), (1, 2), (3, 4))
     assert [step for step, _ in seen] == ["register", "intent"]
     assert seen[0][1]["multiplier"] == "100"

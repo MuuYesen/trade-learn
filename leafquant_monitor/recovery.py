@@ -13,7 +13,7 @@ import zlib
 
 KINDS={'order_intent','order_filled'}
 # The index is a sliding window over the raw-log retention (30 days), not a forever-growing archive: a strategy that
-# trades ~3k orders a day holds ~200k compact facts (~350 MB measured on the MT5 demo) in that window, so the byte budget
+# trades ~3k orders a day holds ~200k compact facts (~350 MB measured on a demo account) in that window, so the byte budget
 # and the identity count leave about 80% headroom; emptied pages are returned to the filesystem after every sweep. Facts older than the window are dropped by ``_maintain`` before the budget check.
 RETENTION_SECONDS=30*24*3600
 MAX_BYTES=640*1024*1024

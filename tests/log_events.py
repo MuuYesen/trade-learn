@@ -9,7 +9,7 @@ from nautilus_trader.model import (AccountId, ClientOrderId, Currency, Instrumen
 _ids = itertools.count(1)
 
 
-def order_filled(client_order_id, trade_id, *, strategy="IC-001", account="CTRADER-123", instrument="BTCUSD.CTRADER",
+def order_filled(client_order_id, trade_id, *, strategy="IC-001", account="TESTSRC-123", instrument="BTCUSD.TESTVENUE",
                  qty="0.01", px="100.25", ts_event=1_797_000_000_000_000_000, event_uuid=None, venue_order_id=None, commission="0"):
     usd = Currency.from_str("USD")
     return OrderFilled(TraderId("T-001"), StrategyId(strategy), InstrumentId.from_str(instrument),
@@ -19,7 +19,7 @@ def order_filled(client_order_id, trade_id, *, strategy="IC-001", account="CTRAD
                        PositionId("P1"), Money.from_str(f"{commission} USD"))
 
 
-def order_accepted(client_order_id, *, strategy="IC-001", account="CTRADER-123", instrument="BTCUSD.CTRADER",
+def order_accepted(client_order_id, *, strategy="IC-001", account="TESTSRC-123", instrument="BTCUSD.TESTVENUE",
                    ts_event=1_797_000_000_000_000_000, venue_order_id=None):
     return OrderAccepted(TraderId("T-001"), StrategyId(strategy), InstrumentId.from_str(instrument),
                          ClientOrderId(client_order_id), VenueOrderId(venue_order_id or f"V{next(_ids)}"),

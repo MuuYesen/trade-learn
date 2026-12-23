@@ -23,7 +23,7 @@ def _private_tmp_directory(tmp_path):
 
 
 def settings(tmp_path, *, account_source='framework'):
-    return MonitorSettings('BYBIT', 'strategy-001', 'BYBIT-001', str(tmp_path), account_source=account_source)
+    return MonitorSettings('TESTSRC', 'strategy-001', 'TESTSRC-001', str(tmp_path), account_source=account_source)
 
 
 def make(tmp_path, cls=TradeLogStrategy, **kwargs):
@@ -35,8 +35,8 @@ def make(tmp_path, cls=TradeLogStrategy, **kwargs):
 
 def event():
     return OrderAccepted(TraderId('TRADER-001'), StrategyId('strategy-001'),
-        InstrumentId.from_str('BTCUSDT.BYBIT'), ClientOrderId('cid'), VenueOrderId('venue'),
-        AccountId('BYBIT-001'), UUID4(), 100, 101, False)
+        InstrumentId.from_str('BTCUSDT.TESTVENUE'), ClientOrderId('cid'), VenueOrderId('venue'),
+        AccountId('TESTSRC-001'), UUID4(), 100, 101, False)
 
 
 @pytest.mark.parametrize('name', [name for name in dir(Strategy) if name.startswith('on_')]
@@ -242,7 +242,7 @@ def test_business_exception_is_recorded_and_reraised(tmp_path):
 
 def test_market_callbacks_only_cache_qualified_summary(tmp_path):
     strategy, recorder = make(tmp_path)
-    quote = QuoteTick(InstrumentId.from_str('BTCUSDT.BYBIT'), Price.from_str('100.1'),
+    quote = QuoteTick(InstrumentId.from_str('BTCUSDT.TESTVENUE'), Price.from_str('100.1'),
                       Price.from_str('100.2'), Quantity.from_str('1'), Quantity.from_str('1'), 10, 11)
     strategy.on_quote(quote)
     assert [row for row in recorder.records if row['kind'] != 'run_start'] == []
@@ -347,7 +347,7 @@ def test_official_book_deltas_cache_receipt_before_business_without_persisting_f
         def on_strategy_book_deltas(self, item):
             seen.append(self._monitor_market[str(item.instrument_id)]['source_ts_ns'])
     strategy, recorder = make(tmp_path, User)
-    instrument = InstrumentId.from_str('BTCUSDT.BYBIT')
+    instrument = InstrumentId.from_str('BTCUSDT.TESTVENUE')
     delta = OrderBookDelta(instrument, BookAction.ADD,
         BookOrder(OrderSide.BUY, Price.from_str('100.00'), Quantity.from_str('1.000'), 1), 0, 1, 100, 101)
     item = OrderBookDeltas(instrument, [delta])
@@ -388,7 +388,7 @@ def test_reported_instrument_metadata_comes_from_the_public_cache(tmp_path):
 
 
 def test_framework_actor_binding_can_differ_from_stable_business_binding(tmp_path):
-    monitor=MonitorSettings('BYBIT','business-grid','BYBIT-001',str(tmp_path),account_source='framework',framework_strategy_id='NativeGrid-000')
+    monitor=MonitorSettings('TESTSRC','business-grid','TESTSRC-001',str(tmp_path),account_source='framework',framework_strategy_id='NativeGrid-000')
     strategy=TradeLogStrategy(StrategyConfig(strategy_id=StrategyId('NativeGrid-000')),monitor=monitor,recorder=Recorder())
     strategy.on_start()
     assert strategy.monitor_error is not None  # unregistered clock is diagnostic; no trading starts.
@@ -421,7 +421,7 @@ def test_public_entry_diagnostic_failure_does_not_change_real_submission(tmp_pat
 
 def test_missing_public_clock_writes_no_intent_instead_of_inventing_an_entry(tmp_path):
     strategy,recorder=make(tmp_path)
-    order=SimpleNamespace(client_order_id='cid',instrument_id='BTCUSDT.BYBIT',side='BUY',quantity='1',price=None)
+    order=SimpleNamespace(client_order_id='cid',instrument_id='BTCUSDT.TESTVENUE',side='BUY',quantity='1',price=None)
     strategy._write_intent(order,(1,2),None)
     assert not [row for row in recorder.records if row['kind']=='order_intent']
 
