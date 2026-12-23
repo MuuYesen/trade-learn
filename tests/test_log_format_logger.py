@@ -37,11 +37,10 @@ def _logger(tmp_path):
     return TradeLogger(settings, recorder=recorder), recorder
 
 
-def _account_state(equity="1000.00", ts=1_797_000_000_000_000_000, facts=None):
+def _account_state(equity="1000.00", ts=1_797_000_000_000_000_000):
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str(f"{equity} USD"), Money.from_str("0.00 USD"), Money.from_str(f"{equity} USD"))
-    return AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd,
-                        {"account_facts": facts} if facts else None)
+    return AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd)
 
 
 def _cache(state):
@@ -131,26 +130,32 @@ def test_startup_flatten_is_a_lifecycle_phase_and_its_orders_are_traceable(tmp_p
     logger.close()
 
 
-def test_adapter_account_facts_become_positions_valuation_and_exposure_not_part_of_the_official_body(tmp_path):
-    logger, recorder = _logger(tmp_path)
-    facts = {"version": 2, "account": {"currency": "USD", "equity": "946.55", "available_margin": "945.61",
-                                       "margin_used": "0.94", "balance": "946.59", "unrealized_pnl": "-0.04"},
-             "account_ts_ns": 1_797_000_000_000_000_000, "positions_complete": True,
-             "positions_ts_ns": 1_797_000_000_000_000_001, "positions_method": "open_price",
-             "positions": [{"instrument": "BTCUSD.CTRADER", "side": "BUY", "qty": "0.010", "avg_price": "47122.56",
-                            "market_value": "471.22560", "position_id": "9000000137", "mark_price": "47118.14",
-                            "valuation": {"method": "open_price", "ccy": "USD", "ts": 1_797_000_000_000_000_001}}]}
-    cache = _cache(_account_state(facts=facts))
-    assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
-    decoder = Decoder()
-    snap = next(r for r in map(decoder.feed, recorder.lines) if r.kind == "account_snapshot")
-    assert "account_facts" not in json.dumps(snap.payload["state"])
-    assert snap.payload["positions"]["complete"] is True
-    assert snap.payload["positions"]["reports"][0]["position_side"] == "LONG"
-    assert snap.ext["account"]["equity"] == "946.55" and snap.ext["gross_exposure"]["method"] == "open_price"
-    assert snap.ext["gross_exposure"]["value"] == "471.22560"
-    assert snap.ext["positions"]["BTCUSD.CTRADER"]["market_value"] == "471.22560"
-    logger.close()
+def test_unrealized_and_cash_balance_come_from_the_cache_marks_and_are_absent_without_a_mark(tmp_path):
+    from decimal import Decimal
+    from nautilus_trader.model import Currency, Money, Price
+
+    class Instrument:
+        def notional_value(self, quantity, price):
+            return Money(Decimal(str(quantity)) * Decimal(str(price)), Currency.from_str("USD"))
+
+        def make_price(self, value):
+            return Price.from_str(f"{value:.2f}")
+
+    position = _position()
+    position.unrealized_pnl = lambda price: Money(Decimal("-0.19"), Currency.from_str("USD"))
+    for mark, expected in ((Price.from_str("47100.00"), {"unrealized_pnl": "-0.19", "balance": "1000.19"}),
+                           (None, {})):
+        logger, recorder = _logger(tmp_path)
+        cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [position],
+                   orders_open=lambda **_: [], instrument=lambda _id: Instrument(), price=lambda _id, kind, m=mark: m)
+        assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
+        snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+        account = snap.ext["account"]
+        assert account["equity"] == "1000.00" and account["available_margin"] == "1000.00"
+        assert {k: account.get(k) for k in expected} == expected
+        assert set(account) - {"equity", "margin_used", "available_margin"} == set(expected)
+        logger.close()
+        tmp_path = tmp_path / "again"
 
 
 def _position(instrument="BTCUSD.CTRADER", qty="0.01"):
@@ -159,7 +164,7 @@ def _position(instrument="BTCUSD.CTRADER", qty="0.01"):
               ts_last=1_797_000_000_000_000_000, id=PositionId("P1"), avg_px_open=47000.0)
 
 
-def test_without_adapter_facts_exposure_is_valued_from_the_cache_marks_with_basis_portfolio(tmp_path):
+def test_without_adapter_facts_exposure_is_valued_at_the_open_price_from_the_cache(tmp_path):
     from decimal import Decimal
     from nautilus_trader.model import Currency, Money, Price
 
@@ -167,22 +172,25 @@ def test_without_adapter_facts_exposure_is_valued_from_the_cache_marks_with_basi
         def notional_value(self, quantity, price):
             return Money(Decimal(str(quantity)) * Decimal(str(price)), Currency.from_str("USD"))
 
+        def make_price(self, value):
+            return Price.from_str(f"{value:.2f}")
+
     logger, recorder = _logger(tmp_path)
     cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [_position()],
                orders_open=lambda **_: [], instrument=lambda _id: Instrument(),
-               price=lambda _id, kind: Price.from_str("47100.00") if str(kind) == "MID" else None)
+               price=lambda _id, kind: None)
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
-    assert snap.ext["gross_exposure"]["basis"] == "portfolio" and snap.ext["gross_exposure"]["method"] == "mark_mid"
-    assert snap.ext["gross_exposure"]["value"] == "471.0000" or snap.ext["gross_exposure"]["value"].startswith("471")
-    assert snap.ext["positions"]["BTCUSD.CTRADER"]["valuation"]["method"] == "mark_mid"
+    assert snap.ext["gross_exposure"]["method"] == "open_price" and "basis" not in snap.ext["gross_exposure"]
+    assert snap.ext["gross_exposure"]["value"].startswith("470")  # 0.01 x 47000, no mark needed
+    assert snap.ext["positions"]["BTCUSD.CTRADER"]["valuation"]["method"] == "open_price"
     logger.close()
 
 
-def test_a_position_without_a_mark_leaves_the_valuation_out_not_guessed(tmp_path):
+def test_a_position_without_an_open_price_leaves_the_valuation_out_not_guessed(tmp_path):
     logger, recorder = _logger(tmp_path)
     cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [_position()],
-               orders_open=lambda **_: [], instrument=lambda _id: object(), price=lambda _id, kind: None)
+               orders_open=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert "gross_exposure" not in snap.ext and "positions" not in snap.ext
@@ -241,3 +249,16 @@ def test_rebalance_batch_records_decode_render_and_terminals_need_outcome(tmp_pa
     with pytest.raises(InvalidRecord, match="phase"):
         logger.log_rebalance("B3", "paused")
         decoder.feed(recorder.lines[-1])
+
+
+def test_the_adapter_private_info_of_the_account_state_is_never_logged(tmp_path):
+    usd = Currency.from_str("USD")
+    balance = AccountBalance(Money.from_str("1000.00 USD"), Money.from_str("0.00 USD"), Money.from_str("1000.00 USD"))
+    state = AccountState(AccountId("CTRADER-123"), AccountType.MARGIN, [balance], [], True, UUID4(),
+                         1_797_000_000_000_000_000, 1_797_000_000_000_000_000, usd,
+                         {"ctrader_funds": {"raw": {"balance": "1"}}, "ctrader_raw_snapshot": {"x": 1}})
+    logger, recorder = _logger(tmp_path)
+    assert logger.sample_account(_cache(state), observed_ts_ns=1_797_000_100_000_000_000)
+    snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert "info" not in snap.payload["state"] and "ctrader" not in json.dumps(snap.payload)
+    logger.close()

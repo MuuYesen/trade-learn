@@ -269,16 +269,12 @@ class TradeLogStrategy(Strategy):
         event = getattr(account, 'last_event', None)
         if event is None:
             return None
-        state, facts = reports.split_account_facts(reports.account_state_dict(event))
-        if facts is not None and facts.get('account'):
-            scalars = {k: v for k, v in facts['account'].items() if v is not None}
-            scalars['ccy'] = scalars.pop('currency', None) or state.get('base_currency')
-        else:
-            balances = state.get('balances') or []
-            base = next((b for b in balances if b.get('currency') == state.get('base_currency')), None) or (balances[0] if balances else None)
-            if base is None:
-                return None
-            scalars = dict(equity=base['total'], margin_used=base['locked'], available_margin=base['free'], ccy=base['currency'])
+        state = reports.account_state_dict(event)
+        scalars = reports.account_scalars(state)
+        if scalars is None:
+            return None
+        scalars['ccy'] = state.get('base_currency') or next(
+            (b['currency'] for b in state['balances'] if b.get('currency')), None)
         if not scalars.get('ccy'):
             return None
         return scalars, state['ts_event']

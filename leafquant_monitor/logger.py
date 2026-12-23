@@ -662,23 +662,23 @@ class TradeLogger:
         account = cache.account(native_account)
         if account is None or getattr(account, 'last_event', None) is None:
             return None
-        state, facts = reports.split_account_facts(reports.account_state_dict(account.last_event))
+        state = reports.account_state_dict(account.last_event)
         if not state.get('balances'):
             return None  # an empty/failed query result is no account state: never written
         actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
         orders = cache.orders_open(strategy_id=actor, account_id=native_account)
         order_reports = [reports.order_report(o, account_id=native_account, ts_init=observed_ts_ns) for o in orders]
-        if facts is not None:
-            # The adapter states the account-wide positions and their valuation itself (broker truth).
-            positions_block, ext = reports.facts_snapshot(facts, account_id=native_account, ts_init=observed_ts_ns)
-            position_reports = positions_block['reports']
-        else:
-            positions = cache.positions_open(strategy_id=actor, account_id=native_account)
-            position_reports = [reports.position_report(p, account_id=native_account, ts_init=observed_ts_ns)
-                                for p in positions]
-            positions_block = dict(complete=True, reports=position_reports)
-            # No adapter facts: value the positions with Nautilus' own marks (basis=portfolio); absent without a mark.
-            ext = reports.portfolio_valuation(cache, positions, observed_ns=observed_ts_ns)
+        positions = cache.positions_open(strategy_id=actor, account_id=native_account)
+        position_reports = [reports.position_report(p, account_id=native_account, ts_init=observed_ts_ns)
+                            for p in positions]
+        positions_block = dict(complete=True, reports=position_reports)
+        # The same for every adapter: positions valued at their open price; unrealized (and so the cash balance) from
+        # the cache marks. What cannot be known is absent.
+        ext = reports.open_price_valuation(cache, positions, observed_ns=observed_ts_ns)
+        base = state.get('base_currency')
+        scalars = reports.account_scalars(state, reports.unrealized_from_marks(cache, positions, base))
+        if scalars is not None:
+            ext = dict(ext or {}, account=scalars)
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
         # report_id/ts_init are fresh per sample and must not make an unchanged account look changed
         def stable(rows):
