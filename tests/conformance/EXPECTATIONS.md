@@ -14,8 +14,7 @@
 
 ## TL + tl-store MT5（Demo；负责人 fcad1522）
 - `--source MT5 --account-id <登录号> --require-fill-detail`。
-- 每笔成交都有 `fill_detail`（`realized.status`：开仓 `not_applicable`，平仓 `complete` 且有 `amount`/`ccy`/`gross_realized_pnl`/`swap`），按 `trade_id` 与 `order_filled` 对得上；`fee_gross_paid−fee_gross_rebate` 与 `order_filled.commission` 同一笔费用的两种口径，不相加。
-- 开仓成交之后出现 `order_margin`（`fill_id` 对得上成交）。
+- 每笔成交都有 `fill_detail`（`realized.status`：开仓 `not_applicable`，平仓 `complete` 且有 `amount`/`ccy`/`gross_realized_pnl`），按 `trade_id` 与 `order_filled` 对得上；`fee_gross_paid−fee_gross_rebate` 与 `order_filled.commission` 同一笔费用的两种口径，不相加。
 - 没有 `mt5_deal`、`mt5_deal_coverage`、`account_flow_coverage`、`fill_fact`、`clock_calibration`、`order_event` 记录。
 - 首个应答是 Nautilus `OrderAccepted`（其 `mono` 是应答接收时钟）；失败下单是 `OrderRejected`/`OrderDenied`，各带 `reason`。
 - 账户快照的 `ext.account` 有 `equity`/`available_margin`/`margin_used`，`ext.gross_exposure.method=open_price`；`ext.positions` 每个持仓有 `market_value`、`valuation`、`avg_price`。
@@ -24,7 +23,7 @@
 - `--source IBKR --account-id <DU…> --expect-session-close`（跨过一个美股收盘时）。
 - 休市期间不下单也要满足：`run_start`、`account_snapshot`（心跳）、`lifecycle`；收盘后 15 分钟内有一条 `session_close`（`calendar=XNYS`、`trade_date`、`account{…ccy}`；迟到补采带 `late_sample=true` 且无 `pnl`），重启后只补最近一个未记录的会话。
 - 基准收盘（若声明了基准）经标准日线请求取得，`session_close.benchmark` 有 `close`；取不到时迟到样本省略 `benchmark`，在窗口内不封口。
-- 纸盘有成交时：成交费用在 `order_filled.commission`；卖出 `fill_detail.realized.status` 为 `unknown`（IB 执行回调不带盈亏），买入 `not_applicable`；`order_margin` 不要求。
+- 纸盘有成交时：成交费用在 `order_filled.commission`；卖出 `fill_detail.realized.status` 为 `unknown`（IB 执行回调不带盈亏），买入 `not_applicable`。
 - 适配器不写任何自拼记录（没有 `account_observation`、`fill_fact`、`order_event`、`mt5_*`）；IBKR 策略目录里的自建运行时（`generic_records`/`fill_tap`/`native_runtime`/`nautilus_ibkr_evidence`）已删除，策略是普通 TL 策略。
 
 ## TL + tl-store cTrader（暂缓，已停用策略；不阻塞切换）
