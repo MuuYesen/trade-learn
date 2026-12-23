@@ -58,9 +58,10 @@ def win_rate_from_counts(wins, total, *, as_decimal=False):
 
 
 def daily_win_rate(daily_returns):
-    """Share of up days among the days that moved: up / (up + down), as a float; zero-return days stay out of
-    the denominator and ``None`` is returned when no day moved. For a daily return series, not the round-trip
-    rate of :func:`win_rate_from_counts`, whose total keeps zero-PnL trades."""
+    """Up days over (up + down) days of a daily return series, as a float.
+
+    Zero-return days stay out of the denominator and ``None`` is returned when no day moved. This is not
+    the round-trip rate of :func:`win_rate_from_counts`, whose total keeps zero-PnL trades."""
     up = down = 0
     for value in daily_returns:
         if value is None or value != value:  # a missing day is not a day that moved
