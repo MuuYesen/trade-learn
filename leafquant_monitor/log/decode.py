@@ -92,12 +92,6 @@ def _validate_payload(kind, payload):
                 raise InvalidRecord(f"rebalance_batch.{key}: required on a terminal phase")
     if kind == "lifecycle" and payload.get("state") not in (None, "engaged", "released"):
         raise InvalidRecord("lifecycle.state: engaged or released")
-    if kind == "broker_daily":
-        for key in ("fills", "positions", "flows"):
-            if type(payload["complete"].get(key)) is not bool:
-                raise InvalidRecord(f"broker_daily.complete.{key}: expected bool")
-        for key in ("from_ns", "to_ns"):
-            _check_type(payload["window"].get(key), "ns", f"broker_daily.window.{key}")
     if kind == "fill_detail":
         spec = FORMAT["realized"]
         realized = payload["realized"]
@@ -172,11 +166,6 @@ def _parse(line):
             _check_type(value, typ, f"ext.margin_interval.{key}")
         if interval["to_ns"] < interval["from_ns"]:
             raise InvalidRecord("ext.margin_interval: to_ns before from_ns")
-    if obj["kind"] == "broker_daily":
-        for flow in (ext or {}).get("broker_flows", []):
-            if (not isinstance(flow, dict) or flow.get("kind") not in FORMAT["broker_flow_kinds"]
-                    or not isinstance(flow.get("id"), str) or not isinstance(flow.get("amount"), str)):
-                raise InvalidRecord("broker_daily.ext.broker_flows: id, amount and a closed kind required")
     return obj
 
 
