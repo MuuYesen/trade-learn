@@ -450,6 +450,14 @@ class TradeLogger:
         entry, self._pending_tl_entry = self._pending_tl_entry, None
         return entry
 
+    def log_market_quote(self, *, client_order_id, instrument_id, quote, observed_ts_ns=None, observed_mono_ns=None):
+        """The best bid/ask the strategy had in the cache when it submitted ``client_order_id`` (one small record per
+        order; nothing when the cache holds no quote)."""
+        payload = dict(client_order_id=str(client_order_id), instrument_id=str(instrument_id),
+                       quote_source='strategy_consumed_bbo_at_submit', bid_price=str(quote.bid_price),
+                       ask_price=str(quote.ask_price), ts_event_ns=int(quote.ts_event))
+        return self._emit('market_quote', payload, observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns)
+
     def log_order_intent(self, request, *, dispatch, decision=None, details=None, observed_ts_ns=None, observed_mono_ns=None):
         """One ``order_intent`` per order, written BEFORE the order reaches Nautilus. ``decision`` is the TL entry
         (clocks + market callback), absent for SDK-origin submissions; the quote comes from the bound reference."""

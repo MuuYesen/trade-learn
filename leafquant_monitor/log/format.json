@@ -288,6 +288,23 @@
         ]
       }
     },
+    "market_quote": {
+      "required": {
+        "client_order_id": "str",
+        "instrument_id": "str",
+        "quote_source": "str",
+        "bid_price": "dec",
+        "ask_price": "dec",
+        "ts_event_ns": "ns"
+      },
+      "extra": "deny",
+      "enum": {
+        "quote_source": [
+          "strategy_consumed_bbo_at_submit"
+        ]
+      },
+      "doc": "提交时的最优买卖价（点差成本的依据）：策略提交订单时，若 Nautilus cache 里有该品种最新 QuoteTick（策略自己订阅的报价）则每单写一条，三家适配器同一路径；bid_price/ask_price=该报价买一/卖一价，ts_event_ns=该报价的事件时间（原生 UTC 纳秒）；cache 里没有报价（如只订阅 K 线）就不写、不猜。与 order_intent 同 client_order_id，信封 obs=提交入口观测时钟。"
+    },
     "session_close": {
       "required": {
         "calendar": "str",
