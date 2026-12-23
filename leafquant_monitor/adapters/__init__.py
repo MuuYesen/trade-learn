@@ -143,13 +143,30 @@ def export(path=None):
     return text
 
 
+def export_extra(directory):
+    """Write the descriptors of the installed (non-official) adapters as ``<name>.json`` into ``directory``; a reader
+    image build points it at ``leafquant_monitor/adapters/extra`` so the image knows the adapters it does not install.
+    Returns the written names."""
+    from pathlib import Path
+    target = Path(directory)
+    target.mkdir(parents=True, exist_ok=True)
+    names = sorted(set(_installed()) - set(_official()))
+    for name in names:
+        text = json.dumps(describe(name), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        (target / f"{name}.json").write_text(text, encoding="utf-8")
+    return names
+
+
 def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(prog="python -m leafquant_monitor.adapters")
     parser.add_argument("name", nargs="?")
     parser.add_argument("--output")
+    parser.add_argument("--export-extra", metavar="DIR", help="write the installed non-official descriptors into DIR")
     args = parser.parse_args(argv)
-    if args.name:
+    if args.export_extra:
+        print("\n".join(export_extra(args.export_extra)))
+    elif args.name:
         print(json.dumps(describe(args.name), ensure_ascii=False, indent=2, sort_keys=True))
     else:
         text = export(args.output)
