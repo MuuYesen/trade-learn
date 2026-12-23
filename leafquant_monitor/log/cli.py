@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import time
 
-from .decode import InvalidRecord, decode_line
+from .decode import InvalidRecord, RetiredKind, decode_line
 from .render import render_record, should_show
 from .timing import TimingIndex
 
@@ -53,6 +53,8 @@ def show(lines, *, account=False, market=False, show_all=False, raw=False, run=N
         try:
             obj = json.loads(line) if line.startswith('{') else None
             record = decode_line(line, run_starts.get(obj.get('run')) if obj else None)
+        except RetiredKind:
+            continue  # a retired kind: old files still hold it, nothing to show
         except (InvalidRecord, ValueError) as exc:
             decoded.append((line, 'invalid', exc))
             continue

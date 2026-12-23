@@ -25,6 +25,14 @@ class InvalidRecord(ValueError):
     """The line does not satisfy the format file."""
 
 
+class RetiredKind(InvalidRecord):
+    """The line is of a kind the format has retired (``retired_kinds``): old files still hold it; readers skip it."""
+
+    def __init__(self, kind):
+        super().__init__(f"retired kind {kind!r}")
+        self.kind = kind
+
+
 @dataclass(frozen=True)
 class Record:
     kind: str
@@ -55,6 +63,8 @@ def _check_type(value, spec, where):
 
 def _validate_payload(kind, payload):
     spec = FORMAT["kinds"].get(kind)
+    if spec is None and kind in FORMAT["retired_kinds"]:
+        raise RetiredKind(kind)
     if spec is None:
         raise InvalidRecord(f"unknown kind {kind!r}")
     required, optional = spec.get("required", {}), spec.get("optional", {})
@@ -206,8 +216,17 @@ class Decoder:
     def __init__(self):
         self._run_start: dict = {}
         self._seen: dict = {}  # run -> OrderedDict(seq -> digest)
+        self.retired: dict = {}  # retired kind -> number of lines skipped
 
-    def feed(self, line) -> Record:
+    def feed(self, line) -> Record | None:
+        """The decoded record, or ``None`` for a line of a retired kind (skipped and counted in ``retired``)."""
+        try:
+            return self._feed(line)
+        except RetiredKind as skipped:
+            self.retired[skipped.kind] = self.retired.get(skipped.kind, 0) + 1
+            return None
+
+    def _feed(self, line) -> Record:
         obj = _parse(line)
         run, seq = obj["run"], obj["seq"]
         digest = hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
