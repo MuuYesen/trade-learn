@@ -1,0 +1,496 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Adapter descriptor (the single definition of what a broker adapter is, for everything above the adapter)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "name",
+    "venue",
+    "source",
+    "distribution",
+    "account_identity",
+    "credential_schema",
+    "quantity_unit",
+    "bar_price",
+    "calendar",
+    "run_state_policy",
+    "valuation_policy",
+    "funds_shape",
+    "fill_position_inference",
+    "has_deal_history",
+    "native_timing_log",
+    "collector",
+    "flat_check",
+    "preserved_history",
+    "position_valuation",
+    "derivatives_risk",
+    "margin_breakdown",
+    "fee_liquidity_split",
+    "review_capabilities"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "description": "registry key; equals the tl-store entry-point name, or the official alias (ibkr, bybit)"
+    },
+    "venue": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "description": "Nautilus Venue code; instrument ids are <symbol>.<venue>"
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "description": "run_start.source / Sentinel source value"
+    },
+    "distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "package"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "tl_store",
+            "official",
+            "preserved"
+          ],
+          "description": "preserved = no online adapter, only already-persisted history"
+        },
+        "package": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "account_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id_template",
+        "identity_template",
+        "fields"
+      ],
+      "properties": {
+        "account_id_template": {
+          "type": "string",
+          "description": "Nautilus AccountId, e.g. MT5-{login}"
+        },
+        "identity_template": {
+          "type": "string",
+          "description": "stable account identity string, e.g. MT5:{environment}:{server}:{login}"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "type"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "int",
+                  "str",
+                  "enum"
+                ]
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "credential_schema": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "secret",
+          "required",
+          "delivery",
+          "session"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "delivery": {
+            "enum": [
+              "value",
+              "file",
+              "value_or_file"
+            ],
+            "description": "how the credential reaches the adapter: the value itself, a path to a private file holding it, or either"
+          },
+          "file_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "binding key that carries the file path when delivered as a file (null for value-only)"
+          },
+          "doc": {
+            "type": "string"
+          },
+          "session": {
+            "enum": [
+              "any",
+              "trading",
+              "readonly"
+            ],
+            "description": "which session needs it: trading (order execution), readonly (market data / observation), or any; required applies within that session"
+          }
+        }
+      },
+      "description": "credentials the adapter needs (not strategy options): key, secret?, required?, delivery. Non-secret startup options are not credentials."
+    },
+    "quantity_unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "lots",
+            "units",
+            "shares",
+            "contracts",
+            "base_currency"
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "bar_price": {
+      "enum": [
+        "BID",
+        "ASK",
+        "MID",
+        "LAST"
+      ]
+    },
+    "calendar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "24x7",
+            "exchange"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "exchange_calendars id when type=exchange"
+        }
+      }
+    },
+    "run_state_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "timeout_s",
+        "open_grace_s",
+        "close_grace_s"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "always",
+            "calendar",
+            "manual"
+          ]
+        },
+        "calendar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "open_grace_s": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "close_grace_s": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "valuation_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method"
+      ],
+      "properties": {
+        "method": {
+          "enum": [
+            "open_price"
+          ]
+        }
+      }
+    },
+    "funds_shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "margin_account",
+        "cash_balance",
+        "unrealized_pnl"
+      ],
+      "properties": {
+        "margin_account": {
+          "type": "boolean"
+        },
+        "cash_balance": {
+          "type": "boolean",
+          "description": "ext.account.balance derivable (needs marks)"
+        },
+        "unrealized_pnl": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fill_position_inference": {
+      "enum": [
+        "standard_events",
+        "position_id",
+        "deal_history",
+        "none"
+      ],
+      "description": "position_id = open/close inferred from the position id (no position_effect on fills)"
+    },
+    "has_deal_history": {
+      "type": "boolean",
+      "description": "the adapter can fetch broker deal history for reconciliation"
+    },
+    "native_timing_log": {
+      "type": "boolean"
+    },
+    "collector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "roles",
+        "market_ipc",
+        "account_ipc"
+      ],
+      "properties": {
+        "roles": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "strategy",
+              "collector",
+              "gateway"
+            ]
+          }
+        },
+        "market_ipc": {
+          "enum": [
+            "none",
+            "unix_socket",
+            "tcp"
+          ]
+        },
+        "account_ipc": {
+          "enum": [
+            "none",
+            "unix_socket",
+            "tcp"
+          ]
+        }
+      }
+    },
+    "flat_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "positions_zero",
+            "command",
+            "none"
+          ]
+        }
+      }
+    },
+    "preserved_history": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "description": "mode full requires timezone, provenance and valuation_profile (values already persisted, never renamed)",
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "full"
+          ]
+        },
+        "timezone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provenance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "valuation_profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "position_valuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unrealized_pnl",
+        "notional",
+        "mark_price"
+      ],
+      "properties": {
+        "unrealized_pnl": {
+          "type": "boolean"
+        },
+        "notional": {
+          "type": "boolean"
+        },
+        "mark_price": {
+          "type": "boolean"
+        }
+      }
+    },
+    "derivatives_risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "liquidation_price",
+        "leverage",
+        "isolated_margin"
+      ],
+      "properties": {
+        "liquidation_price": {
+          "type": "boolean"
+        },
+        "leverage": {
+          "type": "boolean"
+        },
+        "isolated_margin": {
+          "type": "boolean"
+        }
+      }
+    },
+    "margin_breakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "initial",
+        "order",
+        "position",
+        "maintenance"
+      ],
+      "properties": {
+        "initial": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "boolean"
+        },
+        "position": {
+          "type": "boolean"
+        },
+        "maintenance": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fee_liquidity_split": {
+      "type": "boolean",
+      "description": "maker/taker split of fills is available"
+    },
+    "review_capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "detail_views",
+        "equity_returns",
+        "fill_realized",
+        "own_business_days"
+      ],
+      "description": "adapter-level review capabilities (SourceCapabilities inputs). Strategy/account/instrument-level facts (long_only_targets, review_settings, deal_contract, native_symbol, instrument_id, currency, multiplier, order reference unit such as BTC) are NOT here: they come from the log/registration",
+      "properties": {
+        "detail_views": {
+          "type": "boolean"
+        },
+        "equity_returns": {
+          "type": "boolean"
+        },
+        "fill_realized": {
+          "type": "boolean",
+          "description": "fills carry the broker's realized PnL (fill_detail.realized)"
+        },
+        "own_business_days": {
+          "enum": [
+            "always",
+            "declared_review_projection",
+            null
+          ]
+        }
+      }
+    }
+  }
+}

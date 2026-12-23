@@ -1,0 +1,96 @@
+{
+  "account_identity": {
+    "account_id_template": "IB-{account}",
+    "fields": [
+      {
+        "name": "account",
+        "type": "str"
+      },
+      {
+        "name": "environment",
+        "type": "enum",
+        "values": [
+          "paper",
+          "live"
+        ]
+      }
+    ],
+    "identity_template": "IBKR:{environment}:{account}"
+  },
+  "bar_price": "LAST",
+  "calendar": {
+    "id": "XNYS",
+    "type": "exchange"
+  },
+  "collector": {
+    "account_ipc": "tcp",
+    "market_ipc": "tcp",
+    "roles": [
+      "strategy",
+      "gateway"
+    ]
+  },
+  "credential_schema": [],
+  "derivatives_risk": {
+    "isolated_margin": false,
+    "leverage": false,
+    "liquidation_price": false
+  },
+  "distribution": {
+    "kind": "official",
+    "package": "nautilus_trader.adapters.interactive_brokers"
+  },
+  "fee_liquidity_split": false,
+  "fill_position_inference": "standard_events",
+  "flat_check": {
+    "kind": "positions_zero"
+  },
+  "funds_shape": {
+    "cash_balance": true,
+    "margin_account": true,
+    "unrealized_pnl": false
+  },
+  "has_deal_history": false,
+  "margin_breakdown": {
+    "initial": false,
+    "maintenance": false,
+    "order": false,
+    "position": false
+  },
+  "name": "ibkr",
+  "native_timing_log": false,
+  "position_valuation": {
+    "mark_price": true,
+    "notional": true,
+    "unrealized_pnl": true
+  },
+  "preserved_history": {
+    "mode": "none",
+    "provenance": null,
+    "timezone": null,
+    "valuation_profile": null
+  },
+  "quantity_unit": {
+    "kind": "shares",
+    "note": "stocks/ETFs in shares; futures/options in contracts"
+  },
+  "review_capabilities": {
+    "detail_views": true,
+    "equity_returns": true,
+    "fill_realized": false,
+    "own_business_days": null
+  },
+  "run_state_policy": {
+    "calendar": "XNYS",
+    "close_grace_s": 900,
+    "mode": "calendar",
+    "open_grace_s": 300,
+    "timeout_s": 300
+  },
+  "schema_version": 1,
+  "source": "IBKR",
+  "valuation_policy": {
+    "method": "open_price"
+  },
+  "venue": "IBKR"
+}

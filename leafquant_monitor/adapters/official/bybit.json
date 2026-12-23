@@ -1,0 +1,112 @@
+{
+  "account_identity": {
+    "account_id_template": "BYBIT-{account}",
+    "fields": [
+      {
+        "name": "account",
+        "type": "str"
+      },
+      {
+        "name": "environment",
+        "type": "enum",
+        "values": [
+          "testnet",
+          "live"
+        ]
+      }
+    ],
+    "identity_template": "BYBIT:{environment}:{account}"
+  },
+  "bar_price": "LAST",
+  "calendar": {
+    "id": null,
+    "type": "24x7"
+  },
+  "collector": {
+    "account_ipc": "none",
+    "market_ipc": "none",
+    "roles": [
+      "strategy"
+    ]
+  },
+  "credential_schema": [
+    {
+      "delivery": "value",
+      "file_key": null,
+      "key": "api_key",
+      "required": true,
+      "secret": true,
+      "session": "any"
+    },
+    {
+      "delivery": "value",
+      "file_key": null,
+      "key": "api_secret",
+      "required": true,
+      "secret": true,
+      "session": "any"
+    }
+  ],
+  "derivatives_risk": {
+    "isolated_margin": true,
+    "leverage": true,
+    "liquidation_price": true
+  },
+  "distribution": {
+    "kind": "official",
+    "package": "nautilus_trader.adapters.bybit"
+  },
+  "fee_liquidity_split": true,
+  "fill_position_inference": "standard_events",
+  "flat_check": {
+    "kind": "positions_zero"
+  },
+  "funds_shape": {
+    "cash_balance": true,
+    "margin_account": true,
+    "unrealized_pnl": true
+  },
+  "has_deal_history": false,
+  "margin_breakdown": {
+    "initial": true,
+    "maintenance": true,
+    "order": true,
+    "position": true
+  },
+  "name": "bybit",
+  "native_timing_log": false,
+  "position_valuation": {
+    "mark_price": true,
+    "notional": true,
+    "unrealized_pnl": true
+  },
+  "preserved_history": {
+    "mode": "none",
+    "provenance": null,
+    "timezone": null,
+    "valuation_profile": null
+  },
+  "quantity_unit": {
+    "kind": "base_currency",
+    "note": ""
+  },
+  "review_capabilities": {
+    "detail_views": false,
+    "equity_returns": true,
+    "fill_realized": false,
+    "own_business_days": null
+  },
+  "run_state_policy": {
+    "calendar": null,
+    "close_grace_s": 0,
+    "mode": "always",
+    "open_grace_s": 0,
+    "timeout_s": 300
+  },
+  "schema_version": 1,
+  "source": "BYBIT",
+  "valuation_policy": {
+    "method": "open_price"
+  },
+  "venue": "BYBIT"
+}

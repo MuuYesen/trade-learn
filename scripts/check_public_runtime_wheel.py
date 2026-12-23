@@ -65,6 +65,16 @@ with tempfile.TemporaryDirectory() as directory:
     assert records[0]["p"]["source"] == "LOCAL" and records[1]["p"]["expected_running"] is True
     recording = "passed"
 
+# The adapter descriptors (schema + official descriptors) must be inside the installed wheel.
+def _check_adapter_descriptors():
+    from leafquant_monitor import adapters
+
+    names = set(adapters.registry())
+    assert {"ibkr", "bybit", "qmt"} <= names, "adapter descriptors missing from the wheel"
+
+
+_check_adapter_descriptors()
+
 print(
     json.dumps(
         {
