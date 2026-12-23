@@ -65,6 +65,7 @@ def test_metrics_public_api_matches_documented_inventory() -> None:
     }
     expected_exact = {
         "annual_risk",
+        "daily_win_rate",
         "payoff_ratio_from_totals",
         "pnl_totals",
         "profit_factor_from_totals",
