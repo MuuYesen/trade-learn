@@ -49,7 +49,7 @@ def test_market_closed_rejection_reads_in_chinese_from_one_place():
     text = render_record(_rejected(reason="MARKET_CLOSED: exchange session is closed")).text
     assert "原因：市场休市（exchange session is closed）" in text and "MARKET_CLOSED" not in text
     assert reason_text("MARKET_CLOSED") == "市场休市"
-    assert "市场休市" in reason_text("MT5 rejected the order (10018)")
+    assert reason_text("MARKET_CLOSED: MT5 rejected the order (10018)") == "市场休市（MT5 rejected the order (10018)）"
     assert reason_text("insufficient margin") == "insufficient margin"  # an unknown reason stays as written
 
 
