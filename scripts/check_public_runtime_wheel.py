@@ -16,11 +16,10 @@ pinned = json.loads(
 )
 assert pinned["nautilus_version"] == "2.0.0rc7"
 assert len(pinned["adapters"]) == 19
+examples_file = Path(__file__).resolve().parents[1] / "examples/live/examples.json"
 store_adapters = {
     row["id"]
-    for row in json.loads(
-        (Path(__file__).resolve().parents[1] / "examples/live/examples.json").read_text()
-    )
+    for row in json.loads(examples_file.read_text(encoding="utf-8"))
     if "tl-store" in row["extras"]
 }
 # tl-store adapters are not official ones
