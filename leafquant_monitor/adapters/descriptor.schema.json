@@ -127,7 +127,8 @@
           "key",
           "secret",
           "required",
-          "delivery"
+          "delivery",
+          "session"
         ],
         "properties": {
           "key": {
@@ -156,6 +157,14 @@
           },
           "doc": {
             "type": "string"
+          },
+          "session": {
+            "enum": [
+              "any",
+              "trading",
+              "readonly"
+            ],
+            "description": "which session needs it: trading (order execution), readonly (market data / observation), or any; required applies within that session"
           }
         }
       },
