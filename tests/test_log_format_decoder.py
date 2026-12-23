@@ -163,3 +163,21 @@ def test_reason_class_gross_realized_and_margin_interval_are_closed_sets():
     snap["ext"]["margin_interval"]["to_ns"] = 1797669000000000000
     with pytest.raises(InvalidRecord, match="to_ns before from_ns"):
         decoder.feed(json.dumps(snap))
+
+
+def test_a_retired_kind_is_skipped_and_counted_not_raised_or_returned():
+    decoder = Decoder()
+    decoder.feed(_lines()[0])
+    retired = {"run": "run0001", "seq": 30, "kind": "order_margin", "obs": 1797670160000000000,
+               "p": {"client_order_id": "C1", "fill_id": "T1", "instrument_id": "X.Y", "margin": "1", "margin_ccy": "USD",
+                     "method": "m", "calculated_at_ns": 1797670150000000000}}
+    assert decoder.feed(json.dumps(retired)) is None and decoder.retired == {"order_margin": 1}
+    retired["seq"] = 31
+    assert decoder.feed(json.dumps(retired)) is None and decoder.retired == {"order_margin": 2}
+    retired["kind"] = "never_existed"
+    with pytest.raises(InvalidRecord, match="unknown kind"):
+        decoder.feed(json.dumps(retired))
+    from leafquant_monitor.log import FORMAT
+    import re
+    assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) for day in FORMAT["retired_kinds"].values())
+    assert not set(FORMAT["retired_kinds"]) & set(FORMAT["kinds"])  # a kind is either live or retired

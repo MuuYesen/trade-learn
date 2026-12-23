@@ -63,6 +63,8 @@ def read_summary(content):
     decoder = Decoder()
     try:
         records = [decoder.feed(line) for line in lines]
+        if None in records:  # a retired kind has no place in a summary
+            raise InvalidRecord("retired kind")
     except (InvalidRecord, UnicodeError, ValueError, RecursionError):
         raise InvalidBacktestSummary("backtest_invalid_record") from None
     if any(row.seq != seq for seq, row in enumerate(records, 1)):

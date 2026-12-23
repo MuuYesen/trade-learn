@@ -32,6 +32,8 @@ def check(lines, *, source=None, account_id=None, require_fill_detail=False, req
         except InvalidRecord as exc:
             failures.append(f'line {number}: {exc}')
             continue
+        if record is None:  # a retired kind: skipped and counted by the decoder
+            continue
         records.append(record)
         index.feed(record)
     if not records:
