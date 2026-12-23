@@ -87,7 +87,7 @@ mod tests {
         let shared = Arc::new(Shared { state: Mutex::new(State {
             error: Some("storage: original error".into()), outstanding: 1, accepted: 1,
             ..State::default()
-        }), completion: Condvar::new(), run_id: run_id() });
+        }), completion: Condvar::new(), run_id: run_id(), source_schema: SCHEMA_NATIVE_LOG });
         let (tx, rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         tx.send(Command::Record("{}".into(), 1, false)).unwrap();
@@ -335,10 +335,15 @@ struct State {
     closed: bool,
     segments: Vec<String>,
 }
+const SCHEMA_NATIVE_LOG: &str = "native-log-file.v1";
+const SCHEMAS: [&str; 2] = [SCHEMA_NATIVE_LOG, "backtest-summary.v1"];
 struct Shared {
     state: Mutex<State>,
     completion: Condvar,
     run_id: String,
+    // The anchor's ``source_schema`` of every file this recorder writes ("native-log-file.v1" unless a producer with its
+    // own file kind, e.g. the backtest summary, asks for it).
+    source_schema: &'static str,
 }
 enum Command {
     Record(String, u64, bool),
@@ -366,16 +371,22 @@ impl Recorder {
         segment_bytes: usize,
         max_disk_bytes: u64,
     ) -> Result<Self, RecorderError> {
-        Self::open(state_dir, capacity, segment_bytes, max_disk_bytes, false, None)
+        Self::open(state_dir, capacity, segment_bytes, max_disk_bytes, false, None, SCHEMA_NATIVE_LOG)
     }
     pub fn new_native(state_dir: String, capacity: usize, segment_bytes: usize, max_disk_bytes: u64) -> Result<Self, RecorderError> {
-        Self::open(state_dir, capacity, segment_bytes, max_disk_bytes, true, None)
+        Self::open(state_dir, capacity, segment_bytes, max_disk_bytes, true, None, SCHEMA_NATIVE_LOG)
     }
     pub fn new_windowed(state_dir: String, capacity: usize, segment_bytes: usize, max_disk_bytes: u64, window: Duration) -> Result<Self, RecorderError> {
-        if window.is_zero() { return Err(invalid("positive archive window required")); }
-        Self::open(state_dir, capacity, segment_bytes, max_disk_bytes, false, Some(window))
+        Self::new_windowed_with_schema(state_dir, capacity, segment_bytes, max_disk_bytes, window, SCHEMA_NATIVE_LOG)
     }
-    fn open(state_dir: String, capacity: usize, segment_bytes: usize, max_disk_bytes: u64, native_text: bool, window: Option<Duration>) -> Result<Self, RecorderError> {
+    /// Windowed recorder whose files carry the given anchor ``source_schema`` (``native-log-file.v1`` or the backtest
+    /// summary's ``backtest-summary.v1``); anything else is refused.
+    pub fn new_windowed_with_schema(state_dir: String, capacity: usize, segment_bytes: usize, max_disk_bytes: u64, window: Duration, source_schema: &str) -> Result<Self, RecorderError> {
+        if window.is_zero() { return Err(invalid("positive archive window required")); }
+        let source_schema = SCHEMAS.iter().copied().find(|known| *known == source_schema).ok_or_else(|| invalid("unknown source schema"))?;
+        Self::open(state_dir, capacity, segment_bytes, max_disk_bytes, false, Some(window), source_schema)
+    }
+    fn open(state_dir: String, capacity: usize, segment_bytes: usize, max_disk_bytes: u64, native_text: bool, window: Option<Duration>, source_schema: &'static str) -> Result<Self, RecorderError> {
         if capacity == 0 || segment_bytes < 3 || max_disk_bytes == 0 {
             return Err(invalid(
                 "positive capacity/disk and segment_bytes >= 3 required",
@@ -429,7 +440,7 @@ impl Recorder {
             }
             Err(error) => return Err(RecorderError::Io(error)),
         }
-        if window.is_some() { recover_windowed(&path).map_err(RecorderError::Io)?; }
+        if window.is_some() { recover_windowed(&path, source_schema).map_err(RecorderError::Io)?; }
         let mut segments = Vec::new();
         for entry in fs::read_dir(&path).map_err(RecorderError::Io)? {
             let entry = entry.map_err(RecorderError::Io)?;
@@ -473,6 +484,7 @@ impl Recorder {
                 ..State::default()
             }),
             run_id: run_id(),
+            source_schema,
         });
         let (tx, rx) = mpsc::channel();
         let worker_shared = shared.clone();
@@ -1017,10 +1029,10 @@ fn native_clock_ns()->u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().and_then(|d|u64::try_from(d.as_nanos()).ok()).filter(|n|*n<=i64::MAX as u64).unwrap_or(0)
 }
 
-fn window_publication(path: &PathBuf, name: &str, file: &File, generation: &str, anchor: u64, seq: u64, sealed: bool, published_sha256: &str) -> std::io::Result<()> {
+fn window_publication(path: &PathBuf, name: &str, file: &File, generation: &str, anchor: u64, seq: u64, sealed: bool, published_sha256: &str, schema: &str) -> std::io::Result<()> {
     let info=file.metadata()?;
     let (_,inode,_)=platform::identity(file)?;
-    let value=serde_json::json!({"schema_version":2,"path":name,"owner_generation":generation,"inode":inode,"published_length":info.len(),"published_sha256":published_sha256,"publication_sequence":seq,"sealed":sealed,"native_time_anchor":{"schema_version":1,"start_ts_ns":anchor,"end_ts_ns":null,"source_schema":"native-log-file.v1"}});
+    let value=serde_json::json!({"schema_version":2,"path":name,"owner_generation":generation,"inode":inode,"published_length":info.len(),"published_sha256":published_sha256,"publication_sequence":seq,"sealed":sealed,"native_time_anchor":{"schema_version":1,"start_ts_ns":anchor,"end_ts_ns":null,"source_schema":schema}});
     let tmp=path.join(format!(".{name}.{}.source.tmp",run_id()));
     let mut output=platform::create_new(&tmp)?;
     output.write_all(value.to_string().as_bytes())?;output.sync_all()?;
@@ -1030,7 +1042,7 @@ fn window_publication(path: &PathBuf, name: &str, file: &File, generation: &str,
 }
 
 // Recovery runs under the recorder lock, before a new generation can write.
-fn recover_windowed(path: &PathBuf) -> std::io::Result<()> {
+fn recover_windowed(path: &PathBuf, schema: &str) -> std::io::Result<()> {
     for entry in fs::read_dir(path)? {
         let entry=entry?;let side=entry.path();let filename=entry.file_name().to_string_lossy().into_owned();
         let Some(name)=filename.strip_suffix(".source.json") else {continue};
@@ -1042,7 +1054,7 @@ fn recover_windowed(path: &PathBuf) -> std::io::Result<()> {
         let schema_version=doc["schema_version"].as_u64().ok_or_else(||std::io::Error::other("invalid window identity"))?;
         let sealed=doc["sealed"].as_bool().ok_or_else(||std::io::Error::other("invalid window seal"))?;
         let anchor=doc["native_time_anchor"]["start_ts_ns"].as_u64().filter(|n|*n>0 && *n<=i64::MAX as u64).ok_or_else(||std::io::Error::other("invalid window anchor"))?;
-        let expected_anchor=serde_json::json!({"schema_version":1,"start_ts_ns":anchor,"end_ts_ns":null,"source_schema":"native-log-file.v1"});
+        let expected_anchor=serde_json::json!({"schema_version":1,"start_ts_ns":anchor,"end_ts_ns":null,"source_schema":schema});
         let seq=doc["publication_sequence"].as_u64().filter(|n|*n>0).ok_or_else(||std::io::Error::other("invalid window sequence"))?;
         let length=doc["published_length"].as_u64().ok_or_else(||std::io::Error::other("invalid window length"))?;
         if doc.as_object().is_none_or(|o|o.len()!=9) || doc["path"]!=name || doc["owner_generation"]!=&stem[..32] || doc["native_time_anchor"]!=expected_anchor {return Err(std::io::Error::other("invalid window identity"));}
@@ -1065,7 +1077,7 @@ fn recover_windowed(path: &PathBuf) -> std::io::Result<()> {
         if !sealed || schema_version==1 {
             let full_sha=sha256_prefix(&mut file,info.len())?;
             let next_seq=if sealed {seq} else {seq.checked_add(1).ok_or_else(||std::io::Error::other("publication sequence overflow"))?};
-            window_publication(path,name,&file,&stem[..32],anchor,next_seq,true,&full_sha)?;
+            window_publication(path,name,&file,&stem[..32],anchor,next_seq,true,&full_sha,schema)?;
         }
         if actual==pending {platform::move_file(&pending,&final_path,false)?;#[cfg(unix)] platform::sync_directory(path)?;}
         match fs::remove_file(path.join(format!("{stem}.window"))) {Ok(())=>{#[cfg(unix)] platform::sync_directory(path)?;},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
@@ -1083,7 +1095,7 @@ fn recover_windowed(path: &PathBuf) -> std::io::Result<()> {
         let mut file=platform::open_for_sync(&entry.path())?;file.sync_all()?;
         let file_len=file.metadata()?.len();
         let sha=sha256_prefix(&mut file,file_len)?;
-        window_publication(path,&name,&file,&stem[..32],anchor,1,true,&sha)?;
+        window_publication(path,&name,&file,&stem[..32],anchor,1,true,&sha,schema)?;
         platform::move_file(&entry.path(),&path.join(name),false)?;#[cfg(unix)] platform::sync_directory(path)?;
         fs::remove_file(path.join(format!("{stem}.window")))?;#[cfg(unix)] platform::sync_directory(path)?;
     }
@@ -1096,7 +1108,7 @@ fn window_seal(path:&PathBuf, shared:&Shared, active:&mut Option<WindowFile>) ->
     if let Some(mut a)=active.take() {
         a.file.sync_all()?;a.seq=a.seq.checked_add(1).ok_or_else(||std::io::Error::other("publication sequence overflow"))?;
         let sha=a.hasher.finalize_hex();
-        window_publication(path,&a.name,&a.file,&shared.run_id,a.anchor,a.seq,true,&sha)?;
+        window_publication(path,&a.name,&a.file,&shared.run_id,a.anchor,a.seq,true,&sha,shared.source_schema)?;
         let stem=a.name.strip_suffix(".log").ok_or_else(||std::io::Error::other("invalid window name"))?;
         fs::remove_file(path.join(format!("{stem}.window")))?;#[cfg(unix)] platform::sync_directory(path)?;
     }
@@ -1118,13 +1130,13 @@ fn persist_window_batch(path: &PathBuf, shared: &Shared, active: &mut Option<Win
         marker.sync_all()?;#[cfg(unix)] platform::sync_directory(path)?;
         let anchor_path=path.join(format!("{stem}.native-time.json"));
         let mut anchor_file=platform::create_new(&anchor_path)?;
-        anchor_file.write_all(serde_json::json!({"schema_version":1,"start_ts_ns":clock,"end_ts_ns":null,"source_schema":"native-log-file.v1"}).to_string().as_bytes())?;
+        anchor_file.write_all(serde_json::json!({"schema_version":1,"start_ts_ns":clock,"end_ts_ns":null,"source_schema":shared.source_schema}).to_string().as_bytes())?;
         anchor_file.sync_all()?;#[cfg(unix)] platform::sync_directory(path)?;
         let temp=path.join(format!("{stem}.pending"));let mut file=platform::create_new(&temp)?;
         let mut hasher=Sha256::new();
         for r in records {file.write_all(r.as_bytes())?;file.write_all(b"\n")?;hasher.update(r.as_bytes());hasher.update(b"\n");}file.sync_all()?;
         let sha=hasher.clone().finalize_hex();
-        window_publication(path,&name,&file,&shared.run_id,clock,1,false,&sha)?;
+        window_publication(path,&name,&file,&shared.run_id,clock,1,false,&sha,shared.source_schema)?;
         platform::move_file(&temp,&path.join(&name),false)?;#[cfg(unix)] platform::sync_directory(path)?;
         shared.state.lock().unwrap().segments.push(name.clone());
         *active=Some(WindowFile{file,name,anchor:clock,seq:1,started:batch_start,hasher});
@@ -1132,7 +1144,7 @@ fn persist_window_batch(path: &PathBuf, shared: &Shared, active: &mut Option<Win
         let a=active.as_mut().unwrap();for r in records {a.file.write_all(r.as_bytes())?;a.file.write_all(b"\n")?;a.hasher.update(r.as_bytes());a.hasher.update(b"\n");}a.file.sync_all()?;
         a.seq=a.seq.checked_add(1).ok_or_else(||std::io::Error::other("publication sequence overflow"))?;
         let sha=a.hasher.clone().finalize_hex();
-        window_publication(path,&a.name,&a.file,&shared.run_id,a.anchor,a.seq,false,&sha)?;
+        window_publication(path,&a.name,&a.file,&shared.run_id,a.anchor,a.seq,false,&sha,shared.source_schema)?;
     }
     if active.as_ref().is_some_and(|a|a.seq>=192 || a.file.metadata().map_or(true,|m|m.len()>=segment_bytes as u64)) {window_seal(path,shared,active)?;}Ok(())
 }
@@ -1183,12 +1195,63 @@ mod window_tests {
     #[test]
     fn batch_crossing_utc_day_rotates_at_record_boundary() {
         let path=std::env::temp_dir().join(run_id());fs::create_dir(&path).unwrap();
-        let lock=File::create(path.join("lock")).unwrap();let shared=Arc::new(Shared{state:Mutex::new(State{accepted:2,outstanding:2,..State::default()}),completion:Condvar::new(),run_id:run_id()});
+        let lock=File::create(path.join("lock")).unwrap();let shared=Arc::new(Shared{state:Mutex::new(State{accepted:2,outstanding:2,..State::default()}),completion:Condvar::new(),run_id:run_id(),source_schema:SCHEMA_NATIVE_LOG});
         let (tx,rx)=mpsc::channel();let (done,finished)=mpsc::channel();
         let day=native_clock_ns()/86_400_000_000_000;
         tx.send(Command::Record("{\"a\":1}".into(),day*86_400_000_000_000+1,false)).unwrap();
         tx.send(Command::Record("{\"b\":2}".into(),(day+1)*86_400_000_000_000+1,false)).unwrap();tx.send(Command::Close(done)).unwrap();
         window_worker(path.clone(),rx,shared,1024,65536,lock,Duration::from_secs(300));finished.recv().unwrap();
         let mut logs=fs::read_dir(&path).unwrap().flatten().filter(|e|e.path().extension().is_some_and(|v|v=="log")).map(|e|fs::read_to_string(e.path()).unwrap()).collect::<Vec<_>>();logs.sort();assert_eq!(logs,vec!["{\"a\":1}\n","{\"b\":2}\n"]);fs::remove_dir_all(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn drive(schema: Option<&str>, name: &str) -> (String, String) {
+        let dir = std::env::temp_dir().join(format!("lq-schema-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap(); }
+        let state = dir.to_str().unwrap().to_string();
+        let recorder = match schema {
+            Some(s) => Recorder::new_windowed_with_schema(state, 8, 4096, 1 << 20, Duration::from_secs(300), s).unwrap(),
+            None => Recorder::new_windowed(state, 8, 4096, 1 << 20, Duration::from_secs(300)).unwrap(),
+        };
+        assert!(recorder.append("{\"a\":1}".into()));
+        recorder.close();
+        let mut anchor = String::new();
+        let mut sidecar = String::new();
+        for entry in fs::read_dir(&dir).unwrap().flatten() {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            if file.ends_with(".native-time.json") { anchor = fs::read_to_string(entry.path()).unwrap(); }
+            if file.ends_with(".source.json") { sidecar = fs::read_to_string(entry.path()).unwrap(); }
+        }
+        let _ = fs::remove_dir_all(&dir);
+        (anchor, sidecar)
+    }
+
+    #[test]
+    fn the_default_windowed_recorder_keeps_the_native_log_schema() {
+        let (anchor, sidecar) = drive(None, "default");
+        assert!(anchor.contains("\"source_schema\":\"native-log-file.v1\""), "{anchor}");
+        assert!(sidecar.contains("\"source_schema\":\"native-log-file.v1\""), "{sidecar}");
+    }
+
+    #[test]
+    fn a_backtest_summary_recorder_writes_its_own_schema_into_anchor_and_sidecar() {
+        let (anchor, sidecar) = drive(Some("backtest-summary.v1"), "backtest");
+        assert!(anchor.contains("\"source_schema\":\"backtest-summary.v1\""), "{anchor}");
+        assert!(sidecar.contains("\"source_schema\":\"backtest-summary.v1\""), "{sidecar}");
+    }
+
+    #[test]
+    fn an_unknown_schema_is_refused() {
+        let dir = std::env::temp_dir().join(format!("lq-schema-{}-unknown", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(Recorder::new_windowed_with_schema(dir.to_str().unwrap().into(), 8, 4096, 1 << 20, Duration::from_secs(300), "other.v1").is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
