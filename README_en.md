@@ -106,7 +106,7 @@ uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
 pip install "trade-learn[research]==0.5.2"
 ```
 
-The unified lock is resolved and CI-qualified. `[tl-store]` pins public `tl-store==0.2.2`; `[nautilus]` pins official `nautilus_trader==2.0.0rc7`. Other Python versions skip NA through metadata markers and cannot run the bridge. The base import is inert. Research includes JupyterLab, a research workflow Skill and local MLflow recording; the CLI exposes only `new/lab/doctor`, help and version, without extra service orchestration.
+The unified lock is resolved and CI-qualified. `[tl-store]` pins public `tl-store==0.2.4`; `[nautilus]` pins official `nautilus_trader==2.0.0rc7`. Other Python versions skip NA through metadata markers and cannot run the bridge. The base import is inert. Research includes JupyterLab, a research workflow Skill and local MLflow recording; the CLI exposes only `new/lab/doctor`, help and version, without extra service orchestration.
 
 Real TL wheels cover macOS arm64/Windows AMD64/Linux x64 CP310–314 and Linux ARM64 CP313. Fresh Linux CP313+Storea8+NA2rc7 installation, RECORD/native/pip-check and the actual Mac CP312 research wheel (reused dependency environment) have been qualified. Other Store platform builds and natural venue behavior are separate. KQ Windows integration is unimplemented and Linux ARM remains unverified; this is not a claim that TL itself lacks those OS targets.
 
