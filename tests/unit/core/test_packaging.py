@@ -110,7 +110,7 @@ def test_cibuildwheel_smoke_test_imports_rust_extension() -> None:
 
 
 def test_release_workflow_builds_cross_platform_artifacts_and_publishes_with_oidc() -> None:
-    # The wheel build steps live in the reusable build-wheels workflow used by the Linux/Windows and the macOS jobs.
+    # The wheel build steps live in the reusable build-wheels workflow shared by the platform jobs.
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8") + (
         RELEASE_WORKFLOW.parent / "build-wheels.yml"
     ).read_text(encoding="utf-8")
