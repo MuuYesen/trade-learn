@@ -3,9 +3,12 @@
 Adding or removing a broker means adding or removing one adapter (with its descriptor) and one registration row;
 nothing above the adapter names a broker. The definition is ``descriptor.schema.json``; this module is the one reader.
 
-* tl-store adapters ship a plain-dict ``DESCRIPTOR`` in a light module (no Nautilus import) and expose it through the
-  ``tradelearn.adapter_descriptors`` entry-point group (name -> ``module:DESCRIPTOR``).
+* tl-store adapters ship a descriptor data file (``<package>/descriptors/<name>.json``) and expose it through the
+  ``tradelearn.adapter_descriptors`` entry-point group (name -> the file's path inside the distribution); it is read
+  as data, the adapter package is never imported.
 * official Nautilus adapters are described by ``official/<name>.json`` next to this file.
+* a reader image that does not install the adapters carries their descriptors in ``extra/<name>.json`` (exported at
+  image build time).
 
 ``registry()`` returns every installed descriptor by name; ``describe(name)`` one of them; ``find_by_source`` /
 ``find_by_venue`` look one up by the log ``source`` or the Nautilus venue; ``export(path)`` / ``python -m
@@ -65,21 +68,43 @@ def validate(descriptor):
     return descriptor
 
 
-def _official():
+def _json_files(directory):
     out = {}
-    for item in sorted(resources.files(__package__).joinpath("official").iterdir(), key=lambda p: p.name):
-        if item.name.endswith(".json"):
-            out[item.name[:-5]] = json.loads(item.read_text(encoding="utf-8"))
+    if directory.is_dir():
+        for item in sorted(directory.iterdir(), key=lambda p: p.name):
+            if item.name.endswith(".json"):
+                out[item.name[:-5]] = json.loads(item.read_text(encoding="utf-8"))
+    return out
+
+
+def _official():
+    return _json_files(resources.files(__package__).joinpath("official"))
+
+
+def _extra():
+    """Descriptors of adapters that are not installed next to this package but are known to a reader image (the image
+    build exports them with ``python -m leafquant_monitor.adapters --output`` into ``adapters/extra``)."""
+    return _json_files(resources.files(__package__).joinpath("extra"))
+
+
+def _installed():
+    """Descriptors of installed adapter distributions: the entry-point value is the data file of the descriptor inside
+    the distribution (read without importing the adapter package, which may need a framework the reader lacks)."""
+    out = {}
+    for point in entry_points(group=GROUP):
+        path = point.dist.locate_file(point.value)
+        out[point.name] = json.loads(path.read_text(encoding="utf-8"))
     return out
 
 
 def registry():
-    """Every installed descriptor by adapter name (official + tl-store entry points), validated; deep copies."""
-    found = _official()
-    for point in entry_points(group=GROUP):
-        if point.name in found:
-            raise InvalidDescriptor(f"duplicate descriptor for adapter {point.name!r}")
-        found[point.name] = point.load()
+    """Every known descriptor by adapter name (official + installed + extra), validated; deep copies."""
+    found = {}
+    for origin in (_official(), _installed(), _extra()):
+        for name, descriptor in origin.items():
+            if name in found:
+                raise InvalidDescriptor(f"duplicate descriptor for adapter {name!r}")
+            found[name] = descriptor
     for name, descriptor in found.items():
         validate(descriptor)
         if descriptor["name"] != name:

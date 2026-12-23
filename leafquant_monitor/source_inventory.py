@@ -18,6 +18,8 @@ def transport_sources():
     result.update({'leafquant_monitor/adapters/' + name: root / 'adapters' / name for name in ADAPTER_MODULES})
     result.update({'leafquant_monitor/adapters/official/' + path.name: path
                    for path in sorted((root / 'adapters' / 'official').glob('*.json'))})
+    result.update({'leafquant_monitor/adapters/extra/' + path.name: path
+                   for path in sorted((root / 'adapters' / 'extra').glob('*.json'))})  # exported at image build
     result.update({'leafquant_monitor/log/' + name: root / 'log' / name for name in LOG_MODULES})
     if any(path.is_symlink() or not path.is_file() for path in result.values()):
         raise ValueError('regular public transport source closure required')
