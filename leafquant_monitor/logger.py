@@ -18,7 +18,7 @@ import uuid
 from tradelearn.core.observation_clock import monotonic_ns
 from ._diagnostics import LogDiagnostics
 
-from .snapshots import public_fields, public_value, native_info_value
+from .snapshots import public_fields, public_value
 from .log.emit import bar_payload, order_event_payload, order_intent_payload, without_nulls
 from .log.writer import LogWriter
 
