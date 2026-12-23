@@ -1,6 +1,7 @@
 """Adapter descriptors: one schema, one reader (leafquant_monitor.adapters)."""
 import copy
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,25 +39,32 @@ def test_lookup_by_source_and_venue_needs_exactly_one_match():
         adapters.describe("nope")
 
 
-def test_installed_adapters_are_discovered_through_the_entry_point_group(monkeypatch):
+def test_installed_adapters_are_read_as_data_files_through_the_entry_point_group(monkeypatch, tmp_path):
     extra = copy.deepcopy(adapters.describe("ibkr"))
     extra.update(name="extra", venue="EXTRA", source="EXTRA")
+    (tmp_path / "descriptors").mkdir()
+    (tmp_path / "descriptors" / "extra.json").write_text(json.dumps(extra))
 
     class Point:
         name = "extra"
-
-        @staticmethod
-        def load():
-            return extra
+        value = "descriptors/extra.json"  # a path inside the distribution, never a module to import
+        dist = SimpleNamespace(locate_file=lambda value: tmp_path / value)
     monkeypatch.setattr(adapters, "entry_points", lambda group: [Point()] if group == adapters.GROUP else [])
     assert adapters.find_by_venue("EXTRA")["name"] == "extra"
-    extra["name"] = "other"  # a descriptor that does not match its registration is refused
+    Point.name = "other"  # a descriptor that does not match its registration is refused
     with pytest.raises(adapters.InvalidDescriptor):
         adapters.registry()
-    extra["name"] = "ibkr"
+    Point.name = "ibkr"
     with pytest.raises(adapters.InvalidDescriptor):  # a duplicate of an official name is refused
-        monkeypatch.setattr(Point, "name", "ibkr")
         adapters.registry()
+
+
+def test_descriptors_exported_into_the_extra_directory_are_known_to_a_reader_image(monkeypatch, tmp_path):
+    extra = copy.deepcopy(adapters.describe("ibkr"))
+    extra.update(name="xtra", venue="XTRA", source="XTRA")
+    (tmp_path / "xtra.json").write_text(json.dumps(extra))
+    monkeypatch.setattr(adapters, "_extra", lambda: adapters._json_files(tmp_path))
+    assert adapters.find_by_source("XTRA")["name"] == "xtra" and "xtra" in adapters.registry()
 
 
 def test_export_is_deterministic_json(tmp_path):

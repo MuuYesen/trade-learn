@@ -43,6 +43,11 @@ def test_a_package_built_from_the_closure_alone_imports_decodes_and_reads_the_ad
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
+    # the image build exports the descriptors of adapters it does not install into adapters/extra
+    exported = json.loads((tmp_path / "leafquant_monitor/adapters/official/ibkr.json").read_text())
+    exported.update(name="xtra", venue="XTRA", source="XTRA")
+    (tmp_path / "leafquant_monitor/adapters/extra").mkdir()
+    (tmp_path / "leafquant_monitor/adapters/extra/xtra.json").write_text(json.dumps(exported))
     modules = [name[:-3].replace("/__init__", "").replace("/", ".") for name in closure
                if name.endswith(".py") and not name.endswith("codec.py")]
     code = ("import importlib, json, sys\n"
@@ -50,9 +55,10 @@ def test_a_package_built_from_the_closure_alone_imports_decodes_and_reads_the_ad
             "from leafquant_monitor.log import Decoder\n"
             "from leafquant_monitor import adapters, source_file_contract\n"
             "kinds = (source_file_contract.storage_content_kind('jsonl'),\n"
-            "         source_file_contract.storage_content_kind('ibkr_native_snapshot'))\n"
+            "         source_file_contract.storage_content_kind('ibkr_native_snapshot'),\n"
+            "         source_file_contract.storage_content_kind('xtra_native_snapshot'))\n"
             "print(Decoder().feed(sys.stdin.read()).kind, len(adapters.registry()) >= 3, kinds)\n")
     result = subprocess.run([sys.executable, "-c", code], input=json.dumps(RUN_START), cwd=tmp_path,
                             env={"PYTHONPATH": str(tmp_path), "PATH": ""}, capture_output=True, text=True)
-    assert result.returncode == 0 and result.stdout.strip() == "run_start True ('log_jsonl', 'json')", \
+    assert result.returncode == 0 and result.stdout.strip() == "run_start True ('log_jsonl', 'json', 'json')", \
         result.stderr[-600:]
