@@ -17,6 +17,7 @@
     ],
     "identity_template": "BYBIT:{environment}:{account}"
   },
+  "account_updates": "push",
   "bar_price": "LAST",
   "calendar": {
     "id": null,

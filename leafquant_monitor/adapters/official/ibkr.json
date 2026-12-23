@@ -17,6 +17,7 @@
     ],
     "identity_template": "IBKR:{environment}:{account}"
   },
+  "account_updates": "push",
   "bar_price": "LAST",
   "calendar": {
     "id": "XNYS",

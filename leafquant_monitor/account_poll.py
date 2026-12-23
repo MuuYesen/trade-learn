@@ -1,19 +1,28 @@
 """One decision, shared by the monitor tick and the native account refresh: may the account be queried now?
 
-``configured`` False never queries, True always polls, None (automatic) waits ``grace`` after the first look: an
-AccountState the adapter published on its own within the grace period marks it as push-type (official IB) and the
-account is never queried; otherwise the account is polled with back-off (the interval doubles, up to 15 minutes,
-while a query produced no new AccountState, and resets when one does).
+Whether an adapter pushes its account state or has to be asked is a fact of the adapter and lives in its descriptor
+(``account_updates``: push | poll); ``MonitorSettings.account_poll`` True/False overrides it. A pushing adapter (official
+IB) is never queried. A polling adapter (MT5, cTrader) is queried every ``period``, with back-off while the queries
+bring no new AccountState (the interval doubles, up to 15 minutes, and resets when a new state arrives), so its
+``ts_event`` keeps advancing in quiet periods. A source without a descriptor is not queried unless configured.
 """
 
 
-class AccountPushDetector:
-    def __init__(self, configured=None, grace_seconds=60, max_backoff_seconds=900):
-        self.configured = configured
-        self.grace_ns = grace_seconds * 10**9
+def polls(settings):
+    """True when the adapter of ``settings.source`` has to be asked for its account (explicit setting first)."""
+    if settings.account_poll is not None:
+        return settings.account_poll
+    from . import adapters
+    try:
+        return adapters.find_by_source(settings.source)["account_updates"] == "poll"
+    except KeyError:
+        return False
+
+
+class AccountPoller:
+    def __init__(self, polls, max_backoff_seconds=900):
+        self.polls = polls
         self.max_backoff_ns = max_backoff_seconds * 10**9
-        self.started_ns = None
-        self.pushes = False
         self.factor = 1
         self.last_query_ns = None
         self.last_query_marker = None
@@ -21,17 +30,8 @@ class AccountPushDetector:
 
     def due(self, now_ns, marker, period_ns):
         """True when a query may be sent now. ``marker`` identifies the latest AccountState (None = none yet)."""
-        if self.configured is False:
+        if not self.polls:
             return False
-        if self.configured is None:
-            if self.started_ns is None:
-                self.started_ns = now_ns
-            if self.pushes:
-                return False
-            if now_ns - self.started_ns < self.grace_ns:
-                if marker is not None:
-                    self.pushes = True
-                return False
         return now_ns - (self.last_query_ns or 0) >= period_ns * self._factor(marker, period_ns)
 
     def _factor(self, marker, period_ns):

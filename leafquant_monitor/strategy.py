@@ -213,17 +213,14 @@ class TradeLogStrategy(Strategy):
 
     def _account_detector(self):
         """The single account-query decision of this host (shared with the native account refresh)."""
-        detector = self.__dict__.get('_account_push_detector')
+        detector = self.__dict__.get('_account_poller')
         if detector is None:
-            from .account_push import AccountPushDetector
-            settings = self.logger.settings
-            detector = self._account_push_detector = AccountPushDetector(
-                settings.account_poll, settings.account_push_grace_seconds)
+            from .account_poll import AccountPoller, polls
+            detector = self._account_poller = AccountPoller(polls(self.logger.settings))
         return detector
 
     def _account_query_due(self, observed, period):
-        """Poll the adapter for its account only when it does not push one itself (see ``AccountPushDetector``;
-        ``account_poll`` None = automatic, True/False force it)."""
+        """Poll the adapter for its account only when its descriptor says it has to be asked (see ``account_poll``)."""
         return self._account_detector().due(observed, self._account_marker(), period)
 
     def _account_marker(self):

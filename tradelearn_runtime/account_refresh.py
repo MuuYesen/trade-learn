@@ -118,8 +118,8 @@ class NativeAccountRefresh:
         if shared is not None:return shared()
         detector=getattr(self,'_own_detector',None)
         if detector is None:
-            from leafquant_monitor.account_push import AccountPushDetector
-            detector=self._own_detector=AccountPushDetector()
+            from leafquant_monitor.account_poll import AccountPoller
+            detector=self._own_detector=AccountPoller(False)
         return detector
 
     def _fail(self,error):

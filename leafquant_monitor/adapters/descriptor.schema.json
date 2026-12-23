@@ -27,7 +27,8 @@
     "derivatives_risk",
     "margin_breakdown",
     "fee_liquidity_split",
-    "review_capabilities"
+    "review_capabilities",
+    "account_updates"
   ],
   "properties": {
     "schema_version": {
@@ -502,6 +503,13 @@
           "description": "label name of the adapter's own terminal image build (e.g. org.leafquant.mt5-terminal-build); absent when the adapter has no terminal image"
         }
       }
+    },
+    "account_updates": {
+      "enum": [
+        "push",
+        "poll"
+      ],
+      "description": "how the node learns the account state: push = the adapter publishes it by itself (never queried), poll = it has to be asked every account_seconds (MT5, cTrader) so its ts_event keeps advancing in quiet periods"
     }
   }
 }
