@@ -1,0 +1,80 @@
+{
+  "account_identity": {
+    "account_id_template": "BYBIT-{account}",
+    "fields": [
+      {
+        "name": "account",
+        "type": "str"
+      },
+      {
+        "name": "environment",
+        "type": "enum",
+        "values": [
+          "testnet",
+          "live"
+        ]
+      }
+    ],
+    "identity_template": "BYBIT:{environment}:{account}"
+  },
+  "bar_price": "LAST",
+  "calendar": {
+    "id": null,
+    "type": "24x7"
+  },
+  "collector": {
+    "account_ipc": "none",
+    "market_ipc": "none",
+    "roles": [
+      "strategy"
+    ]
+  },
+  "credential_schema": [
+    {
+      "key": "api_key",
+      "required": true,
+      "secret": true
+    },
+    {
+      "key": "api_secret",
+      "required": true,
+      "secret": true
+    }
+  ],
+  "distribution": {
+    "kind": "official",
+    "package": "nautilus_trader.adapters.bybit"
+  },
+  "fill_position_inference": "standard_events",
+  "flat_check": {
+    "kind": "positions_zero"
+  },
+  "funds_shape": {
+    "cash_balance": true,
+    "margin_account": true,
+    "unrealized_pnl": true
+  },
+  "has_deal_history": false,
+  "name": "bybit",
+  "native_timing_log": false,
+  "preserved_history": {
+    "days": null,
+    "mode": "none"
+  },
+  "quantity_unit": {
+    "kind": "base_currency",
+    "note": ""
+  },
+  "run_state_policy": {
+    "calendar": null,
+    "grace_s": 0,
+    "mode": "always",
+    "timeout_s": 300
+  },
+  "schema_version": 1,
+  "source": "BYBIT",
+  "valuation_policy": {
+    "method": "open_price"
+  },
+  "venue": "BYBIT"
+}

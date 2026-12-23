@@ -1,0 +1,137 @@
+"""Adapter descriptors: the one place that says what a broker adapter is, for everything above the adapter.
+
+Adding or removing a broker means adding or removing one adapter (with its descriptor) and one registration row;
+nothing above the adapter names a broker. The definition is ``descriptor.schema.json``; this module is the one reader.
+
+* tl-store adapters ship a plain-dict ``DESCRIPTOR`` in a light module (no Nautilus import) and expose it through the
+  ``tradelearn.adapter_descriptors`` entry-point group (name -> ``module:DESCRIPTOR``).
+* official Nautilus adapters are described by ``official/<name>.json`` next to this file.
+
+``registry()`` returns every installed descriptor by name; ``describe(name)`` one of them; ``find_by_source`` /
+``find_by_venue`` look one up by the log ``source`` or the Nautilus venue; ``export(path)`` / ``python -m
+leafquant_monitor.adapters`` write the deterministic JSON snapshot that non-Python generators consume.
+"""
+from __future__ import annotations
+
+import copy
+import json
+from importlib import resources
+from importlib.metadata import entry_points
+
+GROUP = "tradelearn.adapter_descriptors"
+_SCHEMA = json.loads(resources.files(__package__).joinpath("descriptor.schema.json").read_text(encoding="utf-8"))
+
+
+class InvalidDescriptor(ValueError):
+    """A descriptor that does not match ``descriptor.schema.json``."""
+
+
+def _check(value, schema, where):
+    if "const" in schema and value != schema["const"]:
+        raise InvalidDescriptor(f"{where}: expected {schema['const']!r}")
+    if "enum" in schema and value not in schema["enum"]:
+        raise InvalidDescriptor(f"{where}: one of {schema['enum']}")
+    kind = schema.get("type")
+    kinds = kind if isinstance(kind, list) else [kind] if kind else []
+    py = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool, "null": type(None)}
+    if kinds and not any(isinstance(value, py[k]) and not (k == "integer" and isinstance(value, bool)) for k in kinds):
+        raise InvalidDescriptor(f"{where}: expected {kinds}")
+    if isinstance(value, str):
+        import re
+        if "pattern" in schema and not re.fullmatch(schema["pattern"].strip("^$"), value):
+            raise InvalidDescriptor(f"{where}: does not match {schema['pattern']}")
+        if len(value) < schema.get("minLength", 0):
+            raise InvalidDescriptor(f"{where}: empty")
+    if isinstance(value, int) and not isinstance(value, bool) and value < schema.get("minimum", value):
+        raise InvalidDescriptor(f"{where}: below {schema['minimum']}")
+    if isinstance(value, dict):
+        for key in schema.get("required", ()):
+            if key not in value:
+                raise InvalidDescriptor(f"{where}.{key}: required")
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties") is False and set(value) - set(props):
+            raise InvalidDescriptor(f"{where}: unknown {sorted(set(value) - set(props))}")
+        for key, item in value.items():
+            if key in props:
+                _check(item, props[key], f"{where}.{key}")
+    if isinstance(value, list) and "items" in schema:
+        for index, item in enumerate(value):
+            _check(item, schema["items"], f"{where}[{index}]")
+
+
+def validate(descriptor):
+    """Raise ``InvalidDescriptor`` unless ``descriptor`` matches the schema; returns it."""
+    _check(descriptor, _SCHEMA, "descriptor")
+    return descriptor
+
+
+def _official():
+    out = {}
+    for item in sorted(resources.files(__package__).joinpath("official").iterdir(), key=lambda p: p.name):
+        if item.name.endswith(".json"):
+            out[item.name[:-5]] = json.loads(item.read_text(encoding="utf-8"))
+    return out
+
+
+def registry():
+    """Every installed descriptor by adapter name (official + tl-store entry points), validated; deep copies."""
+    found = _official()
+    for point in entry_points(group=GROUP):
+        if point.name in found:
+            raise InvalidDescriptor(f"duplicate descriptor for adapter {point.name!r}")
+        found[point.name] = point.load()
+    for name, descriptor in found.items():
+        validate(descriptor)
+        if descriptor["name"] != name:
+            raise InvalidDescriptor(f"descriptor name {descriptor['name']!r} differs from its registration {name!r}")
+    return copy.deepcopy(found)
+
+
+def describe(name):
+    try:
+        return registry()[name]
+    except KeyError:
+        raise KeyError(f"no adapter descriptor named {name!r}") from None
+
+
+def find_by_source(source):
+    return _only(lambda d: d["source"] == source, f"source {source!r}")
+
+
+def find_by_venue(venue):
+    return _only(lambda d: d["venue"] == venue, f"venue {venue!r}")
+
+
+def _only(match, what):
+    rows = [d for d in registry().values() if match(d)]
+    if len(rows) != 1:
+        raise KeyError(f"{len(rows)} adapter descriptors for {what}")
+    return rows[0]
+
+
+def export(path=None):
+    """The deterministic JSON snapshot ``{"schema_version": 1, "adapters": {name: descriptor}}`` (written to ``path``)."""
+    text = json.dumps({"schema_version": 1, "adapters": registry()}, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    if path is not None:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    return text
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(prog="python -m leafquant_monitor.adapters")
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("--output")
+    args = parser.parse_args(argv)
+    if args.name:
+        print(json.dumps(describe(args.name), ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        text = export(args.output)
+        if not args.output:
+            print(text, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
