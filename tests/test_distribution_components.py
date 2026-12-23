@@ -46,8 +46,9 @@ import tradelearn_runtime.execution
 def test_protocol_only_closure_contains_platform_io_without_native_dependency():
     from leafquant_monitor.source_inventory import transport_sources
     sources = transport_sources()
-    # transport modules plus the reader side (leafquant_monitor.log decode/render/timing and its format.json)
-    assert len(sources) == 12 and "leafquant_monitor/log/format.json" in sources
+    # transport modules plus the reader side (leafquant_monitor.log decode/declared/render/timing and its format.json)
+    assert len(sources) == 13 and "leafquant_monitor/log/format.json" in sources
+    assert "leafquant_monitor/log/declared.py" in sources
     assert "leafquant_monitor/filesystem.py" in sources
     helper = ast.parse(sources["leafquant_monitor/filesystem.py"].read_text())
     assert not any(isinstance(n, ast.ImportFrom) and n.module
