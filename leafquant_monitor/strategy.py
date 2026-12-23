@@ -54,6 +54,8 @@ class TradeLogStrategy(Strategy):
     monitor_default_purpose = None
     monitor_trading_calendar = None
     monitor_daily_report_at = None
+    # The decision clock the strategy declares (positive ns); only the granularity, no strategy parameters.
+    monitor_decision_interval_ns = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -192,7 +194,7 @@ class TradeLogStrategy(Strategy):
         fields = declared_registry_fields(
             display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
             default_purpose=self.monitor_default_purpose, trading_calendar=self.monitor_trading_calendar,
-            daily_report_at=self.monitor_daily_report_at)
+            daily_report_at=self.monitor_daily_report_at, decision_interval_ns=self.monitor_decision_interval_ns)
         if fields:
             self.logger.writer.update_identity(**fields)
 

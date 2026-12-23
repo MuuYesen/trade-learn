@@ -21,12 +21,13 @@ def _start(**extra):
 
 def test_declared_fields_are_written_and_decode():
     fields = declared_registry_fields(display_name="IC BTC 1s", timezone="Asia/Tokyo", market="CRYPTO",
-                                      default_purpose="trade", trading_calendar="24x7", daily_report_at="08:30")
+                                      default_purpose="trade", trading_calendar="24x7", daily_report_at="08:30", decision_interval_ns=1_000_000_000)
     decoder = Decoder()
     records = [decoder.feed(line if isinstance(line, str) else line.decode()) for line in _start(**fields)]
     start = next(r for r in records if r.kind == "run_start")
     assert start.payload["market"] == "CRYPTO" and start.payload["trading_calendar"] == "24x7"
     assert start.payload["timezone"] == "Asia/Tokyo" and start.payload["daily_report_at"] == "08:30"
+    assert start.payload["decision_interval_ns"] == 1_000_000_000
 
 
 def test_undeclared_fields_are_not_written_or_guessed():
@@ -37,14 +38,15 @@ def test_undeclared_fields_are_not_written_or_guessed():
 
 @pytest.mark.parametrize("bad", [dict(timezone="Not/AZone"), dict(market="EU"), dict(default_purpose="hold"),
                                  dict(trading_calendar="weekdays"), dict(daily_report_at="8:30"),
-                                 dict(daily_report_at="24:00"), dict(display_name=" x"), dict(display_name="a\nb")])
+                                 dict(daily_report_at="24:00"), dict(display_name=" x"), dict(display_name="a\nb"), dict(decision_interval_ns=0),
+                                 dict(decision_interval_ns=True), dict(decision_interval_ns=1.5)])
 def test_invalid_declarations_are_refused_at_the_writer(bad):
     with pytest.raises(ValueError):
         declared_registry_fields(**bad)
 
 
 @pytest.mark.parametrize("bad", [dict(market="EU"), dict(timezone="Not/AZone"), dict(daily_report_at="25:00"),
-                                 dict(trading_calendar="weekdays")])
+                                 dict(trading_calendar="weekdays"), dict(decision_interval_ns=-1)])
 def test_decoder_refuses_an_invalid_run_start(bad):
     line = _start(**bad)[0]
     with pytest.raises(InvalidRecord, match="run_start"):

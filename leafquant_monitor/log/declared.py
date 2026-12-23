@@ -14,7 +14,8 @@ from .decode import FORMAT
 _ENUMS = FORMAT["kinds"]["run_start"]["enum"]
 _HHMM = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-FIELDS = ("display_name", "timezone", "market", "default_purpose", "trading_calendar", "daily_report_at")
+FIELDS = ("display_name", "timezone", "market", "default_purpose", "trading_calendar", "daily_report_at",
+          "decision_interval_ns")
 
 
 def check_registry_fields(payload):
@@ -32,6 +33,9 @@ def check_registry_fields(payload):
     for key, allowed in _ENUMS.items():
         if key in payload and payload[key] not in allowed:
             raise ValueError(f"{key} must be one of {allowed}")
+    interval = payload.get("decision_interval_ns")
+    if interval is not None and (type(interval) is not int or not 0 < interval <= 2**63 - 1):
+        raise ValueError("decision_interval_ns must be a positive integer (nanoseconds)")
     at = payload.get("daily_report_at")
     if at is not None and (not isinstance(at, str) or _HHMM.fullmatch(at) is None):
         raise ValueError('daily_report_at must be "HH:MM"')
