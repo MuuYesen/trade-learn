@@ -403,10 +403,7 @@ class TradeLogger:
             payload = dict(phase=fields.get('state', 'unknown'), event=fields.get('event'), symbol=fields.get('symbol'))
             return self._emit('lifecycle', payload, source_ts_ns=source_ts_ns, **clocks)
         if kind == 'bar_observation':
-            metadata = fields.get('instrument_metadata')
-            if isinstance(metadata, dict) and metadata.get('id') and metadata['id'] not in self._instruments:
-                self._instruments[metadata['id']] = without_nulls(metadata)
-                self.writer.update_identity(instruments=list(self._instruments.values()))
+            self.register_instrument(fields.get('instrument_metadata'))
             return self._emit('bar', bar_payload(public_value(fields)), source_ts_ns=source_ts_ns, **clocks)
         if kind == 'order_notify':
             return self._emit('order_notify', public_value(dict(fields)), source_ts_ns=source_ts_ns, **clocks)
@@ -417,6 +414,13 @@ class TradeLogger:
         if kind == 'order_margin':
             return self._emit('order_margin', public_value(dict(fields)), source_ts_ns=source_ts_ns, **clocks)
         raise ValueError(f'no trading-log mapping for fact kind {kind!r}')
+
+    def register_instrument(self, metadata):
+        """Declare one instrument's public facts (multiplier, is_inverse, currencies, precisions) in ``run_start``; the
+        first registration of an instrument is written with the next record, later ones are ignored."""
+        if isinstance(metadata, dict) and metadata.get('id') and metadata['id'] not in self._instruments:
+            self._instruments[metadata['id']] = without_nulls(metadata)
+            self.writer.update_identity(instruments=list(self._instruments.values()))
 
     def log_fill_detail(self, *, trade_id, client_order_id, instrument_id, realized, rev=0, observed_ts_ns=None):
         """The broker's own detail of an earlier fill (realized PnL, swap, fee split). It often arrives after the fill
