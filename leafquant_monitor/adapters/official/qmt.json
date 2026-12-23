@@ -9,6 +9,7 @@
     ],
     "identity_template": "QMT:{account}"
   },
+  "account_updates": "push",
   "bar_price": "LAST",
   "calendar": {
     "id": null,

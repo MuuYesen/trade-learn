@@ -64,10 +64,8 @@ class MonitorSettings:
     account_source: str = 'framework'
     heartbeat_seconds: int = 10
     account_seconds: int = 30
-    # None = automatic: no polling if the adapter pushed an account state within `account_push_grace_seconds` of
-    # start (official IB does), else poll with back-off. True/False force it.
+    # None = the adapter descriptor decides (account_updates push|poll); True/False override it.
     account_poll: bool | None = None
-    account_push_grace_seconds: int = 60
     capacity: int = 4096
     segment_bytes: int = 8 * 1024 * 1024
     max_disk_bytes: int = 1024 * 1024 * 1024
@@ -95,10 +93,10 @@ class MonitorSettings:
             raise ValueError('invalid account observation source')
         if any(type(v) is not int or v <= 0 for v in (self.heartbeat_seconds, self.account_seconds,
                 self.capacity, self.segment_bytes, self.max_disk_bytes, self.max_event_history,
-                self.archive_window_seconds, self.account_push_grace_seconds)):
+                self.archive_window_seconds)):
             raise ValueError('positive monitor budgets required')
         if self.account_poll is not None and type(self.account_poll) is not bool:
-            raise ValueError('account_poll must be true, false or null (automatic)')
+            raise ValueError('account_poll must be true, false or null (the adapter descriptor decides)')
         if type(self.history_hot_limit) is not int or self.history_hot_limit < 0:
             raise ValueError('non-negative history hot limit required')
         if self.history_hot_limit > 0:

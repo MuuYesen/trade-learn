@@ -170,29 +170,50 @@ def test_an_empty_account_state_keeps_the_last_valid_projection_marked_stale():
     assert fresh(cache) == dict(cash=None, equity=None, unavailable=True)
 
 
-def test_one_detector_decides_for_push_type_and_polling_adapters():
-    from leafquant_monitor.account_push import AccountPushDetector
+def test_one_poller_decides_by_the_adapter_descriptor_and_never_queries_a_pushing_adapter():
+    from leafquant_monitor import adapters
+    from leafquant_monitor.account_poll import AccountPoller, polls
     s = 10**9
     period = 30 * s
-    # push-type (official IB): a state appears by itself during the grace period -> never queried
-    push = AccountPushDetector(None, 60)
-    assert push.due(1 * s, None, period) is False       # nothing yet, still in grace
-    assert push.due(5 * s, "state-1", period) is False  # adapter pushed on its own
-    assert push.due(500 * s, "state-1", period) is False and push.due(5000 * s, "state-2", period) is False
-    # polling adapter: no push in grace -> queried with back-off while queries change nothing
-    poll = AccountPushDetector(None, 60)
-    assert poll.due(1 * s, None, period) is False and poll.due(61 * s, None, period) is True
-    poll.queried(61 * s, None, period)
-    assert poll.due(90 * s, None, period) is False and poll.due(91 * s, None, period) is True
-    poll.queried(91 * s, None, period)  # the first query changed nothing: interval doubles
-    assert poll.due(121 * s, None, period) is False and poll.due(151 * s, None, period) is True
-    poll.queried(151 * s, None, period)  # doubles again
-    assert poll.due(211 * s, None, period) is False and poll.due(271 * s, None, period) is True
-    poll.queried(271 * s, None, period)
-    assert poll.due(301 * s, "answered", period) is True  # a new state arrived: back-off is over
-    # explicit overrides
-    assert AccountPushDetector(False).due(10**12, None, period) is False
-    assert AccountPushDetector(True).due(100 * s, None, period) is True
+    ibkr, bybit = (adapters.describe(name)["source"] for name in ("ibkr", "bybit"))
+    assert adapters.describe("ibkr")["account_updates"] == "push"
+    # push type (official IB): the descriptor says so, no AccountState ever triggers a query
+    assert polls(NS(account_poll=None, source=ibkr)) is False
+    assert polls(NS(account_poll=None, source=bybit)) is False
+    push = AccountPoller(False)
+    assert not any(push.due(t * s, marker, period) for t in (1, 61, 500, 5000) for marker in (None, "state-1"))
+    # an unknown source is not queried unless configured; the explicit setting wins over the descriptor
+    assert polls(NS(account_poll=None, source="NOSUCH")) is False
+    assert polls(NS(account_poll=True, source=ibkr)) is True
+    assert polls(NS(account_poll=False, source=ibkr)) is False
+    # polling type: asked every period (no 60 s grace); back-off only while queries change nothing
+    poll = AccountPoller(True)
+    assert poll.due(31 * s, None, period) is True
+    poll.queried(31 * s, None, period)
+    assert poll.due(60 * s, None, period) is False and poll.due(61 * s, None, period) is True
+    poll.queried(61 * s, None, period)  # the first query changed nothing: interval doubles
+    assert poll.due(91 * s, None, period) is False and poll.due(121 * s, None, period) is True
+    poll.queried(121 * s, None, period)  # doubles again
+    assert poll.due(181 * s, None, period) is False and poll.due(241 * s, None, period) is True
+    poll.queried(241 * s, None, period)
+    assert poll.due(271 * s, "answered", period) is True  # a new state arrived: back-off is over
+
+
+def test_a_polling_adapter_gets_a_fresh_account_state_every_period_in_a_quiet_market():
+    """The monitor tick of a poll-type source queries the account every account_seconds; each answer is a new
+    AccountState (the adapter stamps its own observation time), so ts_event advances even without trades."""
+    from leafquant_monitor.account_poll import AccountPoller
+    s = 10**9
+    period = 30 * s
+    poller = AccountPoller(True)
+    state_ts, queries = 1, []
+    for tick in range(1, 13):  # 12 monitor ticks of 10 s = two minutes
+        now = tick * 10 * s
+        if poller.due(now, state_ts, period):
+            queries.append(now)
+            poller.queried(now, state_ts, period)
+            state_ts = now  # the adapter answered with a state observed now
+    assert queries == [30 * s, 60 * s, 90 * s, 120 * s] and state_ts == 120 * s
 
 
 def _refresh_host(account_events, provider_account_id="IB-DU1"):
@@ -233,15 +254,16 @@ def test_native_refresh_never_queries_an_adapter_that_pushes_and_survives_an_una
     s = 10**9
 
     async def run(pushing):
+        from leafquant_monitor.account_poll import AccountPoller
         host, clock, queries, state, sync = _refresh_host([_state("e1", 1)])
+        poller = AccountPoller(not pushing)  # the descriptor's account_updates decides, never an observed state
+        host._account_detector = lambda: poller
         refresh = NativeAccountRefresh(host)
         refresh.loop = asyncio.get_running_loop()
         refresh.clock, refresh.cache = clock, host._callback_cache
         refresh.handle = None
         refresh._prepare = refresh._prepare  # activation path for the native provider
         refresh.active = True
-        if not pushing:
-            host._callback_cache.account(None).last_event = None  # no AccountState from the adapter
         for second in range(0, 300, 5):
             clock.now = second * s
             refresh._run()
@@ -250,7 +272,7 @@ def test_native_refresh_never_queries_an_adapter_that_pushes_and_survives_an_una
         return queries, host._worker_error
 
     queries, error = asyncio.run(run(pushing=True))
-    assert queries == [] and error is None  # push-type: grace period saw a state, never queried
+    assert queries == [] and error is None  # push-type: never queried
 
     queries, error = asyncio.run(run(pushing=False))
     assert error is None and 1 <= len(queries) <= 6  # polling adapter: queried, with back-off, never fatal
