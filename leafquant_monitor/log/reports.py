@@ -42,54 +42,6 @@ def account_state_dict(account_state):
     return without_nulls(AccountState.to_dict(account_state))
 
 
-FACTS_KEY = 'account_facts'
-
-
-def split_account_facts(state_dict):
-    """Take the adapter's structured account facts out of an ``AccountState.to_dict`` (they travel in ``info`` under
-    ``account_facts``, never as part of the official body). Returns ``(state_without_facts, facts_or_None)``."""
-    info = state_dict.get('info')
-    if not isinstance(info, dict) or FACTS_KEY not in info:
-        return state_dict, None
-    facts = info[FACTS_KEY]
-    rest = {k: v for k, v in info.items() if k != FACTS_KEY}
-    out = {k: v for k, v in state_dict.items() if k != 'info'}
-    if rest:
-        out['info'] = rest
-    return out, facts
-
-
-def facts_snapshot(facts, *, account_id, ts_init):
-    """``(positions, ext)`` of one ``account_snapshot`` from the adapter's account facts: position reports built from
-    the broker's account-wide positions (the official report class), plus the closed ``ext`` keys."""
-    from decimal import Decimal
-    from nautilus_trader.model import InstrumentId, PositionId, PositionSide, PositionStatusReport, Quantity
-    account = facts.get('account') or {}
-    ccy = account.get('currency')
-    ext = {'account': {k: account.get(k) for k in ('equity', 'balance', 'available_margin', 'margin_used',
-                                                  'unrealized_pnl', 'margin_position_initial')}}
-    complete = bool(facts.get('positions_complete'))
-    reports, valuations, total = [], {}, Decimal(0)
-    for item in facts.get('positions', []) if complete else []:
-        side = {'BUY': PositionSide.LONG, 'LONG': PositionSide.LONG, 'SELL': PositionSide.SHORT,
-                'SHORT': PositionSide.SHORT}[item['side']]
-        report = PositionStatusReport(
-            account_id=account_id, instrument_id=InstrumentId.from_str(item['instrument']), position_side=side,
-            quantity=Quantity.from_str(item['qty']), ts_last=facts.get('positions_ts_ns') or ts_init, ts_init=ts_init,
-            venue_position_id=PositionId(item['position_id']) if item.get('position_id') else None,
-            avg_px_open=Decimal(item['avg_price']) if item.get('avg_price') else None)
-        reports.append(without_nulls(PositionStatusReport.to_dict(report)))
-        valuations[item['instrument']] = {k: item.get(k) for k in (
-            'market_value', 'valuation', 'mark_price', 'avg_price', 'qty_unit', 'unrealized_pnl', 'position_id')}
-        total += Decimal(item['market_value'])
-    if complete:
-        ext['gross_exposure'] = {'value': account.get('gross_exposure') or format(total, 'f'),
-                                 'method': facts.get('positions_method'), 'ccy': ccy,
-                                 'ts': facts.get('positions_ts_ns')}
-        ext['positions'] = valuations or None
-    return {'complete': complete, 'reports': reports}, without_nulls(ext)
-
-
 def open_price_valuation(cache, positions, *, observed_ns):
     """``ext`` (gross exposure + per-position valuation, ``method=open_price``) from the node cache, the same for every
     adapter: each open position's notional at its average open price (quantity x avg_px_open x multiplier, the
@@ -117,12 +69,35 @@ def open_price_valuation(cache, positions, *, observed_ns):
                           'positions': valuations or None})
 
 
-def account_scalars(state):
+def unrealized_from_marks(cache, positions, currency):
+    """Sum of the positions' unrealized PnL at the cache's mark (mid, else last) as a ``Decimal`` in ``currency``;
+    ``None`` when any position has no mark or another PnL currency (never a guess); ``0`` without positions."""
+    from decimal import Decimal
+    from nautilus_trader.model import PriceType
+    total = Decimal(0)
+    for position in positions:
+        price = cache.price(position.instrument_id, PriceType.MID) or cache.price(position.instrument_id, PriceType.LAST)
+        if price is None:
+            return None
+        pnl = position.unrealized_pnl(price)
+        if pnl.currency.code != currency:
+            return None
+        total += pnl.as_decimal()
+    return total
+
+
+def account_scalars(state, unrealized=None):
     """``ext.account`` of the standard ``AccountState`` dict (base-currency balance): equity=total, margin_used=locked,
-    available_margin=free. ``None`` when the state has no balance. Facts the standard state does not have (cash balance,
-    unrealized) are simply absent."""
+    available_margin=free; with ``unrealized`` (marks, see ``unrealized_from_marks``) also unrealized_pnl and the cash
+    ``balance`` = equity - unrealized. ``None`` when the state has no balance. What the standard state and marks do
+    not give is absent, never guessed."""
     balances = state.get('balances') or []
     base = next((b for b in balances if b.get('currency') == state.get('base_currency')), None) or (balances[0] if balances else None)
     if base is None:
         return None
-    return dict(equity=base['total'], margin_used=base['locked'], available_margin=base['free'])
+    scalars = dict(equity=base['total'], margin_used=base['locked'], available_margin=base['free'])
+    if unrealized is not None:
+        from decimal import Decimal
+        scalars['unrealized_pnl'] = format(unrealized, 'f')
+        scalars['balance'] = format(Decimal(base['total']) - unrealized, 'f')
+    return scalars
