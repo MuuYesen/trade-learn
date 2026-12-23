@@ -192,7 +192,7 @@ class TradeLogStrategy(Strategy):
             self.logger.writer.update_identity(timing_profile=profile)
 
     def _declare_registry_fields(self):
-        from .log.declared import declared_registry_fields, quantity_unit
+        from .log.declared import declared_registry_fields
         fields = declared_registry_fields(
             display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
             default_purpose=self.monitor_default_purpose, trading_calendar=self.monitor_trading_calendar,
@@ -616,7 +616,8 @@ class TradeLogStrategy(Strategy):
             'price_precision', 'size_precision', 'price_increment', 'size_increment',
             'multiplier', 'is_inverse', 'asset_class', 'instrument_class')),
             public_type=type(instrument).__name__)
-        unit = quantity_unit(facts['public_type'], facts.get('base_currency'))
+        from .log.declared import quantity_unit as unit_of
+        unit = unit_of(facts['public_type'], facts.get('base_currency'))
         if unit is not None:
             facts['quantity_unit'] = unit
         return facts
