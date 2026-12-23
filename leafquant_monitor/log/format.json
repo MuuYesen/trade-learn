@@ -543,7 +543,7 @@
         "rev": "int"
       },
       "extra": "deny",
-      "doc": "成交的券商明细（已实现盈亏与费用拆分），关联同账户 trade_id 的 order_filled；常晚于成交到达（MT5 成交历史、cTrader 平仓明细），故独立成记录而不挂在 order_filled 上。同 trade_id 再次出现按 rev 较大者取代（rev 缺省 0）。realized 结构见 realized 节；适配器无此事实时不写。"
+      "doc": "成交的券商明细（已实现盈亏与费用拆分），关联同账户 trade_id 的 order_filled；常晚于成交到达（MT5 成交历史、cTrader 平仓明细），故独立成记录而不挂在 order_filled 上。同 trade_id 再次出现按 rev 较大者取代（rev 缺省 0）。realized 结构见 realized 节；TL 从标准 Nautilus 事件通用写，见 realized 节。"
     },
     "instrument_status": {
       "required": {
@@ -629,7 +629,7 @@
     "unclassified"
   ],
   "realized": {
-    "doc": "fill_detail.realized：成交的已实现盈亏与费用拆分（券商中立）。status=complete|not_applicable|unknown；position_effect=OPEN|CLOSE；amount/ccy=净已实现盈亏（status=complete 时必有）；gross_realized_pnl（平仓毛盈亏，来源：适配器平仓明细，如 cTrader closePositionDetail.grossProfit、MT5 deal.profit）、swap（隔夜利息）可选；fee_gross_paid/fee_gross_rebate 为非负的支付/返还拆分，commission=fee_gross_paid−fee_gross_rebate。适配器无此事实时不写。",
+    "doc": "fill_detail.realized：成交的已实现盈亏与费用拆分（券商中立）。status=complete|not_applicable|unknown；position_effect=OPEN|CLOSE；amount/ccy=净已实现盈亏（status=complete 时必有）；gross_realized_pnl（平仓毛盈亏=净额+手续费，仅在手续费与盈亏同币种时写）、swap（隔夜利息，标准事件没有，TL 通用路径不写）可选；fee_gross_paid/fee_gross_rebate 为非负的支付/返还拆分，commission=fee_gross_paid−fee_gross_rebate。TL 对所有适配器从标准事件写（OrderFilled.commission 与持仓事件累计 realized_pnl 的增量；开仓 not_applicable，历史未知/对账补入的成交 unknown），不依赖适配器或策略代码。",
     "required": {
       "status": "str",
       "position_effect": "str"
