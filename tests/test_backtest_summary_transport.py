@@ -7,9 +7,11 @@ from leafquant_monitor.sender import SegmentSender
 from leafquant_monitor.source_file_contract import validate_native_time_anchor
 
 from tests.test_segment_sender import Queue, Receipts, settings, source
+from tests.windows_private_directory import make_private_test_directory
 
 
 def _chunks(tmp_path, schema):
+    make_private_test_directory(tmp_path)
     path = source(tmp_path)
     anchor = path.with_suffix(".native-time.json")
     anchor.write_text(json.dumps(dict(schema_version=1, start_ts_ns=1760000000000000000, end_ts_ns=None,
