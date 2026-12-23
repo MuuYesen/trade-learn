@@ -624,7 +624,7 @@ class TradeLogStrategy(Strategy):
             'multiplier', 'is_inverse', 'asset_class', 'instrument_class')),
             public_type=type(instrument).__name__)
         from .log.declared import quantity_unit as unit_of
-        unit = unit_of(facts['public_type'], facts.get('base_currency'))
+        unit = unit_of(facts['public_type'], facts.get('base_currency'), facts.get('quote_currency'))
         if unit is not None:
             facts['quantity_unit'] = unit
         return facts

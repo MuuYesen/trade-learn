@@ -77,13 +77,17 @@ _CONTRACT_TYPES = frozenset({"FuturesContract", "FuturesSpread", "OptionContract
                             "BettingInstrument"})
 
 
-def quantity_unit(public_type, base_currency):
+def quantity_unit(public_type, base_currency, quote_currency=None):
     """The unit of an instrument's quantity from Nautilus' standard instrument facts, or ``None`` (never guessed):
     equities trade in ``shares``, futures/options in ``contracts``, and an instrument with a base currency (currency
-    pair, crypto, CFD) in that base currency's code (BTCUSD CFD -> ``BTC``)."""
+    pair, crypto, CFD) in that base currency's code (BTCUSD CFD -> ``BTC``). A base currency equal to the quote
+    currency (an adapter that fills both with the account currency) does not name the traded asset: no unit."""
     if public_type in _SHARE_TYPES:
         return "shares"
     if public_type in _CONTRACT_TYPES:
         return "contracts"
     code = None if base_currency is None else str(getattr(base_currency, "code", base_currency))
+    quote = None if quote_currency is None else str(getattr(quote_currency, "code", quote_currency))
+    if code and code == quote:
+        return None
     return code or None

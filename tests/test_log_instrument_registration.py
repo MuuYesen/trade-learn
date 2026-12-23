@@ -68,3 +68,9 @@ def test_the_strategy_registers_the_instrument_of_an_order_before_writing_its_in
 def test_quantity_unit_comes_from_the_standard_instrument_facts_or_is_absent(public_type, base, expected):
     from leafquant_monitor.log.declared import quantity_unit
     assert quantity_unit(public_type, base) == expected
+
+
+@pytest.mark.parametrize("base,quote,expected", [("BTC", "USD", "BTC"), ("USD", "USD", None), ("EUR", "USD", "EUR")])
+def test_a_base_currency_equal_to_the_quote_currency_names_no_unit(base, quote, expected):
+    from leafquant_monitor.log.declared import quantity_unit
+    assert quantity_unit("Cfd", base, quote) == expected
