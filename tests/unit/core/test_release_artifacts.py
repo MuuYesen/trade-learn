@@ -112,9 +112,9 @@ def test_wheel_finalizer_extend_hook_adds_members_into_record_and_report(tmp_pat
     """tl-store's corresponding-source kit reuses this finalizer, not a second copy."""
     from scripts.finalize_wheel import finalize
 
-    name = "tl_store-0.2.5-cp313-cp313-manylinux_2_34_x86_64.whl"
+    name = "tl_store-0.2.6-cp313-cp313-manylinux_2_34_x86_64.whl"
     source = tmp_path / name
-    prefix = "tl_store-0.2.5.dist-info"
+    prefix = "tl_store-0.2.6.dist-info"
     with ZipFile(source, "w") as wheel:
         wheel.writestr("tl_store/_native.so", b"native")
         wheel.writestr(prefix + "/WHEEL", "Tag: cp313-cp313-manylinux_2_34_x86_64\n")

@@ -7,10 +7,23 @@
 
 ## [Unreleased]
 
+### [0.5.8] - 2026-12-24
+
+#### Fixed
+- tl-store 适配器描述的入口点值改为合法对象引用 `tl_store.descriptors:<name>`（读取时按 `tl_store/descriptors/<name>.json` 定位，仍不导入适配器包）：旧值是文件路径，装有 importlib_metadata ≥ 8（如 mlflow 依赖）的环境里构造 EntryPoint 即抛 `ValueError: Invalid object reference`，使整个进程的 `entry_points()` 调用失败。配套 tl-store 0.2.6，extra 依赖钉 `tl-store==0.2.6`。
+
+#### Changed
+- 适配器描述新增必填 `display_name`（cTrader / MT5 / IBKR / Bybit / QMT），缺则描述校验报错，供看板与通知读取显示名。
+- 适配器描述 `credential_schema[].delivery` 增加取值 `env`（按 key 名注入环境变量）；bybit 的 key 改为 `BYBIT_API_KEY` / `BYBIT_API_SECRET`，`file_key` 保持 null。
+- qmt 描述 `preserved_history` 增加 `currency`（`CNY`），schema 同步。
+
+#### Removed
+- 删除遗留的 `leafquant_monitor/codec.py`（`leafquant_account_info_encoding_v1`）：v0.3.x 起无导入、无生产使用；`source_inventory` 与测试同步。
+
 ### [0.5.7] - 2026-12-23
 
 - 适配器能力描述（券商通用化的唯一源头）：`leafquant_monitor.adapters`（`registry()`、`describe(name)`、`find_by_source`、`find_by_venue`、`validate`、`export`，命令行 `python -m leafquant_monitor.adapters`），schema 为 `descriptor.schema.json`；官方适配器描述在 `adapters/official/*.json`，tl-store 适配器经入口点组 `tradelearn.adapter_descriptors` 暴露；可选 `infra.terminal_build_label`。描述数据随 wheel 发布，并由安装后的 wheel 冒烟检查。
-- 描述的发现方式：tl-store 适配器的描述是数据文件（`tl_store/descriptors/*.json`，入口点值=文件路径），读取时不导入适配器包；读侧镜像不装适配器时，用 `python -m leafquant_monitor.adapters --export-extra <目录>` 把已装的非官方描述导出到包内 `adapters/extra/`，闭包（`source_inventory`）随之带上；闭包测试静态检查所有相对导入（含惰性导入）都在闭包内，并在只含闭包文件的包里解码一条 run_start、读适配器注册表。
+- 描述的发现方式：tl-store 适配器的描述是数据文件（`tl_store/descriptors/*.json`，入口点值=`tl_store.descriptors:<name>` 引用，文件按引用定位），读取时不导入适配器包；读侧镜像不装适配器时，用 `python -m leafquant_monitor.adapters --export-extra <目录>` 把已装的非官方描述导出到包内 `adapters/extra/`，闭包（`source_inventory`）随之带上；闭包测试静态检查所有相对导入（含惰性导入）都在闭包内，并在只含闭包文件的包里解码一条 run_start、读适配器注册表。
 - 适配器之上不再出现券商名：`source_file_contract` 的来源格式由描述注册表生成，native-time anchor 的 `source_schema` 由 `ctrader-market-tape-opened.v1` 改名为 `market-tape-opened.v1`（无别名），脚本改读 `examples/live/examples.json`，测试与文案改用中性名；MT5 休市拒单的中文文案改由适配器归一化的 `MARKET_CLOSED` 原因类渲染（删除 `MT5_RETCODE_ZH`）。
 - `format.json` 增 `retired_kinds`（`order_margin` 至 2027-01-31）：解码器遇到退役种类的行时跳过并计入 `Decoder.retired`，不报错、不返回记录。
 - 账户轮询由适配器描述决定：描述新增必填 `account_updates`（`push` 官方适配器自己推送、从不查询；`poll` 要每个账户查询周期问一次，MT5、cTrader），`MonitorSettings.account_poll` 显式设置仍优先；删除“启动 60 秒宽限内见过账户状态就判为推送型、之后永不再查”的自动检测器（它把 MT5 误判，安静期 `ts_event` 停住）及 `account_push_grace_seconds`。

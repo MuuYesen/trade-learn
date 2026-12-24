@@ -7,6 +7,7 @@
     "schema_version",
     "name",
     "venue",
+    "display_name",
     "source",
     "distribution",
     "account_identity",
@@ -43,6 +44,11 @@
       "type": "string",
       "pattern": "^[A-Z][A-Z0-9_]*$",
       "description": "Nautilus Venue code; instrument ids are <symbol>.<venue>"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "name shown to people (Grafana health board, notifications): cTrader, MT5, IBKR, Bybit"
     },
     "source": {
       "type": "string",
@@ -145,9 +151,10 @@
             "enum": [
               "value",
               "file",
-              "value_or_file"
+              "value_or_file",
+              "env"
             ],
-            "description": "how the credential reaches the adapter: the value itself, a path to a private file holding it, or either"
+            "description": "how the credential reaches the adapter: the value itself, a path to a private file holding it, or either; env = injected as an environment variable named by key"
           },
           "file_key": {
             "type": [
@@ -392,6 +399,13 @@
             "string",
             "null"
           ]
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "currency of preserved history amounts (e.g. CNY); required in practice when mode is full"
         }
       }
     },

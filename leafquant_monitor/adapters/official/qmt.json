@@ -58,7 +58,8 @@
     "mode": "full",
     "provenance": "preserved_qmt_history",
     "timezone": "Asia/Shanghai",
-    "valuation_profile": "qmt_session_close_v1"
+    "valuation_profile": "qmt_session_close_v1",
+    "currency": "CNY"
   },
   "quantity_unit": {
     "kind": "shares",
@@ -82,5 +83,6 @@
   "valuation_policy": {
     "method": "open_price"
   },
-  "venue": "QMT"
+  "venue": "QMT",
+  "display_name": "QMT"
 }
