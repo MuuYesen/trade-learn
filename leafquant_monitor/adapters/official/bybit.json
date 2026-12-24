@@ -32,17 +32,17 @@
   },
   "credential_schema": [
     {
-      "delivery": "value",
+      "delivery": "env",
       "file_key": null,
-      "key": "api_key",
+      "key": "BYBIT_API_KEY",
       "required": true,
       "secret": true,
       "session": "any"
     },
     {
-      "delivery": "value",
+      "delivery": "env",
       "file_key": null,
-      "key": "api_secret",
+      "key": "BYBIT_API_SECRET",
       "required": true,
       "secret": true,
       "session": "any"
@@ -109,5 +109,6 @@
   "valuation_policy": {
     "method": "open_price"
   },
-  "venue": "BYBIT"
+  "venue": "BYBIT",
+  "display_name": "Bybit"
 }

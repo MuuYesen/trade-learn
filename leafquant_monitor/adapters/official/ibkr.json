@@ -93,5 +93,6 @@
   "valuation_policy": {
     "method": "open_price"
   },
-  "venue": "IBKR"
+  "venue": "IBKR",
+  "display_name": "IBKR"
 }

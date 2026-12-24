@@ -7,8 +7,18 @@
 
 ## [Unreleased]
 
-### Fixed
-- tl-store 适配器描述的入口点值改为合法对象引用 `tl_store.descriptors:<name>`（读取时按 `tl_store/descriptors/<name>.json` 定位，仍不导入适配器包）：旧值是文件路径，装有 importlib_metadata ≥ 8（如 mlflow 依赖）的环境里构造 EntryPoint 即抛 `ValueError: Invalid object reference`，使整个进程的 entry_points() 调用失败。配套 tl-store 0.2.6，extra 依赖钉 `tl-store==0.2.6`。
+### [0.5.8] - 2026-12-24
+
+#### Fixed
+- tl-store 适配器描述的入口点值改为合法对象引用 `tl_store.descriptors:<name>`（读取时按 `tl_store/descriptors/<name>.json` 定位，仍不导入适配器包）：旧值是文件路径，装有 importlib_metadata ≥ 8（如 mlflow 依赖）的环境里构造 EntryPoint 即抛 `ValueError: Invalid object reference`，使整个进程的 `entry_points()` 调用失败。配套 tl-store 0.2.6，extra 依赖钉 `tl-store==0.2.6`。
+
+#### Changed
+- 适配器描述新增必填 `display_name`（cTrader / MT5 / IBKR / Bybit / QMT），缺则描述校验报错，供看板与通知读取显示名。
+- 适配器描述 `credential_schema[].delivery` 增加取值 `env`（按 key 名注入环境变量）；bybit 的 key 改为 `BYBIT_API_KEY` / `BYBIT_API_SECRET`，`file_key` 保持 null。
+- qmt 描述 `preserved_history` 增加 `currency`（`CNY`），schema 同步。
+
+#### Removed
+- 删除遗留的 `leafquant_monitor/codec.py`（`leafquant_account_info_encoding_v1`）：v0.3.x 起无导入、无生产使用；`source_inventory` 与测试同步。
 
 ### [0.5.7] - 2026-12-23
 

@@ -49,7 +49,7 @@ def test_a_package_built_from_the_closure_alone_imports_decodes_and_reads_the_ad
     (tmp_path / "leafquant_monitor/adapters/extra").mkdir()
     (tmp_path / "leafquant_monitor/adapters/extra/xtra.json").write_text(json.dumps(exported))
     modules = [name[:-3].replace("/__init__", "").replace("/", ".") for name in closure
-               if name.endswith(".py") and not name.endswith("codec.py")]
+               if name.endswith(".py")]
     code = ("import importlib, json, sys\n"
             f"for module in {modules!r}:\n    importlib.import_module(module)\n"
             "from leafquant_monitor.log import Decoder\n"

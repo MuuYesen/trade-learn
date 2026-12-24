@@ -1,7 +1,7 @@
 """Explicit closure (code plus the one package data file) for roles which read or send but do not create a recorder."""
 from pathlib import Path
 
-TRANSPORT_MODULES = ('__init__.py', 'codec.py', 'sqs_transport.py', 'source_file_contract.py',
+TRANSPORT_MODULES = ('__init__.py', 'sqs_transport.py', 'source_file_contract.py',
                      'source_file_sender.py', 'archive_receipt_client.py', 'filesystem.py')
 # The reader side (Monitor, Batcher, Ledger) decodes through ``leafquant_monitor.log``. The package reads its format
 # description (format.json) at import, so that data file belongs to the closure as much as the modules do.

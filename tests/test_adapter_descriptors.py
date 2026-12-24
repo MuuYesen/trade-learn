@@ -103,3 +103,15 @@ def test_export_extra_writes_only_the_installed_non_official_descriptors(monkeyp
     assert adapters.export_extra(tmp_path / "extra") == ["xtra"]
     assert [p.name for p in (tmp_path / "extra").iterdir()] == ["xtra.json"]  # no official copy
     assert json.loads((tmp_path / "extra" / "xtra.json").read_text())["source"] == "XTRA"
+
+
+def test_descriptors_declare_display_name_env_delivery_and_preserved_currency():
+    registry = adapters.registry()
+    assert all(d["display_name"] for d in registry.values())
+    assert {n: registry[n]["display_name"] for n in ("bybit", "ibkr", "qmt")} == {"bybit": "Bybit", "ibkr": "IBKR", "qmt": "QMT"}
+    assert {c["key"]: (c["delivery"], c["file_key"]) for c in registry["bybit"]["credential_schema"]} == {
+        "BYBIT_API_KEY": ("env", None), "BYBIT_API_SECRET": ("env", None)}
+    assert registry["qmt"]["preserved_history"]["currency"] == "CNY"
+    missing = {k: v for k, v in registry["qmt"].items() if k != "display_name"}
+    with pytest.raises(adapters.InvalidDescriptor):
+        adapters.validate(missing)
