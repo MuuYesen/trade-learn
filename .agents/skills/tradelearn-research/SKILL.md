@@ -155,7 +155,7 @@ description: 用于通过 AI 做量化策略研究，包括读取或复现已有
 
 策略或因子没通过时，判断更像哪一类原因：**数据问题、逻辑问题、成本问题，还是行情变化**。给出最多三个最值得做的下一步实验，不泛泛罗列。用户每次不满意就微调重跑时，点名一次这个模式和代价（`references/gates.md` 第六节）。
 
-记录：每次运行默认写进一个新的**本地研究目录**——回测产物用 `write_artifact_bundle`，搜索的 `trial_records` 与 `ResearchRun` 结果写成 JSON，另附清单（数据 sha256、版本、年化期数、标准误口径、N 的取法），`scripts/backtest_checks.py` 的 `save_local_evidence` 一次写完；连同尝试计数、失败的方案和数据使用记录一起记。MLflow 只在用户指定了跟踪目标时用，并显式传 `uri`（`references/experiment-log.md` 第六节）。为了让别人（包括半年后的你）能复现，同时记下：数据来源与快照（区间、根数、内容哈希）、代码版本、主要依赖版本、全部参数、随机种子和运行命令。同一个指标在不同地方对不上时，列出来，不要默默挑一个。之后要对比时直接取记录，不要重跑旧方案。做法见 `references/experiment-log.md`。
+记录：每次运行默认写进一个新的**本地研究目录**——回测产物用 `write_artifact_bundle`，搜索的 `trial_records` 与 `ResearchRun` 结果写成 JSON，另附清单（数据 sha256、版本、年化期数、标准误口径、N 的取法），`scripts/backtest_checks.py` 的 `save_local_evidence` 一次写完；连同尝试计数、失败的方案和数据使用记录一起记。MLflow 只在用户指定了跟踪目标时用，并显式传 `uri`；一个策略一个 experiment、run 命名、标签与“采用后才给实盘”的做法见 `references/experiment-log.md` 第六节。为了让别人（包括半年后的你）能复现，同时记下：数据来源与快照（区间、根数、内容哈希）、代码版本、主要依赖版本、全部参数、随机种子和运行命令。同一个指标在不同地方对不上时，列出来，不要默默挑一个。之后要对比时直接取记录，不要重跑旧方案。做法见 `references/experiment-log.md`。
 
 ### 7. 实盘复盘与优化
 
@@ -189,6 +189,7 @@ description: 用于通过 AI 做量化策略研究，包括读取或复现已有
 ## 报告里的数字
 
 报告由你自由组织，可以加解读，但：
+- **不要在策略或研究代码里手写收益、夏普、回撤、跟踪误差等绩效公式**，也**不要自写 MLflow 记录脚本**：指标用 TradeLearn 回测结果与 `tradelearn.metrics`，记录用 `Backtest.log_mlflow` 或 `tradelearn.integrations.mlflow.log`（`log_report=True`，附件用 `attachments`），组织方式见 `references/experiment-log.md` 第六节。
 - 收益、夏普、回撤等指标**引用 TradeLearn 的计算结果**，写明口径（年化用了多少期、是否扣无风险利率、标准误是 IID、HAC 还是块自助）。框架结果里的年化指标先核对 `metric_metadata` 的 `periods` 与 `period_source`：0.3.6 的 `stats.summary["sharpe"]` 按每根 bar 当一天取 252，日内或 365 天市场上不能直接引用，改用 `tradelearn.metrics.sharpe(returns, periods=按市场时钟)` 重算并写明。报告开头放一张口径表（`references/report.md` 第五节）
 - 再用权益曲线**独立复算一遍关键指标**作为核对；对不上就说出来，不要选一个好看的。从成交到统计输入的换算（往返笔数、毛净口径、回撤符号）先核对（`references/self-check.md` 第六节）
 - **头条数字必须是：样本外（滚动验证拼接结果，与最终测试段并列）、扣除成本、无前视偏差的结果**。样本内、未扣成本的数字只能作为对照，并标明
