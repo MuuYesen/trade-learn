@@ -42,12 +42,13 @@ def test_lookup_by_source_and_venue_needs_exactly_one_match():
 def test_installed_adapters_are_read_as_data_files_through_the_entry_point_group(monkeypatch, tmp_path):
     extra = copy.deepcopy(adapters.describe("ibkr"))
     extra.update(name="extra", venue="EXTRA", source="EXTRA")
-    (tmp_path / "descriptors").mkdir()
-    (tmp_path / "descriptors" / "extra.json").write_text(json.dumps(extra))
+    (tmp_path / "pkg" / "descriptors").mkdir(parents=True)
+    (tmp_path / "pkg" / "descriptors" / "extra.json").write_text(json.dumps(extra))
 
     class Point:
         name = "extra"
-        value = "descriptors/extra.json"  # a path inside the distribution, never a module to import
+        value = "pkg.descriptors:extra"  # a valid object reference that is never imported; the data file is pkg/descriptors/extra.json
+        module, attr = "pkg.descriptors", "extra"
         dist = SimpleNamespace(locate_file=lambda value: tmp_path / value)
     monkeypatch.setattr(adapters, "entry_points", lambda group: [Point()] if group == adapters.GROUP else [])
     assert adapters.find_by_venue("EXTRA")["name"] == "extra"
@@ -90,12 +91,13 @@ def test_infra_is_optional_and_checked():
 def test_export_extra_writes_only_the_installed_non_official_descriptors(monkeypatch, tmp_path):
     installed = copy.deepcopy(adapters.describe("ibkr"))
     installed.update(name="xtra", venue="XTRA", source="XTRA")
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "xtra.json").write_text(json.dumps(installed))
+    (tmp_path / "src" / "xpkg" / "descriptors").mkdir(parents=True)
+    (tmp_path / "src" / "xpkg" / "descriptors" / "xtra.json").write_text(json.dumps(installed))
 
     class Point:
         name = "xtra"
-        value = "xtra.json"
+        value = "xpkg.descriptors:xtra"
+        module, attr = "xpkg.descriptors", "xtra"
         dist = SimpleNamespace(locate_file=lambda value: tmp_path / "src" / value)
     monkeypatch.setattr(adapters, "entry_points", lambda group: [Point()])
     assert adapters.export_extra(tmp_path / "extra") == ["xtra"]

@@ -20,6 +20,7 @@ import copy
 import json
 from importlib import resources
 from importlib.metadata import entry_points
+from pathlib import Path
 
 GROUP = "tradelearn.adapter_descriptors"
 _SCHEMA = json.loads(resources.files(__package__).joinpath("descriptor.schema.json").read_text(encoding="utf-8"))
@@ -88,11 +89,13 @@ def _extra():
 
 
 def _installed():
-    """Descriptors of installed adapter distributions: the entry-point value is the data file of the descriptor inside
-    the distribution (read without importing the adapter package, which may need a framework the reader lacks)."""
+    """Descriptors of installed adapter distributions. The entry-point value is a valid object reference
+    ``<package>.descriptors:<name>`` (importlib.metadata validates every value); the descriptor is the data file
+    ``<package>/descriptors/<name>.json`` inside the distribution, read without importing the adapter package, which may
+    need a framework the reader lacks."""
     out = {}
     for point in entry_points(group=GROUP):
-        path = point.dist.locate_file(point.value)
+        path = point.dist.locate_file(Path(*point.module.split(".")) / f"{point.attr}.json")
         out[point.name] = json.loads(path.read_text(encoding="utf-8"))
     return out
 
@@ -147,7 +150,6 @@ def export_extra(directory):
     """Write the descriptors of the installed (non-official) adapters as ``<name>.json`` into ``directory``; a reader
     image build points it at ``leafquant_monitor/adapters/extra`` so the image knows the adapters it does not install.
     Returns the written names."""
-    from pathlib import Path
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
     names = sorted(set(_installed()) - set(_official()))
