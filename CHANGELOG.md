@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+#### Changed
+- 未配置策略 ID 时默认取策略类名（删除常量 `TL-001`）；框架策略 ID 为 `<类名>-001`。同一机器同类名第二份未写 ID 的实例启动即报错“同类多实例请设置策略 ID”。显式配置优先；改类名等于新策略。
+- `cerebro.run(monitor={...})` 增加 `decision_interval_ns`、`expected_order_interval_seconds`（后者写入 `run_start` 顶层，也可用类属性 `monitor_expected_order_interval_seconds`）。`market` 本就不必填，保持。
+
+#### Removed
+- 适配器描述 `review_capabilities` 删除 `own_business_days`、`detail_views`、`equity_returns` 三项（Batcher 已不读；保留 `fill_realized`）。
+- `run_start.timing_profile`、类属性 `monitor_timing_origin` / `monitor_timing_cutover_ns`、`declared_timing_profile`（无读取方；`order_intent.timing_origin` 保留）。
+
 ### [0.5.8] - 2026-12-24
 
 #### Fixed

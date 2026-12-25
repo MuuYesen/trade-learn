@@ -21,16 +21,6 @@ from .decode import Record
 
 UNDECLARED_DOMAIN = 'legacy_unspecified'
 TIMING_ORIGINS = ('tl_callback_entry', 'sdk_submit_call')
-
-
-def declared_timing_profile(origin, cutover_ns):
-    """The ``run_start.timing_profile`` a strategy declares (both values or neither); invalid input is refused."""
-    if origin is None and cutover_ns is None:
-        return None
-    if origin not in TIMING_ORIGINS or type(cutover_ns) is not int or not 0 < cutover_ns <= 2**63 - 1:
-        raise ValueError('timing declaration needs origin tl_callback_entry|sdk_submit_call and a positive native '
-                         'cutover_ns (both or neither)')
-    return dict(origin=origin, cutover_ns=cutover_ns)
 RESPONSE_KINDS = ('order_accepted', 'order_rejected')
 
 

@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("nautilus_trader")
 
 
-def _run(tmp_path, monkeypatch, **run_kwargs):
+def _run(tmp_path, monkeypatch, *, strategy_name='Business', keep=None, **run_kwargs):
     from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
     from nautilus_trader.execution import FixedFeeModel
     from nautilus_trader.model import AccountType, Bar, BarType, Currency, Money, OmsType
@@ -23,11 +23,11 @@ def _run(tmp_path, monkeypatch, **run_kwargs):
     native.add_data([Bar(bar_type, *[instrument.make_price(1000)] * 4, instrument.make_qty(10),
                          (k + 1) * 10**9, (k + 1) * 10**9) for k in range(2)])
 
-    class Business(bt.Strategy):
-        def next(self):
-            pass
+    Business = type(strategy_name, (bt.Strategy,), {'next': lambda self: None})
 
     value = store(tmp_path)
+    if keep is not None:
+        keep.append(value)
     engine = bt.Cerebro(stdstats=False)
     engine.setbroker(value.getbroker())
     engine.adddata(value.getdata(bar_type))

@@ -76,10 +76,7 @@
     "note": "stocks/ETFs in shares; futures/options in contracts"
   },
   "review_capabilities": {
-    "detail_views": true,
-    "equity_returns": true,
-    "fill_realized": false,
-    "own_business_days": null
+    "fill_realized": false
   },
   "run_state_policy": {
     "calendar": "XNYS",

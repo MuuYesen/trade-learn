@@ -40,12 +40,6 @@ class TradeLogStrategy(Strategy):
     # if the benchmark's daily close is wanted, its instrument id; both None = no session_close is written.
     monitor_calendar = None
     monitor_benchmark_instrument = None
-    # Optional declaration of the execution clock of this strategy: where its order latency starts
-    # ('tl_callback_entry' for a TradeLearn strategy, 'sdk_submit_call' for an SDK-origin one) and the native time
-    # (ns) from which that origin applies. Written into run_start.timing_profile so the platform derives the timing
-    # configuration from the log instead of configuring it separately; both None = nothing declared.
-    monitor_timing_origin = None
-    monitor_timing_cutover_ns = None
     # Optional registry declarations written into run_start (display name, IANA time zone, market CN|US|JP|CRYPTO,
     # default purpose rebalance|trade, trading calendar trading_days|24x7, daily report time "HH:MM" in that time
     # zone); None = not declared, nothing is written or guessed.
@@ -59,6 +53,8 @@ class TradeLogStrategy(Strategy):
     monitor_long_only_targets = None
     # The decision clock the strategy declares (positive ns); only the granularity, no strategy parameters.
     monitor_decision_interval_ns = None
+    # Expected longest gap between orders in seconds (order-stall alert); None = not declared.
+    monitor_expected_order_interval_seconds = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -179,7 +175,6 @@ class TradeLogStrategy(Strategy):
             raise ValueError('monitor strategy binding does not match official strategy ID')
         if self._monitor_clock is None:
             self._observe(self.prepare_monitor)
-        self._declare_timing_profile()
         self._declare_registry_fields()
         self._monitor_running = True
         self._monitor_last_account_ns = None
@@ -187,19 +182,14 @@ class TradeLogStrategy(Strategy):
         self._observe(self._set_monitor_timer)
         self._monitor_tick(None)
 
-    def _declare_timing_profile(self):
-        from .log.timing import declared_timing_profile
-        profile = declared_timing_profile(self.monitor_timing_origin, self.monitor_timing_cutover_ns)
-        if profile is not None:
-            self.logger.writer.update_identity(timing_profile=profile)
-
     def _declare_registry_fields(self):
         from .log.declared import declared_registry_fields
         fields = declared_registry_fields(
             display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
             default_purpose=self.monitor_default_purpose, trading_calendar=self.monitor_trading_calendar,
             daily_report_at=self.monitor_daily_report_at, decision_interval_ns=self.monitor_decision_interval_ns,
-            long_only_targets=self.monitor_long_only_targets)
+            long_only_targets=self.monitor_long_only_targets,
+            expected_order_interval_seconds=self.monitor_expected_order_interval_seconds)
         if fields:
             self.logger.writer.update_identity(**fields)
 

@@ -481,29 +481,13 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "detail_views",
-        "equity_returns",
-        "fill_realized",
-        "own_business_days"
+        "fill_realized"
       ],
       "description": "adapter-level review capabilities (SourceCapabilities inputs). Strategy/account/instrument-level facts (long_only_targets, review_settings, deal_contract, native_symbol, instrument_id, currency, multiplier, order reference unit such as BTC) are NOT here: they come from the log/registration",
       "properties": {
-        "detail_views": {
-          "type": "boolean"
-        },
-        "equity_returns": {
-          "type": "boolean"
-        },
         "fill_realized": {
           "type": "boolean",
           "description": "fills carry the broker's realized PnL (fill_detail.realized)"
-        },
-        "own_business_days": {
-          "enum": [
-            "always",
-            "declared_review_projection",
-            null
-          ]
         }
       }
     },
