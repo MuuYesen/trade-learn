@@ -1,4 +1,4 @@
-"""Authenticated registration discovery: fixed authority, queue scope and STS proof."""
+"""Authenticated registration discovery: fixed authority, strategy scope and STS proof; the platform returns the queue."""
 import copy
 import datetime as dt
 import json
@@ -54,10 +54,10 @@ def test_discovery_proves_key_possession_and_returns_only_verified_registration(
     from leafquant_monitor import _monitor_binding as module
     calls=[]
     monkeypatch.setattr(module.http.client,'HTTPSConnection', transport([Response(challenge()),Response(binding())],calls))
-    value=module.resolve(QUEUE,KEYS)
+    value=module.resolve(KEYS,'SampleMomentum')
     assert value['archive_binding_id']=='registered-binding'
     requests=[item for item in calls if item[0].startswith('/api/')]
-    assert requests[0]==('/api/monitor/challenge',{'audience':'leafquant-monitor','queue_url':QUEUE})
+    assert requests[0]==('/api/monitor/challenge',{'audience':'leafquant-monitor','strategy_id':'SampleMomentum'})
     request=requests[1]
     assert request[0]=='/api/monitor/binding'
     assert request[1]['scope']==requests[0][1]
@@ -84,11 +84,11 @@ def test_untrusted_challenge_cannot_select_sts_request_or_send_proof(monkeypatch
     from leafquant_monitor.bootstrap import MonitorBindingUnavailable
     c=challenge();mutate(c);calls=[]
     monkeypatch.setattr(module.http.client,'HTTPSConnection',transport([Response(c)],calls))
-    with pytest.raises(MonitorBindingUnavailable): module.resolve(QUEUE,KEYS)
+    with pytest.raises(MonitorBindingUnavailable): module.resolve(KEYS,'SampleMomentum')
     assert len([x for x in calls if len(x)==2 and x[0].startswith('/api')])==1
 
 
-@pytest.mark.parametrize('change',[{'queue_url':QUEUE+'other'}, {'receipt_origin':'http://bad.invalid'},
+@pytest.mark.parametrize('change',[{'queue_url':QUEUE+'other'}, {'queue_url':'https://foreign.invalid/q'}, {'receipt_origin':'http://bad.invalid'},
     {'receipt_origin':'https://bad.invalid/redirect'}, {'archive_binding_id':'bad binding'},
     {'expires_at':int(time.time())-1},{'expires_at':int(time.time())+600}, {'expires_at':True},
     {'protocol':'other'}, {'extra':'not-registered'}])
@@ -97,33 +97,34 @@ def test_response_queue_origin_binding_expiry_and_shape_fail_closed(monkeypatch,
     from leafquant_monitor.bootstrap import MonitorBindingUnavailable
     calls=[]
     monkeypatch.setattr(module.http.client,'HTTPSConnection',transport([Response(challenge()),Response({**binding(),**change})],calls))
-    with pytest.raises(MonitorBindingUnavailable): module.resolve(QUEUE,KEYS)
+    with pytest.raises(MonitorBindingUnavailable): module.resolve(KEYS,'SampleMomentum')
 
 
-@pytest.mark.parametrize('status',[301,302,307,400,403,429,503])
+@pytest.mark.parametrize('status',[301,302,307,400,429,503])
 def test_http_failure_or_redirect_is_not_followed(monkeypatch,status):
     from leafquant_monitor import _monitor_binding as module
     from leafquant_monitor.bootstrap import MonitorBindingUnavailable
     response=Response({'error':'unavailable'});response.status=status;calls=[]
     monkeypatch.setattr(module.http.client,'HTTPSConnection',transport([response],calls))
-    with pytest.raises(MonitorBindingUnavailable): module.resolve(QUEUE,KEYS)
+    with pytest.raises(MonitorBindingUnavailable): module.resolve(KEYS,'SampleMomentum')
     assert len([x for x in calls if x[0]=='connect'])==1
 
 
 def test_internal_sts_transport_compatibility_is_not_removed():
     from leafquant_monitor.bootstrap import MonitorConnection
-    value=MonitorConnection(QUEUE,{**KEYS,'session_token':'internal-only'},
-                            'https://receipts.example.invalid','registered-binding')
+    value=MonitorConnection({**KEYS,'session_token':'internal-only'},
+                            'https://receipts.example.invalid','registered-binding',endpoint=QUEUE)
     assert value._credentials['session_token']=='internal-only'
     value.close()
 
 
 def test_transport_closes_rejected_response_and_sets_remaining_deadline(monkeypatch):
     from leafquant_monitor import _monitor_binding as module
-    from leafquant_monitor.bootstrap import MonitorBindingUnavailable
+    from leafquant_monitor.bootstrap import MonitorBindingRefused
     response=Response({'error':'denied'});response.status=403;calls=[]
     monkeypatch.setattr(module.http.client,'HTTPSConnection',transport([response],calls))
-    with pytest.raises(MonitorBindingUnavailable): module.resolve(QUEUE,KEYS)
+    # HTTP 403 is the platform's verdict on the strategy ID/credentials, not an outage: it is not retried silently.
+    with pytest.raises(MonitorBindingRefused): module.resolve(KEYS,'SampleMomentum')
     assert getattr(response,'closed',False)
     timeouts=[item[1] for item in calls if item[0]=='timeout']
     assert len(timeouts)>=2 and all(0<value<=3 for value in timeouts)
@@ -134,5 +135,5 @@ def test_oversized_reply_cannot_escape_body_budget(monkeypatch):
     from leafquant_monitor.bootstrap import MonitorBindingUnavailable
     response=Response({'padding':'x'*25000});calls=[]
     monkeypatch.setattr(module.http.client,'HTTPSConnection',transport([response],calls))
-    with pytest.raises(MonitorBindingUnavailable): module.resolve(QUEUE,KEYS)
+    with pytest.raises(MonitorBindingUnavailable): module.resolve(KEYS,'SampleMomentum')
     assert getattr(response,'closed',False)
