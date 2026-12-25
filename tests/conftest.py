@@ -24,7 +24,7 @@ def _fixture_venues_without_a_descriptor_name_their_own_source(monkeypatch, requ
         return
     try:
         from tradelearn_runtime.store import NautilusStore
-    except ImportError:
+    except (ImportError, RuntimeError):  # no Nautilus in this environment (the bridge refuses to import)
         yield
         return
     original = NautilusStore._descriptor_source
