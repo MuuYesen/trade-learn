@@ -21,7 +21,7 @@ def _start(**extra):
 
 def test_declared_fields_are_written_and_decode():
     fields = declared_registry_fields(display_name="IC BTC 1s", timezone="Asia/Tokyo", market="CRYPTO",
-                                      default_purpose="trade", trading_calendar="24x7", decision_interval_ns=1_000_000_000,
+                                      trading_calendar="24x7", decision_interval_ns=1_000_000_000,
                                       long_only_targets=True)
     decoder = Decoder()
     records = [decoder.feed(line if isinstance(line, str) else line.decode()) for line in _start(**fields)]
@@ -34,11 +34,11 @@ def test_declared_fields_are_written_and_decode():
 def test_undeclared_fields_are_not_written_or_guessed():
     assert declared_registry_fields() == {}
     run_start = json.loads(_start()[0])["p"]
-    assert not {"display_name", "timezone", "market", "default_purpose", "trading_calendar",
+    assert not {"display_name", "timezone", "market", "trading_calendar",
             "long_only_targets"} & set(run_start)
 
 
-@pytest.mark.parametrize("bad", [dict(timezone="Not/AZone"), dict(market="EU"), dict(default_purpose="hold"),
+@pytest.mark.parametrize("bad", [dict(timezone="Not/AZone"), dict(market="EU"),
                                  dict(trading_calendar="weekdays"), dict(display_name=" x"), dict(display_name="a\nb"), dict(decision_interval_ns=0),
                                  dict(decision_interval_ns=True), dict(decision_interval_ns=1.5),
                                  dict(long_only_targets="yes"), dict(long_only_targets=1)])

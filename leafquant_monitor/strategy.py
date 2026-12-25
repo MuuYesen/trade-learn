@@ -47,12 +47,11 @@ class TradeLogStrategy(Strategy):
     monitor_timing_origin = None
     monitor_timing_cutover_ns = None
     # Optional registry declarations written into run_start (display name, IANA time zone, market CN|US|JP|CRYPTO,
-    # default purpose rebalance|trade, trading calendar trading_days|24x7); None = not declared, nothing is
+    # trading calendar trading_days|24x7); None = not declared, nothing is
     # written or guessed.
     monitor_display_name = None
     monitor_timezone = None
     monitor_market = None
-    monitor_default_purpose = None
     monitor_trading_calendar = None
     # True when the strategy's target positions are long-only (presentation fact; None = not declared).
     monitor_long_only_targets = None
@@ -196,7 +195,7 @@ class TradeLogStrategy(Strategy):
         from .log.declared import declared_registry_fields
         fields = declared_registry_fields(
             display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
-            default_purpose=self.monitor_default_purpose, trading_calendar=self.monitor_trading_calendar,
+            trading_calendar=self.monitor_trading_calendar,
             decision_interval_ns=self.monitor_decision_interval_ns,
             long_only_targets=self.monitor_long_only_targets)
         if fields:
