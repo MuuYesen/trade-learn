@@ -161,9 +161,7 @@ class NautilusStore:
             self._validate_official_factories(data_factories, exec_factories)
         else:
             self._validate_factory_types(data_factories, exec_factories)
-        if strategy_config is None:
-            strategy_config = StrategyConfig(strategy_id=StrategyId('TL-001'))
-        if not isinstance(strategy_config, StrategyConfig):
+        if strategy_config is not None and not isinstance(strategy_config, StrategyConfig):
             raise TypeError('official StrategyConfig required')
         if account_provider == 'native':
             from .account_state import NativeAccountProvider
@@ -176,9 +174,12 @@ class NautilusStore:
         self.data_factories = dict(data_factories)
         self.exec_factories = dict(exec_factories)
         self.account_provider = account_provider
-        self.intent_identity = json.dumps([str(config.trader_id), self.account_id,
-                                           str(strategy_config.strategy_id)], separators=(',', ':'))
-        self.state_path = Path(state_dir).resolve() / sha256(self.intent_identity.encode()).hexdigest()
+        self._state_root = Path(state_dir).resolve()
+        self._trader_id = str(config.trader_id)
+        self._default_identity = strategy_config is None
+        # Without a StrategyConfig the strategy ID is the strategy class name, resolved when run() sees the class;
+        # until then a placeholder keeps the account-isolated state path available.
+        self._set_identity(strategy_config or StrategyConfig(strategy_id=StrategyId('PENDING-001')))
         self._broker = NautilusBroker(_Disconnected())
         self._broker._store = self
         self._feeds = []
@@ -188,6 +189,44 @@ class NautilusStore:
         self._remote_monitor = None
         self._local_monitor = False
         self._monitor_error = None
+
+    def _set_identity(self, strategy_config):
+        self.strategy_config = strategy_config
+        self.intent_identity = json.dumps([self._trader_id, self.account_id,
+                                           str(strategy_config.strategy_id)], separators=(',', ':'))
+        self.state_path = self._state_root / sha256(self.intent_identity.encode()).hexdigest()
+
+    def _resolve_default_identity(self, engine):
+        """No StrategyConfig given: the strategy ID is the strategy class name (deterministic, readable)."""
+        if not getattr(self, '_default_identity', False):
+            return
+        from nautilus_trader.config import StrategyConfig
+        from nautilus_trader.model import StrategyId
+        from .components import strategy_spec
+        name = strategy_spec(engine)[0].__name__
+        # The framework ID needs an order tag; the platform strategy ID (declared or default) is the bare class name.
+        self._set_identity(StrategyConfig(strategy_id=StrategyId(f'{name}-001')))
+        self._default_strategy_id = name
+
+    def _claim_default_strategy_id(self):
+        """Two live runs of one class on this machine would share the class-name ID: refuse the second at start."""
+        try:
+            import fcntl
+        except ImportError:  # no advisory locks on this platform; the platform's registration still rejects a duplicate
+            return
+        import tempfile
+        directory = Path(tempfile.gettempdir()) / 'tradelearn-strategy-ids'  # per machine, outside every state dir
+        directory.mkdir(parents=True, exist_ok=True)
+        handle = open(directory / f'{self._default_strategy_id}.lock', 'w')
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            raise ValueError(
+                f'strategy ID {self._default_strategy_id!r} (the strategy class name) is already running here; '
+                'for several instances of one class set a strategy ID: cerebro.run(monitor={"strategy_id": "..."}) '
+                '/ 同类多实例请设置策略 ID') from None
+        self._strategy_id_lock = handle  # held for the run
 
     @staticmethod
     def _validate_factory_types(data_factories, exec_factories):
@@ -425,7 +464,8 @@ class NautilusStore:
             declared = getattr(self, '_monitor_declaration', None) or {}
             monitor = MonitorSettings(
                 source=declared.get('source') or self._descriptor_source(),
-                strategy_id=declared.get('strategy_id') or str(self.strategy_config.strategy_id),
+                strategy_id=(declared.get('strategy_id') or getattr(self, '_default_strategy_id', None)
+                             or str(self.strategy_config.strategy_id)),
                 account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
                 framework_strategy_id=str(self.strategy_config.strategy_id), framework_account_id=self.account_id)
             first_log_run = not Path(monitor.state_dir).exists()
@@ -560,6 +600,7 @@ class NautilusStore:
             check_registry_fields({k: v for k, v in self._monitor_declaration.items() if k in REGISTRY_KEYS})
             remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
+        self._resolve_default_identity(engine)
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -579,6 +620,9 @@ class NautilusStore:
         else:
             from leafquant_monitor.bootstrap import MonitorConnection
             self._remote_monitor = MonitorConnection.from_options(remote)
+        if remote is not False and getattr(self, '_default_strategy_id', None) \
+                and 'strategy_id' not in getattr(self, '_monitor_declaration', {}):
+            self._claim_default_strategy_id()
         self._used = True
         self._engine = engine
         engine._active_store_driver = self
@@ -608,6 +652,9 @@ class NautilusStore:
                         logger.finish_delivery()
                     except BaseException as cleanup:
                         errors.append(cleanup)
+            lock = self.__dict__.pop('_strategy_id_lock', None)
+            if lock is not None:
+                lock.close()
             retry = getattr(self, '_binding_retry', None)
             if retry is not None:
                 retry.stop()

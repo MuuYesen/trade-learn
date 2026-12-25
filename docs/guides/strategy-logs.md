@@ -81,12 +81,14 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 
 | 键 | 含义 |
 |---|---|
-| `source` / `strategy_id` / `account_id` | 登记身份（以 Sentinel 登记为准）；缺省才取 Store 账户与策略 ID。`run_start.source` 用它，不再取 venue/client 键 |
+| `source` / `strategy_id` / `account_id` | 登记身份（以 Sentinel 登记为准）；缺省时策略 ID 取**策略类名**（确定性、可读；改类名即新策略），账户取 Store 账户。同一台机器上同一个类名同时启动第二份会在启动时报错“同类多实例请设置策略 ID”，请为每个实例写 `strategy_id`；平台登记同样拒绝同一客户下重名的策略 ID。`run_start.source` 用它，不再取 venue/client 键 |
 | `calendar` | 交易所日历（如 `XNYS`），用于收盘观察与 `session_close` |
 | `benchmark` | 基准品种 ID，收盘时经标准日线请求取得 |
 | `display_name` / `timezone` / `market` / `trading_calendar` | 登记声明，写入 `run_start`，Sentinel 据此自动登记：显示名、IANA 时区（如 `America/New_York`；缺时区即不登记）、市场（`CN`/`US`/`JP`/`CRYPTO`）、交易日历类型（`trading_days`/`24x7`；与 `calendar` 的交易所日历 ID 不同）。写错即在 `run()` 时报错，不写不猜 |
+| `decision_interval_ns` | 决策时钟粒度（正整数 ns），写入 `run_start`，供复盘与回测 K 线粒度比较；不声明不写 |
+| `expected_order_interval_seconds` | 订单最长预期间隔（正整数秒），写入 `run_start`，订单停滞告警用；不声明不写 |
 
-只写声明、不写 `endpoint`/`credentials` 时仅在本地记录。
+只写声明、不写 `credentials` 时仅在本地记录。
 
 ## 策略类属性声明（`TradeLogStrategy`）
 
@@ -98,6 +100,7 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 | `monitor_calendar` / `monitor_benchmark_instrument` | 同上表的 `calendar` / `benchmark`（收盘观察；两者都为 `None` 则不写 `session_close`） |
 | `monitor_long_only_targets` | 布尔，声明信号只做多（买=一手多头目标，卖=平仓），缺失不写 |
 | `monitor_decision_interval_ns` | 正整数纳秒，策略显式声明的决策时钟粒度，只表粒度；缺失读方不得用 K 线粒度猜 |
+| `monitor_expected_order_interval_seconds` | 正整数秒，订单最长预期间隔，订单停滞告警用；缺失即未声明 |
 | `monitor_timing_cutover_ns` | 执行时钟起算的原生时间（纳秒），写入 `run_start.timing_profile` |
 | `monitor_clock_domain` | 单调时钟域，框架设定，不要改 |
 

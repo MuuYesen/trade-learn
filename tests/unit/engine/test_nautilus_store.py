@@ -373,7 +373,7 @@ def test_engine_monitor_assembles_one_logger_and_joins_sender(tmp_path, monkeypa
             calls.append('sender-close')
     def bind(self, settings):
         calls.append('bootstrap')
-        settings = replace(settings, sender_config=self.endpoint, receipt_origin='https://receipt.invalid', archive_binding_id='test')
+        settings = replace(settings, sender_config='https://sqs.ap-southeast-1.amazonaws.com/123456789012/customer.fifo', receipt_origin='https://receipt.invalid', archive_binding_id='test')
         return settings, lambda current, flush: Sender()
     monkeypatch.setattr(MonitorConnection, 'bind', bind)
     a = store(tmp_path)
@@ -393,7 +393,7 @@ def test_engine_monitor_assembles_one_logger_and_joins_sender(tmp_path, monkeypa
         node.actor.frontend.start()
     node.run_async = run
     monkeypatch.setattr(a, '_build_node', lambda: node)
-    [business] = engine.run(monitor=dict(endpoint='https://sqs.ap-southeast-1.amazonaws.com/123456789012/test.fifo',
+    [business] = engine.run(monitor=dict(
         credentials=dict(access_key_id='synthetic',secret_access_key='synthetic')))
     assert calls == ['bootstrap', 'sender-start', 'sender-close']
     assert a._remote_monitor._closed and a._remote_monitor._credentials == {}
@@ -417,7 +417,7 @@ def test_monitor_denial_prevents_native_node_and_local_state(tmp_path, monkeypat
     engine = engine_for(a, strategy_base)
     monkeypatch.setattr(a, '_build_node', lambda: pytest.fail('denied monitor reached Node'))
     with pytest.raises(RuntimeError, match='denied'):
-        engine.run(monitor=dict(endpoint='https://sqs.ap-southeast-1.amazonaws.com/123456789012/test.fifo',
+        engine.run(monitor=dict(
             credentials=dict(access_key_id='synthetic',secret_access_key='synthetic')))
     assert not list(tmp_path.iterdir())
 

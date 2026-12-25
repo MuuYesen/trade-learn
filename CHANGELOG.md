@@ -20,6 +20,17 @@
 #### Changed
 - 7.2 日志来源默认值取 Store 所用适配器描述符的 `source`（新增 `leafquant_monitor.adapters.find_by_account_id`，按 `account_id_template` 字面前缀匹配）：IBKR 账户 `IB-…` 现得到 `IBKR`，不再是 `IB`；没有描述符的账户必须在 `cerebro.run(monitor={'source': ...})` 里声明来源，不再由账户号文本猜测。
 
+#### Changed
+- 未配置策略 ID 时默认取策略类名（删除常量 `TL-001`）；框架策略 ID 为 `<类名>-001`。同一机器同类名第二份未写 ID 的实例启动即报错“同类多实例请设置策略 ID”。显式配置优先；改类名等于新策略。
+- `cerebro.run(monitor={...})` 增加 `decision_interval_ns`、`expected_order_interval_seconds`（后者写入 `run_start` 顶层，也可用类属性 `monitor_expected_order_interval_seconds`）。`market` 本就不必填，保持。
+
+- 发送凭据按客户发：`cerebro.run(monitor={...})` 只接受 `credentials`，**删除 `endpoint`（队列地址）配置项**，传入即报错。握手 scope 改为 `{audience, strategy_id}`（strategy_id=本次解析出的平台策略 ID，含类名默认），队列地址、receipt_origin、archive_binding_id 由平台在握手中返回。平台以 HTTP 403 拒绝（重名/非本客户/凭据无效/同客户另一新策略未确认）时启动即抛 `MonitorBindingRefused`，提示“同类多实例请设置策略 ID”；503/超时仍保留本地日志并后台重试。
+- SQS `SendMessage` 被拒（`AccessDenied`）时：只记一条清楚错误“发送被拒：凭据无效或已停用，请到 Sentinel 接入指南重新获取”（状态变化才记，不刷屏），健康状态 `send_denied`，重试降频（60s 起翻倍至 10min），本地日志与策略不受影响；与握手 403（`MonitorBindingRefused`，启动即抛）分开。
+
+#### Removed
+- 适配器描述 `review_capabilities` 删除 `own_business_days`、`detail_views`、`equity_returns` 三项（Batcher 已不读；保留 `fill_realized`）。
+- `run_start.timing_profile`、类属性 `monitor_timing_origin` / `monitor_timing_cutover_ns`、`declared_timing_profile`（无读取方；`order_intent.timing_origin` 保留）。
+
 ### [0.5.8] - 2026-12-24
 
 #### Fixed

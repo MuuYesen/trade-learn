@@ -22,6 +22,19 @@ def _safe_error_reason(exc_or_msg):
     return text[:200]
 
 from .source_retry import RetryingSourceFileSender
+
+SEND_DENIED = 'send_denied'
+SEND_DENIED_MESSAGE = ('发送被拒：凭据无效或已停用，请到 Sentinel 接入指南重新获取；本地日志继续写入，策略不受影响 / '
+                       'send denied: credentials invalid or disabled - get them again from the Sentinel connection '
+                       'guide; local logs keep being written and the strategy is unaffected')
+DENIED_RETRY_SECONDS = (60, 120, 240, 480, 600)
+
+
+def _is_access_denied(exc):
+    """SQS SendMessage refused by IAM (a credential/policy verdict, not an outage)."""
+    response = getattr(exc, 'response', None)
+    return isinstance(response, dict) and (response.get('Error') or {}).get('Code') == 'AccessDenied'
+
 from ._diagnostics import LogDiagnostics
 from .recovery import RecoveryIndex
 from .publications import source_publication, retire_source_sidecars
@@ -216,6 +229,7 @@ class BackgroundSender:
         self.stop = threading.Event()
         self.thread = None
         self._consecutive_errors = 0
+        self._denied_streak = 0
         self._last_error_log_at = None
         self._last_error_type = None
         self._diagnostics = LogDiagnostics()
@@ -316,6 +330,7 @@ class BackgroundSender:
                         )
                     else:
                         self._consecutive_errors = 0
+                        self._denied_streak = 0
                         self._last_error_log_at = None
                         self._last_error_type = None
                         self._state.update(
@@ -330,10 +345,19 @@ class BackgroundSender:
                         )
                     self._write_health_file()
                 except Exception as exc:
-                    err_type = type(exc).__name__
-                    reason = _safe_error_reason(exc)
+                    denied = _is_access_denied(exc)
+                    err_type = SEND_DENIED if denied else type(exc).__name__
+                    reason = SEND_DENIED_MESSAGE if denied else _safe_error_reason(exc)
                     self._consecutive_errors += 1
-                    self._record_error_log(err_type, reason)
+                    self._denied_streak = self._denied_streak + 1 if denied else 0
+                    if denied:
+                        # A verdict, not an outage: say it once per state change (not every retry); never stop the strategy.
+                        if self._last_error_type != SEND_DENIED:
+                            _logger.error('monitor_sender_failed error_type=%s reason=%s', err_type, reason)
+                            self._diagnostics.report(SEND_DENIED)
+                            self._last_error_type = SEND_DENIED
+                    else:
+                        self._record_error_log(err_type, reason)
                     self._state.update(
                         running=True,
                         error=err_type,
@@ -346,7 +370,8 @@ class BackgroundSender:
                     if self.factory is not None and sender is not None:
                         sender.close()
                         sender = None
-                self.stop.wait(self.interval)
+                self.stop.wait(DENIED_RETRY_SECONDS[min(self._denied_streak, len(DENIED_RETRY_SECONDS)) - 1]
+                               if self._denied_streak else self.interval)
         finally:
             if sender is not None:
                 sender.close()

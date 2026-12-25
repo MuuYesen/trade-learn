@@ -15,6 +15,11 @@ class MonitorBindingUnavailable(RuntimeError):
     """Remote delivery has no verified queue/archive registration."""
 
 
+class MonitorBindingRefused(RuntimeError):
+    """The platform refused this strategy ID for these credentials (a verdict, not an outage): the run must not start
+    as if it were registered."""
+
+
 def _https(value, *, origin=False):
     if not isinstance(value, str) or any(ord(c) <= 32 or ord(c) == 127 for c in value):
         raise ValueError('fixed HTTPS monitor destination required')
@@ -29,14 +34,14 @@ def _https(value, *, origin=False):
 
 class MonitorConnection:
     """Inert, per-run SQS settings; only a sender worker creates the AWS client."""
-    def __init__(self, endpoint, credentials, receipt_origin=None, archive_binding_id=None):
-        queue = _https(endpoint)
-        match = re.fullmatch(r'sqs\.([a-z]{2}(?:-[a-z]+)+-[0-9])\.amazonaws\.com(?:\.cn)?', queue.netloc)
-        if match is None or re.fullmatch(r'/[0-9]{12}/[A-Za-z0-9_-]{1,80}(?:\.fifo)?', queue.path) is None:
-            raise ValueError('exact AWS SQS queue URL required')
-        region = match.group(1)
-        if queue.netloc.endswith('.com.cn') != region.startswith('cn-'):
-            raise ValueError('SQS region and partition differ')
+    def __init__(self, credentials, receipt_origin=None, archive_binding_id=None, endpoint=None):
+        # ``endpoint`` is not user configuration: the platform returns the queue address in the handshake. Only a caller
+        # that already holds a complete trusted registration (queue + receipt origin + archive binding) passes it.
+        self.endpoint = self.region = None
+        if endpoint is not None:
+            self._set_queue(endpoint)
+        elif receipt_origin is not None or archive_binding_id is not None:
+            raise ValueError('a trusted registration needs its queue address')
         if (not isinstance(credentials, dict) or not {'access_key_id', 'secret_access_key'} <= set(credentials)
                 or set(credentials) - {'access_key_id', 'secret_access_key', 'session_token'}
                 or any(not isinstance(v, str) or not v or len(v) > 4096
@@ -46,17 +51,28 @@ class MonitorConnection:
             _https(receipt_origin, origin=True)
             if not isinstance(archive_binding_id, str) or re.fullmatch('[A-Za-z0-9_-]{1,128}', archive_binding_id) is None:
                 raise ValueError('trusted archive binding required')
-        self.endpoint, self.region = endpoint, region
         self.receipt_origin, self.archive_binding_id = receipt_origin, archive_binding_id
         self._credentials = dict(credentials)
         self._client = None
         self._closed = False
 
+    def _set_queue(self, endpoint):
+        queue = _https(endpoint)
+        match = re.fullmatch(r'sqs\.([a-z]{2}(?:-[a-z]+)+-[0-9])\.amazonaws\.com(?:\.cn)?', queue.netloc)
+        if match is None or re.fullmatch(r'/[0-9]{12}/[A-Za-z0-9_-]{1,80}(?:\.fifo)?', queue.path) is None:
+            raise ValueError('exact AWS SQS queue URL required')
+        region = match.group(1)
+        if queue.netloc.endswith('.com.cn') != region.startswith('cn-'):
+            raise ValueError('SQS region and partition differ')
+        self.endpoint, self.region = endpoint, region
+
     @classmethod
     def from_options(cls, options):
-        fields = {'endpoint', 'credentials'}
-        if not isinstance(options, dict) or set(options) != fields:
-            raise ValueError('monitor requires endpoint and credentials; platform token is not SQS authorization')
+        if isinstance(options, dict) and 'endpoint' in options:
+            raise ValueError('monitor endpoint is no longer configurable: the platform returns the queue address; '
+                             'pass only credentials')
+        if not isinstance(options, dict) or set(options) != {'credentials'}:
+            raise ValueError('monitor requires credentials; platform token is not SQS authorization')
         if not isinstance(options['credentials'], dict) or set(options['credentials']) != {'access_key_id', 'secret_access_key'}:
             raise ValueError('monitor credentials require access_key_id and secret_access_key')
         return cls(**options)
@@ -78,7 +94,9 @@ class MonitorConnection:
             raise RuntimeError('monitor connection closed')
         if self.receipt_origin is None or self.archive_binding_id is None:
             from ._monitor_binding import resolve
-            registration = resolve(self.endpoint, self._credentials)
+            # The scope is only the strategy ID resolved for this run; the platform decides queue and receipt origin.
+            registration = resolve(self._credentials, settings.strategy_id)
+            self._set_queue(registration['queue_url'])
             self.receipt_origin = registration['receipt_origin']
             self.archive_binding_id = registration['archive_binding_id']
         require_sqs_dependencies()  # Fail before creating recorder/state or threads.

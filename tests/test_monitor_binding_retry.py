@@ -77,11 +77,12 @@ def test_store_run_retries_the_handshake_then_sends_from_the_local_log(tmp_path,
     engine = engine_for(value)
     attempts, senders = [], []
 
-    def resolve(queue_url, credentials):
+    def resolve(credentials, strategy_id):
         attempts.append(None)
         if len(attempts) == 1:
             raise MonitorBindingUnavailable("handshake timed out")  # first handshake: timeout
-        return {"receipt_origin": "https://sentinel.example", "archive_binding_id": "bind-1"}
+        return {"queue_url": "https://sqs.ap-southeast-1.amazonaws.com/123456789012/customer.fifo",
+                "receipt_origin": "https://sentinel.example", "archive_binding_id": "bind-1"}
 
     class FakeSender:
         def __init__(self, settings, client_factory=None, queue_url=None, flush=None):
@@ -113,7 +114,6 @@ def test_store_run_retries_the_handshake_then_sends_from_the_local_log(tmp_path,
     monkeypatch.setattr(value, "_build_node", lambda: WaitingNode([]))
     with pytest.warns(RuntimeWarning, match="retried in the background"):
         engine.run(monitor={
-            "endpoint": "https://sqs.ap-southeast-1.amazonaws.com/123456789012/customer.fifo",
             "credentials": {"access_key_id": "AKIAABCDEFGHIJKLMNOP", "secret_access_key": "synthetic-secret"},
         })
     assert len(attempts) == 2 and len(senders) == 1 and senders[0].started
