@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Removed
+- 7.3 删除无人读取的登记声明 `run_start.daily_report_at`（类属性 `monitor_daily_report_at`，格式与解码校验一并删）。（`monitor_timing_*` 与 `run_start.timing_profile` 另由 tl-strategy-id 分支删除。）
+
 ### [0.5.8] - 2026-12-24
 
 #### Fixed

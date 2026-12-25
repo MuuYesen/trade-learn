@@ -13,9 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .decode import FORMAT
 
 _ENUMS = FORMAT["kinds"]["run_start"]["enum"]
-_HHMM = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-FIELDS = ("display_name", "timezone", "market", "default_purpose", "trading_calendar", "daily_report_at",
+FIELDS = ("display_name", "timezone", "market", "default_purpose", "trading_calendar",
           "decision_interval_ns", "long_only_targets")
 
 
@@ -42,9 +41,6 @@ def check_registry_fields(payload):
         raise ValueError("decision_interval_ns must be a positive integer (nanoseconds)")
     if "run_type" in payload or any(k in payload for k in ("history_start", "history_end", "bar_interval_ns")):
         _check_backtest_fields(payload)
-    at = payload.get("daily_report_at")
-    if at is not None and (not isinstance(at, str) or _HHMM.fullmatch(at) is None):
-        raise ValueError('daily_report_at must be "HH:MM"')
 
 
 def declared_registry_fields(**declared):
