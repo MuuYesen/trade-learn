@@ -16,6 +16,8 @@ _ENUMS = FORMAT["kinds"]["run_start"]["enum"]
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 FIELDS = ("display_name", "timezone", "market", "trading_calendar",
           "decision_interval_ns", "long_only_targets")
+# The registry facts ``cerebro.run(monitor={...})`` can declare (the class attributes ``monitor_<key>`` carry the same).
+RUN_KEYS = ("display_name", "timezone", "market", "trading_calendar")
 
 
 def check_registry_fields(payload):
