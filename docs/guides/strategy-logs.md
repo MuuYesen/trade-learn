@@ -81,7 +81,7 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 
 | 键 | 含义 |
 |---|---|
-| `source` / `strategy_id` / `account_id` | 登记身份（以 Sentinel 登记为准）；缺省才取 Store 账户与策略 ID。`run_start.source` 用它，不再取 venue/client 键 |
+| `source` / `strategy_id` / `account_id` | 登记身份（以 监控平台 登记为准）；缺省才取 Store 账户与策略 ID。`run_start.source` 用它，不再取 venue/client 键 |
 | `calendar` | 交易所日历（如 `XNYS`），用于收盘观察与 `session_close` |
 | `benchmark` | 基准品种 ID，收盘时经标准日线请求取得 |
 

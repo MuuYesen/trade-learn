@@ -1,4 +1,4 @@
-"""The only  decoder (shared by Monitor, Batcher, Ledger). Driven by ``format.json``.
+"""The only  decoder (shared by the platform readers). Driven by ``format.json``.
 
 Stateless: ``decode_line(line, run_start)`` checks one line against the format file and the run's ``run_start``
 payload (find it with ``run_start_of``). Stateful: ``Decoder.feed(line)`` additionally remembers run starts and

@@ -1,5 +1,5 @@
 """The one implementation of the three notification delays (决策 / 应答 / 成交), shared by the local rendering,
-``tradelearn logs`` and the Monitor/Batcher (definitions: 指标与计算口径 #用户确认通知三项延迟共用提交起点 and #tl-notification-latency).
+``tradelearn logs`` and the platform (the definitions are in the platform documentation).
 
 All three share one start: the order's ``order_intent.decision_mono_ns`` (the TL ``submit_order`` entry, or the SDK submit
 entry for SDK-origin orders); ``delay = (end_mono - start_mono) / 1e6`` ms on the single monotonic clock of the run.

@@ -2,7 +2,7 @@
 
 审计基线：GitHub master `a5d3648ace4764315138556b721d68ba1904ed5e`（PR #6 已合并）。
 在独立 worktree 修改；原始本地工作区包含未提交的部署、指标及接口修改，未整体覆盖或上传。
-依据：LeafQuant 通用开发指南及本仓库 contracts、matching、runtime、stats 文档。
+依据：内部开发指南及本仓库 contracts、matching、runtime、stats 文档。
 
 ## 为什么先前漏检
 

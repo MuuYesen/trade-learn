@@ -1,6 +1,6 @@
 """Private monitor registration discovery using the registered IAM user's proof.
 
-Only the fixed Sentinel TLS authority receives a locally signed fixed STS
+Only the fixed platform TLS authority receives a locally signed fixed STS
 request. No secret, platform bearer, arbitrary URL, AWS permission or account
 identity is provisioned here. An unverified response never configures a sender.
 """

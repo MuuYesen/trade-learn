@@ -148,7 +148,7 @@ mod tests {
         let mut first=[0;16]; let mut second=[0;16];
         random(&mut first).unwrap(); random(&mut second).unwrap();
         assert_ne!(first,second);
-        let root=std::env::temp_dir().join(format!("lq-platform-publication-{}",super::super::run_id()));
+        let root=std::env::temp_dir().join(format!("tl-platform-publication-{}",super::super::run_id()));
         fs::create_dir(&root).unwrap();
         let source=root.join("source"); let target=root.join("target");
         let mut file=create_new(&source).unwrap();file.write_all(b"complete-new-value").unwrap();file.sync_all().unwrap();

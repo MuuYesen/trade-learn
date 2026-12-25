@@ -31,7 +31,7 @@
 - `instruments.quantity_unit`：基础币等于报价币时不写（IC MT5 的 BTCUSD CFD 终端给 USD/USD，0.5.6 误写成 USD）；MT5 的数量是基础资产量（手数×合约量），XAUUSD 为 XAU、EURUSD 为 EUR。
 - 新记录 `market_quote`：策略提交订单时，若 Nautilus cache 里有该品种最新 QuoteTick，就写一条（`client_order_id`、`instrument_id`、`quote_source=strategy_consumed_bbo_at_submit`、`bid_price`、`ask_price`、`ts_event_ns`，约 230 字节），三家适配器同一路径；cache 里没有报价则不写不猜。
 - `run_start` 增可选 `long_only_targets`（布尔，策略类属性 `monitor_long_only_targets` 声明，缺失不写）。
-- 删除已无调用的 v1 `framework_snapshot`/`native_info_value`；`leafquant_monitor/codec.py` 暂留（lq-trading 仍引用）。
+- 删除已无调用的 v1 `framework_snapshot`/`native_info_value`；`leafquant_monitor/codec.py` 暂留（平台侧仍引用）。
 - `[tl-store]` extra 精确钉 `tl-store==0.2.5`（描述入口点、MT5 `infra` 标签；cTrader 账户值改读标准余额，`AccountState.info` 不再放适配器私有载荷）。
 
 ### [0.5.6] - 2026-12-23
@@ -63,7 +63,7 @@
 - `[tl-store]` extra 精确钉 `tl-store==0.2.2`。
 - 修复：`SegmentSender.send_once` 遇到一个有问题的封口段不再整体抛错、挡住后面所有段；坏段原地保留、每轮重试、逐段记一次日志并以 `segment_capture_failed` 进入发送器健康状态。
 - 修复：v2 重启恢复重新核对 `framework_strategy_id`/`framework_account_id`，换了底层账户/策略映射不会把旧成交修订接到新账户。
-- 渲染：休市拒单等原因由渲染层统一显示中文（`MARKET_CLOSED`、MT5 返回码 10018 → “市场休市”，`reason_class` → 涨停/跌停/停牌/价格带限制/其他），Ledger/Sentinel/Review 共用。
+- 渲染：休市拒单等原因由渲染层统一显示中文（`MARKET_CLOSED`、MT5 返回码 10018 → “市场休市”，`reason_class` → 涨停/跌停/停牌/价格带限制/其他），监控平台各页面共用。
 - `run_start.timing_profile`（`origin`、`cutover_ns`）：策略类属性 `monitor_timing_origin`/`monitor_timing_cutover_ns` 声明执行时钟，平台由日志派生计时配置。
 - 发布流程简化：tag 流水线自己跑门禁（Linux CPython 3.13 完整测试、构建 wheel 后安装冒烟、official NA 边界），不再要求 master push CI 全绿；CI 测试并行（`pytest -n auto`）。
 - 测试：被强杀/秒退的 run、被占用状态目录的第二个写入者的回归测试；日志测试迁移。
@@ -87,7 +87,7 @@
 - `NautilusStore(account_provider='native')` 用 AccountState 做通用账户投影；账户查询判定推送型/轮询型；新增 `broker.now_ns`/`quote_executable`/`getpositions`/`getquote`/`account_clock`。
 - 可复现构建：`scripts/finalize_wheel.py` 支持 `SOURCE_DATE_EPOCH`（固定成员时间和 SBOM 序列号/时间）。
 
-- 新增 `tradelearn.query.QueryClient`：用查询密钥按 `leafquant.sts.v1` 签名连接 LeafQuant 查询接口（`connect` / `describe` / `sql` / `records` / `files` / `download` / `metrics`），只读；签名复用 `leafquant_monitor` 既有的 STS 证明实现，无新依赖。文档见 `docs/guides/query-api.md`。
+- 新增 `tradelearn.query.QueryClient`：用查询密钥按 `leafquant.sts.v1` 签名连接平台查询接口（`connect` / `describe` / `sql` / `records` / `files` / `download` / `metrics`），只读；签名复用 `leafquant_monitor` 既有的 STS 证明实现，无新依赖。文档见 `docs/guides/query-api.md`。
 - 新增 `tradelearn.core.costs.MeasuredCosts`：把实盘实测成本（单边滑点与手续费，基点）作为带版本号的回测成本参数，`configure(broker)` 一步写入滑点与手续费；同一版本号可回放历史成本，不改变引擎撮合语义。
 
 ### [0.5.1] 源码候选

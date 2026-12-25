@@ -222,7 +222,7 @@ TL-Store `tl_store/ctrader/execution.py` 的实际提交/拒绝分支。
 
    NONE、CROSS、ROTATION、NEW_PRICE_INDICATION、PRE_CLOSE、SHORT_SELL_RESTRICTION_CHANGE 不决定能否成交，状态保持、不调用 `notify_data`。回调 kwargs：`action`、`ts_event_ns`、`next_open`（naive UTC，适配器知道才有）、`reason`。`data.marketstatus`、`data.nextopen`、`data.market_open` 随时可读；适配器没报过状态时 `market_open` 为 True。
 2. **`add_timer(SESSION_START/SESSION_END, offset=...)`** 在 feed 的日历是 `bt.SessionTable`（或任何声明 `authoritative_sessions = True` 的 provider）时，按适配器给出的**当日真实**会话起止触发（一天多段也各自触发）；不声明时保持 backtrader 原行为（feed 的 `sessionstart/sessionend`）。适配器会话模式不支持 `repeat/weekdays/monthdays`。
-3. **每次状态变化写日志** `instrument_status`（字段同 Nautilus `InstrumentStatus`，可选 `next_open_ns`），由 `TradeLogStrategy` 写入，与策略代码无关；Monitor 契约见主仓 `docs/事件与通知契约.md`。`next_open_ns` 不在原生对象上，适配器通过 binding 的 `status_fields(instrument_id) -> dict|None` 提供（tl-store 的 `InstrumentStatusFeed.fields`）。
+3. **每次状态变化写日志** `instrument_status`（字段同 Nautilus `InstrumentStatus`，可选 `next_open_ns`），由 `TradeLogStrategy` 写入，与策略代码无关；平台契约见平台文档。`next_open_ns` 不在原生对象上，适配器通过 binding 的 `status_fields(instrument_id) -> dict|None` 提供（tl-store 的 `InstrumentStatusFeed.fields`）。
 
 适配器不支持状态订阅时订阅失败被忽略，策略照常运行。
 
@@ -254,7 +254,7 @@ cerebro.run(monitor={
 })
 ```
 
-用户不手填 receipt_origin/archive_binding_id，不传 session_token 或平台 token；内部已有 STS 兼容并未全局删除。归档绑定必须沿本人 IAM 和精确队列对应的受信服务注册核验，不能猜 URL 或相信未认证响应。**当前源码已接受信发现客户端**：固定 Sentinel TLS 服务的 monitor audience/精确队列挑战及签名证明，校验服务注册返回后启 Sender；WEB 服务已正式部署，既有注册 IAM→真实 STS/当前 PG 精确绑定与重放拒绝已验；同最终目标 wheel 的 Sender/归档原件证明 roundtrip 仍待。未取得可信绑定会明确提示 `TRUSTED_MONITOR_BINDING_UNAVAILABLE`，同一宿主仅保留本地日志，远程发送关闭。不能将本地保护通过冒充二字段远程可用。
+用户不手填 receipt_origin/archive_binding_id，不传 session_token 或平台 token；内部已有 STS 兼容并未全局删除。归档绑定必须沿本人 IAM 和精确队列对应的受信服务注册核验，不能猜 URL 或相信未认证响应。**当前源码已接受信发现客户端**：固定的平台 TLS 服务的 monitor audience/精确队列挑战及签名证明，校验服务注册返回后启 Sender；WEB 服务已正式部署，既有注册 IAM→真实 STS/当前 PG 精确绑定与重放拒绝已验；同最终目标 wheel 的 Sender/归档原件证明 roundtrip 仍待。未取得可信绑定会明确提示 `TRUSTED_MONITOR_BINDING_UNAVAILABLE`，同一宿主仅保留本地日志，远程发送关闭。不能将本地保护通过冒充二字段远程可用。
 
 内部既有源段/outbox、归档回执和完整原件校验继续保留。仅 SQS ACK 不允许删除原件；缺归档证明保留日志，不改变策略交易逻辑。凭据只留内存，停止时关闭记录器、等待发送器退出，再释放客户端；不记录凭据正文。当前定向验收覆盖普通策略、唯一 logger、真实官方 NA 离线回放、sender 退出和无可信绑定的本地保留；实际服务绑定/真实发送和统一最终 wheel 仍另验。
 

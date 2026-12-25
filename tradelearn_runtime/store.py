@@ -536,7 +536,7 @@ class NautilusStore:
         run_kwargs = dict(run_kwargs)
         remote = run_kwargs.pop('monitor', None)
         if isinstance(remote, dict):
-            # Declarations ride beside the connection options: registered identity (as Sentinel registered it)
+            # Declarations ride beside the connection options: registered identity (as registered on the platform)
             # and the session-close calendar/benchmark. Only the remaining keys are connection options.
             names = ('source', 'strategy_id', 'account_id', 'calendar', 'benchmark')
             self._monitor_declaration = {k: remote[k] for k in names if k in remote}

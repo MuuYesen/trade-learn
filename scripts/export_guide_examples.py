@@ -1,11 +1,10 @@
-"""Export the public live examples as one manifest the Sentinel guide consumes (nothing is typed by
+"""Export the public live examples as one manifest the connection guide consumes (nothing is typed by
 hand).
 
 The versions come from the tree being released: trade-learn from ``pyproject.toml`` ``[project]
 version``, tl-store
 from the ``tl-store`` extra pin. Every example's text is carried verbatim with its SHA-256, so the
-consumer (the
-Sentinel connection guide) can verify what it shows and install lines can never drift from the
+consumer (platform connection guide) can verify what it shows and install lines can never drift from the
 release.
 
     python scripts/export_guide_examples.py [--out examples/live/guide-manifest.json] [--check]

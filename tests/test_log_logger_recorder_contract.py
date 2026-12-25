@@ -1,5 +1,5 @@
 """The logger's contract with the native recorder: failures are visible, the trace is explicit, restart recovery reads the
-complete prefix only, the event-history budget fails loudly (migrated from lq-trading test_client.py, rewritten for the
+complete prefix only, the event-history budget fails loudly (migrated from the platform repository test_client.py, rewritten for the
 trading log format)."""
 import json
 from dataclasses import replace
