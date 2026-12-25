@@ -242,11 +242,10 @@ class Ma(bt.SessionGuardStrategy):
 
 **最终入口（当前源码候选，未进入正式032）**：用 `from tradelearn.engine.stores import NautilusStore` 或 `bt.stores.NautilusStore` 组装 `getdata/getbroker`。普通 `bt.Strategy` 与 `bt.talib.SMA` 不接收私有运行对象或 SDK 基类；只调用 `cerebro.run()`。源码删除公开 Store.run，内部仍为同一官方 NA 宿主、Runtime 和退出流程。`monitor=True` 仅开通用原生宿主的本地日志；私有 driver 本地开关仍未实现，不计支持。
 
-监控用户配置只公开下列两字段。endpoint 是本人已注册受限发送队列的完整 URL；access_key_id/secret_access_key 是该队列的现有受限长期 IAM 发送钥对。示例字符串明确表示本人参数，不是可用生产凭据：
+监控用户配置只公开 `credentials` 一项：access_key_id/secret_access_key 是平台按客户发给你的受限长期 IAM 发送钥对（一个客户一把，可用于该客户的全部策略）。队列地址不再由用户填写：启动时用本次的策略 ID 向平台握手，由平台返回；平台拒绝该策略 ID（重名、非本客户、凭据无效）时启动即报错。示例字符串明确表示本人参数，不是可用生产凭据：
 
 ```python
 cerebro.run(monitor={
-    "endpoint": "https://sqs.ap-southeast-1.amazonaws.com/123456789012/your-registered-queue.fifo",
     "credentials": {
         "access_key_id": "YOUR_RESTRICTED_SENDER_ACCESS_KEY_ID",
         "secret_access_key": "YOUR_RESTRICTED_SENDER_SECRET_ACCESS_KEY",

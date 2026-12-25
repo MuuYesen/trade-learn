@@ -24,6 +24,14 @@ def _deny():
     raise MonitorBindingUnavailable('trusted monitor archive registration unavailable; local logs retained, remote delivery disabled')
 
 
+def _refuse():
+    from .bootstrap import MonitorBindingRefused
+    raise MonitorBindingRefused(
+        'the platform refused this strategy ID: it is already used by another strategy, not registered for these '
+        'credentials, or the credentials are not valid / 平台拒绝该策略 ID（重名、非本客户或凭据无效）；'
+        '同类多实例请设置策略 ID')
+
+
 def _post(path, value, deadline):
     # http.client neither follows redirects nor consumes environment proxies.
     def remaining():
@@ -44,6 +52,8 @@ def _post(path, value, deadline):
                            headers={'Content-Type':'application/json','Accept':'application/json'})
         sock.settimeout(remaining())
         response = connection.getresponse()
+        if response.status == 403:
+            _refuse()
         if response.status != 200 or response.getheader('Content-Type','').split(';')[0].strip().lower() != 'application/json':
             _deny()
         body = bytearray()
@@ -98,31 +108,34 @@ def _sign(credentials, challenge, deny=_deny):
     return {'challenge_id':challenge['challenge_id'],'headers':headers}
 
 
-def resolve(queue_url, credentials):
-    """Return a short-lived verified registration, or retain local-only operation."""
-    from .bootstrap import MonitorBindingUnavailable, _https
+def resolve(credentials, strategy_id):
+    """Return a short-lived verified registration (with the platform's queue address), or retain local-only operation.
+    The scope is ``{audience, strategy_id}`` only; a refusal (HTTP 403) raises ``MonitorBindingRefused``."""
+    from .bootstrap import MonitorBindingRefused, MonitorBindingUnavailable, _https
     try:
-        # The public constructor already checks exact AWS queue syntax. Reject
-        # non-registered key kinds before requesting a challenge as well.
+        # Reject non-registered key kinds before requesting a challenge.
         if not re.fullmatch(r'AKIA[A-Z0-9]{16}',str(credentials.get('access_key_id',''))):
             _deny()
-        if not re.fullmatch(r'https://sqs\.ap-southeast-1\.amazonaws\.com/[0-9]{12}/[A-Za-z0-9_-]{1,80}(?:\.fifo)?',queue_url):
+        if (not isinstance(strategy_id,str) or not 0<len(strategy_id)<=256 or strategy_id!=strategy_id.strip()
+                or re.search(r'[\x00-\x1f\x7f]',strategy_id)):
             _deny()
         deadline=time.monotonic()+5
-        scope={'audience':'leafquant-monitor','queue_url':queue_url}
+        scope={'audience':'leafquant-monitor','strategy_id':strategy_id}
         challenge=_post('/api/monitor/challenge',scope,deadline)
         proof=_sign(credentials,challenge)
         result=_post('/api/monitor/binding',{'scope':scope,'proof':proof},deadline)
         now=time.time()
         if (set(result)!={'protocol','queue_url','receipt_origin','archive_binding_id','expires_at'}
-                or result['protocol']!='leafquant.monitor-binding.v1' or result['queue_url']!=queue_url
+                or result['protocol']!='leafquant.monitor-binding.v1'
+                or not isinstance(result['queue_url'],str)
+                or not re.fullmatch(r'https://sqs\.ap-southeast-1\.amazonaws\.com/[0-9]{12}/[A-Za-z0-9_-]{1,80}(?:\.fifo)?',result['queue_url'])
                 or type(result['expires_at']) is not int or not now<result['expires_at']<=now+60
                 or not isinstance(result['archive_binding_id'],str)
                 or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',result['archive_binding_id'])):
             _deny()
         _https(result['receipt_origin'],origin=True)
         return result
-    except MonitorBindingUnavailable:
+    except (MonitorBindingUnavailable, MonitorBindingRefused):
         raise
     except Exception:
         # Neither signed headers nor connection/response text reach diagnostics.

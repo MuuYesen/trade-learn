@@ -87,7 +87,7 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 | `decision_interval_ns` | 决策时钟粒度（正整数 ns），写入 `run_start`，供复盘与回测 K 线粒度比较；不声明不写 |
 | `expected_order_interval_seconds` | 订单最长预期间隔（正整数秒），写入 `run_start`，订单停滞告警用；不声明不写 |
 
-只写声明、不写 `endpoint`/`credentials` 时仅在本地记录。
+只写声明、不写 `credentials` 时仅在本地记录。
 
 ## 账户读取与报价（任何适配器通用）
 

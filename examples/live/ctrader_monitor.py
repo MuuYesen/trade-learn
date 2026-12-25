@@ -36,7 +36,6 @@ if __name__ == "__main__":
     ))
     cerebro.addstrategy(MyStrategy)
     cerebro.run(monitor={
-        "endpoint": "https://sqs.ap-southeast-1.amazonaws.com/123456789012/your-registered-queue.fifo",
         "credentials": {
             "access_key_id": "YOUR_RESTRICTED_SENDER_ACCESS_KEY_ID",
             "secret_access_key": "YOUR_RESTRICTED_SENDER_SECRET_ACCESS_KEY",

@@ -61,7 +61,6 @@ def test_unverified_monitor_retains_local_log_without_sender(tmp_path, monkeypat
     monkeypatch.setattr(bootstrap, 'require_sqs_dependencies', lambda: pytest.fail('unverified binding loaded AWS'))
     with pytest.warns(RuntimeWarning, match='local logs retained'):
         engine.run(monitor={
-            'endpoint': 'https://sqs.ap-southeast-1.amazonaws.com/123456789012/customer.fifo',
             'credentials': {'access_key_id': 'synthetic-key', 'secret_access_key': 'synthetic-secret'},
         })
     assert value._host.logger.sender is None
