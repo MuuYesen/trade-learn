@@ -32,7 +32,7 @@ def basic_graph():
 def verify_build_owner(
     *,
     github_actions=False,
-    owner_path=Path("/private/tmp/leafquant-20261112-heavy.lock/owner"),
+    owner_path=Path("/private/tmp/tl-heavy-20261112.lock/owner"),
 ):
     if github_actions:
         if (

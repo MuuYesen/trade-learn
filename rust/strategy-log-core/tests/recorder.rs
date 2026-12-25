@@ -5,7 +5,7 @@ use leafquant_external_log_core::recorder::Recorder;
 fn native_records_arriving_close_together_share_one_durable_segment() {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
-    let root=std::env::temp_dir().join(format!("lq-native-batch-{}",std::process::id()));
+    let root=std::env::temp_dir().join(format!("tl-native-batch-{}",std::process::id()));
     std::fs::create_dir(&root).unwrap();
     std::fs::set_permissions(&root,std::fs::Permissions::from_mode(0o700)).unwrap();
     let root=std::fs::canonicalize(root).unwrap();
@@ -24,7 +24,7 @@ fn native_records_arriving_close_together_share_one_durable_segment() {
 #[test]
 fn json_records_arriving_close_together_share_one_durable_segment() {
     use std::time::Duration;
-    let root=std::env::temp_dir().join(format!("lq-json-batch-{}",std::process::id()));
+    let root=std::env::temp_dir().join(format!("tl-json-batch-{}",std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let recorder=Recorder::new(root.to_str().unwrap().into(),16,4096,65536).unwrap();
     for n in 0..3 {
@@ -40,7 +40,7 @@ fn json_records_arriving_close_together_share_one_durable_segment() {
 
 #[test]
 fn public_recorder_preserves_exact_json_and_rejects_after_close() {
-    let directory = std::env::temp_dir().join(format!("lq-shared-recorder-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("tl-shared-recorder-{}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
     let recorder = Recorder::new(directory.to_str().unwrap().into(), 4, 1024, 4096).unwrap();
     let original = r#"{"schema_version":1,"amount":"1.0000000001"}"#;
@@ -58,7 +58,7 @@ fn public_recorder_preserves_exact_json_and_rejects_after_close() {
 #[test]
 fn native_line_formats_on_worker_and_publishes_existing_source_contract() {
     use std::os::unix::fs::PermissionsExt;
-    let directory = std::env::temp_dir().join(format!("lq-native-recorder-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("tl-native-recorder-{}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
     let directory = std::fs::canonicalize(directory).unwrap();
@@ -88,7 +88,7 @@ fn native_line_formats_on_worker_and_publishes_existing_source_contract() {
 fn native_formatter_failure_is_sticky_and_never_durable() {
     use std::os::unix::fs::PermissionsExt;
     for case in 0..4 {
-        let root=std::env::temp_dir().join(format!("lq-native-invalid-{}-{case}",std::process::id()));
+        let root=std::env::temp_dir().join(format!("tl-native-invalid-{}-{case}",std::process::id()));
         std::fs::create_dir(&root).unwrap();std::fs::set_permissions(&root,std::fs::Permissions::from_mode(0o700)).unwrap();
         let root=std::fs::canonicalize(root).unwrap();
         let recorder=Recorder::new_native(root.to_str().unwrap().into(),4,128,65536).unwrap();
@@ -107,7 +107,7 @@ fn native_formatter_failure_is_sticky_and_never_durable() {
 #[test]
 fn native_crash_recovery_preserves_file_and_original_time_generation() {
     use std::os::unix::fs::PermissionsExt;
-    let root=std::env::temp_dir().join(format!("lq-native-recovery-{}",std::process::id()));
+    let root=std::env::temp_dir().join(format!("tl-native-recovery-{}",std::process::id()));
     std::fs::create_dir(&root).unwrap();std::fs::set_permissions(&root,std::fs::Permissions::from_mode(0o700)).unwrap();
     let root=std::fs::canonicalize(root).unwrap();
     let recorder=Recorder::new_native(root.to_str().unwrap().into(),4,1024,65536).unwrap();recorder.close();drop(recorder);
@@ -126,7 +126,7 @@ fn native_crash_recovery_preserves_file_and_original_time_generation() {
 fn native_reopen_validates_publication_before_accepting_writer() {
     use std::os::unix::fs::PermissionsExt;
     for corrupt in [false, true] {
-        let root=std::env::temp_dir().join(format!("lq-native-publication-{}-{corrupt}",std::process::id()));
+        let root=std::env::temp_dir().join(format!("tl-native-publication-{}-{corrupt}",std::process::id()));
         std::fs::create_dir(&root).unwrap();std::fs::set_permissions(&root,std::fs::Permissions::from_mode(0o700)).unwrap();
         let root=std::fs::canonicalize(root).unwrap();
         let recorder=Recorder::new_native(root.to_str().unwrap().into(),4,1024,65536).unwrap();
@@ -146,7 +146,7 @@ fn native_reopen_validates_publication_before_accepting_writer() {
 
 #[test]
 fn windowed_flush_publishes_live_prefix_and_close_seals_same_file() {
-    let dir=std::env::temp_dir().join(format!("lq-window-basic-{}",std::process::id()));
+    let dir=std::env::temp_dir().join(format!("tl-window-basic-{}",std::process::id()));
     let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),16,4096,65536,std::time::Duration::from_secs(300)).unwrap();
     assert!(r.append("{\"a\":1}".into()));r.flush();
@@ -163,7 +163,7 @@ fn windowed_flush_publishes_live_prefix_and_close_seals_same_file() {
 #[test]
 fn window_recovery_seals_unpublished_tail_without_changing_inode_or_anchor() {
     use std::os::unix::fs::{MetadataExt,PermissionsExt};
-    let dir=std::env::temp_dir().join(format!("lq-window-recover-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
+    let dir=std::env::temp_dir().join(format!("tl-window-recover-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let stem=format!("{}-{:020}","a".repeat(32),0);let name=format!("{stem}.log");let pending=dir.join(format!("{stem}.pending"));std::fs::write(&pending,b"{\"n\":1}\npartial").unwrap();std::fs::set_permissions(&pending,std::fs::Permissions::from_mode(0o600)).unwrap();let info=std::fs::metadata(&pending).unwrap();
     let side=dir.join(format!("{name}.source.json"));let anchor=serde_json::json!({"schema_version":1,"start_ts_ns":1793059200000000001u64,"end_ts_ns":null,"source_schema":"native-log-file.v1"});
     // Simulate a legacy v1 publication created on a different device (e.g. Docker Desktop restart changing st_dev).
@@ -176,7 +176,7 @@ fn window_recovery_seals_unpublished_tail_without_changing_inode_or_anchor() {
 #[test]
 fn window_recovery_rejects_tampered_bytes_and_tampered_digest() {
     use std::os::unix::fs::PermissionsExt;
-    let dir=std::env::temp_dir().join(format!("lq-window-tamper-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
+    let dir=std::env::temp_dir().join(format!("tl-window-tamper-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),4,1024,65536,std::time::Duration::from_secs(300)).unwrap();
     assert!(r.append("{\"n\":1}".into()));r.close();drop(r);
     let side=std::fs::read_dir(&dir).unwrap().flatten().find(|e|e.file_name().to_string_lossy().ends_with(".log.source.json")).unwrap().path();
@@ -202,7 +202,7 @@ fn window_recovery_rejects_tampered_bytes_and_tampered_digest() {
 
 #[test]
 fn window_timeout_seals_without_more_records_and_empty_creates_no_source() {
-    let dir=std::env::temp_dir().join(format!("lq-window-time-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
+    let dir=std::env::temp_dir().join(format!("tl-window-time-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),8,1024,65536,std::time::Duration::from_millis(30)).unwrap();r.flush();assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|e|e.path().extension().is_some_and(|x|x=="log")));
     assert!(r.append("{}".into()));r.flush();std::thread::sleep(std::time::Duration::from_millis(100));
     let side=std::fs::read_dir(&dir).unwrap().flatten().find(|e|e.file_name().to_string_lossy().ends_with(".log.source.json")).unwrap();let v:serde_json::Value=serde_json::from_slice(&std::fs::read(side.path()).unwrap()).unwrap();assert_eq!(v["sealed"],true);r.close();drop(r);std::fs::remove_dir_all(dir).unwrap();
@@ -210,7 +210,7 @@ fn window_timeout_seals_without_more_records_and_empty_creates_no_source() {
 
 #[test]
 fn window_size_rotates_without_losing_records() {
-    let dir=std::env::temp_dir().join(format!("lq-window-size-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
+    let dir=std::env::temp_dir().join(format!("tl-window-size-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),8,8,65536,std::time::Duration::from_secs(300)).unwrap();assert!(r.append("{\"a\":1}".into()));r.flush();assert!(r.append("{}".into()));r.close();
     let mut all=std::fs::read_dir(&dir).unwrap().flatten().filter(|e|e.path().extension().is_some_and(|x|x=="log")).map(|e|std::fs::read_to_string(e.path()).unwrap()).collect::<Vec<_>>();all.sort();assert_eq!(all,vec!["{\"a\":1}\n","{}\n"]);drop(r);std::fs::remove_dir_all(dir).unwrap();
 }
@@ -219,7 +219,7 @@ fn window_size_rotates_without_losing_records() {
 #[test]
 fn window_recovery_before_first_publication_publishes_before_rename() {
     use std::os::unix::fs::PermissionsExt;
-    let dir=std::env::temp_dir().join(format!("lq-window-prepub-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();let stem=format!("{}-{:020}","b".repeat(32),0);
+    let dir=std::env::temp_dir().join(format!("tl-window-prepub-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();let stem=format!("{}-{:020}","b".repeat(32),0);
     std::fs::write(dir.join(format!("{stem}.window")),b"").unwrap();std::fs::write(dir.join(format!("{stem}.pending")),b"{partial").unwrap();std::fs::set_permissions(dir.join(format!("{stem}.pending")),std::fs::Permissions::from_mode(0o600)).unwrap();
     std::fs::write(dir.join(format!("{stem}.native-time.json")),r#"{"schema_version":1,"start_ts_ns":1793059200000000001,"end_ts_ns":null,"source_schema":"native-log-file.v1"}"#).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),4,1024,65536,std::time::Duration::from_secs(300)).unwrap();let v:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.join(format!("{stem}.log.source.json"))).unwrap()).unwrap();assert_eq!(v["sealed"],true);assert_eq!(std::fs::read(dir.join(format!("{stem}.log"))).unwrap(),b"{partial");r.close();drop(r);std::fs::remove_dir_all(dir).unwrap();
@@ -227,7 +227,7 @@ fn window_recovery_before_first_publication_publishes_before_rename() {
 
 #[test]
 fn window_rotates_before_193rd_live_publication() {
-    let dir=std::env::temp_dir().join(format!("lq-window-budget-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
+    let dir=std::env::temp_dir().join(format!("tl-window-budget-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),8,8*1024*1024,20*1024*1024,std::time::Duration::from_secs(300)).unwrap();
     for _ in 0..193 {assert!(r.append("{}".into()));r.flush();}
     r.close();
@@ -240,7 +240,7 @@ fn window_real_sender_streams_300_mixed_prefixes_within_chunk_limit() {
     let core=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let script=core.join("tests/support/window_capture.py");
     let protocol_root=std::env::var_os("LEAFQUANT_PROTOCOL_ROOT").map(std::path::PathBuf::from).unwrap_or_else(||core.parent().unwrap().parent().unwrap().to_path_buf());
-    let dir=std::env::temp_dir().join(format!("lq-window-capture-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
+    let dir=std::env::temp_dir().join(format!("tl-window-capture-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),8,4*1024*1024,64*1024*1024,std::time::Duration::from_secs(300)).unwrap();
     let mut child=Command::new("python3").arg(script).arg(&dir).arg(protocol_root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();let mut input=child.stdin.take().unwrap();let mut output=BufReader::new(child.stdout.take().unwrap());
     for i in 0..300 {let x="x".repeat(if i%10==0 {40000} else {3});assert!(r.append(format!("{{\"n\":{i},\"x\":\"{x}\"}}")));r.flush();writeln!(input,"{i}").unwrap();input.flush().unwrap();let mut answer=String::new();output.read_line(&mut answer).unwrap();assert_eq!(answer.trim(),"OK","iteration {i}");}
@@ -249,7 +249,7 @@ fn window_real_sender_streams_300_mixed_prefixes_within_chunk_limit() {
 
 #[test]
 fn window_caps_configured_segment_bytes_at_four_mib() {
-    let dir=std::env::temp_dir().join(format!("lq-window-cap-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
+    let dir=std::env::temp_dir().join(format!("tl-window-cap-{}",std::process::id()));let _=std::fs::remove_dir_all(&dir);std::fs::create_dir(&dir).unwrap();
     let r=Recorder::new_windowed(dir.to_str().unwrap().into(),4,8*1024*1024,20*1024*1024,std::time::Duration::from_secs(300)).unwrap();
     assert!(!r.append(format!("{{\"x\":\"{}\"}}","x".repeat(4*1024*1024))));r.close();drop(r);std::fs::remove_dir_all(dir).unwrap();
 }

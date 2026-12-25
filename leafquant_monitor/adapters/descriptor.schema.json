@@ -48,12 +48,12 @@
     "display_name": {
       "type": "string",
       "minLength": 1,
-      "description": "name shown to people (Grafana health board, notifications): cTrader, MT5, IBKR, Bybit"
+      "description": "name shown to people (health board, notifications): cTrader, MT5, IBKR, Bybit"
     },
     "source": {
       "type": "string",
       "pattern": "^[A-Z][A-Z0-9_]*$",
-      "description": "run_start.source / Sentinel source value"
+      "description": "run_start.source / platform source value"
     },
     "distribution": {
       "type": "object",

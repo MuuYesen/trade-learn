@@ -1,4 +1,4 @@
-"""Logger-level fill revisions and event identity binding, on real Nautilus events (migrated from lq-trading
+"""Logger-level fill revisions and event identity binding, on real Nautilus events (migrated from the platform repository
 strategy_logging/test_client.py and rewritten for the trading log format)."""
 import json
 from dataclasses import replace

@@ -1,6 +1,6 @@
-"""The only renderer of the trading log format (console, ``tradelearn logs``, Ledger log page share it).
+"""The only renderer of the trading log format (console, ``tradelearn logs``, the platform log page share it).
 
-Presentation only: it never computes timing or economic values from raw clocks. Delay values come from the Monitor's
+Presentation only: it never computes timing or economic values from raw clocks. Delay values come from the platform's
 ``log.timing`` (``timing``), words match the notifications (决策延迟 / 应答延迟 / 成交延迟); without ``timing`` (a local
 view) the delay rows are not shown at all, with ``timing`` a missing value shows ``NA``. Times are Tokyo time.
 """
@@ -33,8 +33,7 @@ TRADE_KINDS = {"order_intent", "order_initialized", "order_submitted", "order_ac
                "order_canceled", "order_expired", "order_updated", "order_rejected", "order_denied", "signal",
                "risk_check", "session_close", "lifecycle", "run_start", "rebalance_batch"}
 ERROR_KINDS = {"exception", "order_rejected", "order_denied"}
-# Reason classes (format.json reason_class) and the broker reason codes that read as one cause; every reader (Ledger,
-# Sentinel, Review) shows these words from here, none keeps its own mapping.
+# Reason classes (format.json reason_class) and the broker reason codes that read as one cause; every platform reader shows these words from here, none keeps its own mapping.
 REASON_CLASS_ZH = {"limit_up": "涨停", "limit_down": "跌停", "suspended": "停牌", "price_band": "价格带限制", "other": "其他"}
 REASON_CODE_ZH = {"MARKET_CLOSED": "市场休市"}
 

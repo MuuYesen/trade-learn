@@ -1,4 +1,4 @@
-"""Sentinel 公开示例：通过 tl-store 接入 cTrader。
+"""监控平台 公开示例：通过 tl-store 接入 cTrader。
 
 安装：pip install "trade-learn[nautilus,tl-store]"；实际版本以 `pip show trade-learn tl-store` 为准，示例不写死版本号。
 把下面的个人账户、cTrader 应用/OAuth 与受限发送凭据换成你自己的。本文件不会改动任何 IAM 权限。
