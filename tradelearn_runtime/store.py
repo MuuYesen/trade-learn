@@ -423,7 +423,7 @@ class NautilusStore:
             from leafquant_monitor.tradelearn import TradeLogConfig
             declared = getattr(self, '_monitor_declaration', None) or {}
             monitor = MonitorSettings(
-                source=declared.get('source') or self.account_id.split('-', 1)[0],
+                source=declared.get('source') or self._descriptor_source(),
                 strategy_id=declared.get('strategy_id') or str(self.strategy_config.strategy_id),
                 account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
                 framework_strategy_id=str(self.strategy_config.strategy_id), framework_account_id=self.account_id)
@@ -520,6 +520,16 @@ class NautilusStore:
             context['run_id'] = host.logger.run_id
             context['environment'] = 'paper' if str(self.config.environment).lower() == 'sandbox' else 'live'
         return host
+
+    def _descriptor_source(self):
+        """The log ``source`` of this Store's account: the ``source`` of its adapter descriptor (never guessed from
+        the account id text). An account without a descriptor must declare ``source`` in ``run(monitor={...})``."""
+        from leafquant_monitor import adapters
+        try:
+            return adapters.find_by_account_id(self.account_id)['source']
+        except KeyError:
+            raise ValueError(f'no adapter descriptor for account {self.account_id}: declare its log source with '
+                             "cerebro.run(monitor={'source': ...})") from None
 
     @staticmethod
     def _announce_local_log(directory):

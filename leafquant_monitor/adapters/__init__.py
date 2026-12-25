@@ -11,7 +11,7 @@ nothing above the adapter names a broker. The definition is ``descriptor.schema.
   image build time).
 
 ``registry()`` returns every installed descriptor by name; ``describe(name)`` one of them; ``find_by_source`` /
-``find_by_venue`` look one up by the log ``source`` or the Nautilus venue; ``export(path)`` / ``python -m
+``find_by_venue`` / ``find_by_account_id`` look one up by the log ``source``, the Nautilus venue or the account id; ``export(path)`` / ``python -m
 leafquant_monitor.adapters`` write the deterministic JSON snapshot that non-Python generators consume.
 """
 from __future__ import annotations
@@ -128,6 +128,15 @@ def find_by_source(source):
 
 def find_by_venue(venue):
     return _only(lambda d: d["venue"] == venue, f"venue {venue!r}")
+
+
+def find_by_account_id(account_id):
+    """The descriptor whose ``account_identity.account_id_template`` literal prefix (the text before the first ``{``,
+    e.g. ``IB-``) starts the Nautilus account id; its ``source`` is the log source of that account."""
+    def matches(descriptor):
+        prefix = descriptor["account_identity"]["account_id_template"].split("{", 1)[0]
+        return bool(prefix) and str(account_id).startswith(prefix)
+    return _only(matches, f"account id {account_id!r}")
 
 
 def _only(match, what):
