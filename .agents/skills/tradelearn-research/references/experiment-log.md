@@ -87,7 +87,7 @@
   - 清单：数据 sha256、版本、年化期数及来源、标准误口径、N 的取法、成本情景、运行命令。
   `scripts/backtest_checks.py` 的 `save_local_evidence(目录, stats=..., trial_records=..., research_result=..., manifest=...)` 一次写完前面几样；读回用 `tradelearn.research.validation.load_bundle` 与 `verify_inputs`（新增）。
 - **MLflow 只在用户指定了跟踪目标时用**：`Backtest.log_mlflow(..., uri=用户给的地址)` 或 `tradelearn.integrations.mlflow.log(结果, research_result=..., uri=用户给的地址)`，显式传 `uri`。省略 `uri` 会沿用环境变量里的跟踪地址，可能把记录写到远端。
-- **不要自己写绩效公式，也不要自己写 MLflow 记录脚本**：策略与研究代码里不手写收益、夏普、回撤、跟踪误差等公式，一律用 TradeLearn 回测结果与 `tradelearn.metrics`（口径见 SKILL 的指标一节）；MLflow 记录只用 `Backtest.log_mlflow` 或 `tradelearn.integrations.mlflow.log`（要报告就 `log_report=True`，附件用 `attachments`）。自写脚本会让口径、年化期数和附件格式各不相同，之后无法比较。
+- **不要自己写绩效公式，也不要自己写 MLflow 记录脚本**：策略与研究代码里不手写收益、夏普、回撤、跟踪误差等公式，一律用 TradeLearn 回测结果与 `tradelearn.metrics`（口径见 SKILL 的指标一节）；MLflow 记录（仅在用户显式给出 uri 时）只用 `Backtest.log_mlflow` 或 `tradelearn.integrations.mlflow.log`（要报告就 `log_report=True`，附件用 `attachments`）。自写脚本会让口径、年化期数和附件格式各不相同，之后无法比较。
 - **MLflow 记录的组织**（跟踪地址由用户指定，见上条）：
   - 一个策略一个 experiment，不同方案放在同一 experiment 的不同 run；
   - `run_name` 写“方案+关键参数-日期”（例：`ma-cross-fast10-slow30-20261224`）；

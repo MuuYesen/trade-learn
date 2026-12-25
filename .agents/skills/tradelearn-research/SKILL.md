@@ -189,7 +189,7 @@ description: 用于通过 AI 做量化策略研究，包括读取或复现已有
 ## 报告里的数字
 
 报告由你自由组织，可以加解读，但：
-- **不要在策略或研究代码里手写收益、夏普、回撤、跟踪误差等绩效公式**，也**不要自写 MLflow 记录脚本**：指标用 TradeLearn 回测结果与 `tradelearn.metrics`，记录用 `Backtest.log_mlflow` 或 `tradelearn.integrations.mlflow.log`（`log_report=True`，附件用 `attachments`），组织方式见 `references/experiment-log.md` 第六节。
+- **不要在策略或研究代码里手写收益、夏普、回撤、跟踪误差等绩效公式**，也**不要自写 MLflow 记录脚本**：指标用 TradeLearn 回测结果与 `tradelearn.metrics`，记录仅在用户显式给出 MLflow uri 时用 `Backtest.log_mlflow` 或 `tradelearn.integrations.mlflow.log`（`log_report=True`，附件用 `attachments`），组织方式见 `references/experiment-log.md` 第六节。
 - 收益、夏普、回撤等指标**引用 TradeLearn 的计算结果**，写明口径（年化用了多少期、是否扣无风险利率、标准误是 IID、HAC 还是块自助）。框架结果里的年化指标先核对 `metric_metadata` 的 `periods` 与 `period_source`：0.3.6 的 `stats.summary["sharpe"]` 按每根 bar 当一天取 252，日内或 365 天市场上不能直接引用，改用 `tradelearn.metrics.sharpe(returns, periods=按市场时钟)` 重算并写明。报告开头放一张口径表（`references/report.md` 第五节）
 - 再用权益曲线**独立复算一遍关键指标**作为核对；对不上就说出来，不要选一个好看的。从成交到统计输入的换算（往返笔数、毛净口径、回撤符号）先核对（`references/self-check.md` 第六节）
 - **头条数字必须是：样本外（滚动验证拼接结果，与最终测试段并列）、扣除成本、无前视偏差的结果**。样本内、未扣成本的数字只能作为对照，并标明
