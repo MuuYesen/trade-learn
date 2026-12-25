@@ -12,6 +12,7 @@ import json
 
 from .execution import create_execution_host  # validates optional dependency/version
 from .broker import NautilusBroker
+from leafquant_monitor.log.declared import RUN_KEYS as REGISTRY_KEYS
 
 
 class _Disconnected:
@@ -497,6 +498,10 @@ class NautilusStore:
                 host.monitor_calendar = declared['calendar']
             if declared.get('benchmark'):
                 host.monitor_benchmark_instrument = declared['benchmark']
+            # Registry declarations written into run_start (same keys, same validation as the strategy class attributes).
+            for key in REGISTRY_KEYS:
+                if key in declared:
+                    setattr(host, 'monitor_' + key, declared[key])
         host._source_bar_types = {symbol:data.bar_type for symbol,data in bindings}
         # Static factory capability is assembly metadata, never Store event forwarding.
         factory = next(iter(self.exec_factories.values()))
@@ -546,10 +551,13 @@ class NautilusStore:
         run_kwargs = dict(run_kwargs)
         remote = run_kwargs.pop('monitor', None)
         if isinstance(remote, dict):
-            # Declarations ride beside the connection options: registered identity (as Sentinel registered it)
-            # and the session-close calendar/benchmark. Only the remaining keys are connection options.
-            names = ('source', 'strategy_id', 'account_id', 'calendar', 'benchmark')
+            # Declarations ride beside the connection options: registered identity (as Sentinel registered it),
+            # the session-close calendar/benchmark and the registry facts (display name, time zone, market, trading
+            # calendar type). Only the remaining keys are connection options.
+            names = ('source', 'strategy_id', 'account_id', 'calendar', 'benchmark', *REGISTRY_KEYS)
             self._monitor_declaration = {k: remote[k] for k in names if k in remote}
+            from leafquant_monitor.log.declared import check_registry_fields
+            check_registry_fields({k: v for k, v in self._monitor_declaration.items() if k in REGISTRY_KEYS})
             remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
         try:

@@ -84,6 +84,7 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 | `source` / `strategy_id` / `account_id` | 登记身份（以 Sentinel 登记为准）；缺省才取 Store 账户与策略 ID。`run_start.source` 用它，不再取 venue/client 键 |
 | `calendar` | 交易所日历（如 `XNYS`），用于收盘观察与 `session_close` |
 | `benchmark` | 基准品种 ID，收盘时经标准日线请求取得 |
+| `display_name` / `timezone` / `market` / `trading_calendar` | 登记声明，写入 `run_start`，Sentinel 据此自动登记：显示名、IANA 时区（如 `America/New_York`；缺时区即不登记）、市场（`CN`/`US`/`JP`/`CRYPTO`）、交易日历类型（`trading_days`/`24x7`；与 `calendar` 的交易所日历 ID 不同）。写错即在 `run()` 时报错，不写不猜 |
 
 只写声明、不写 `endpoint`/`credentials` 时仅在本地记录。
 

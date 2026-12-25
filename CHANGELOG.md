@@ -11,6 +11,9 @@
 - 7.3 删除无人读取的登记声明 `run_start.daily_report_at`（类属性 `monitor_daily_report_at`，格式与解码校验一并删）。（`monitor_timing_*` 与 `run_start.timing_profile` 另由 tl-strategy-id 分支删除。）
 - 7.4 删除 `run_start.default_purpose`（类属性 `monitor_default_purpose`，格式、枚举与解码校验一并删）：框架按下单接口给每笔订单标用途（`order_intent.purpose`），不再需要登记兜底。
 
+#### Added
+- 7.1 `cerebro.run(monitor={...})` 增加 `display_name`、`timezone`、`market`、`trading_calendar` 4 个登记声明键（语义同 `TradeLogStrategy` 的 `monitor_*` 类属性，运行前即校验）：按公开示例写的 `bt.Strategy` 现在也能被自动登记。
+
 #### Changed
 - 7.2 日志来源默认值取 Store 所用适配器描述符的 `source`（新增 `leafquant_monitor.adapters.find_by_account_id`，按 `account_id_template` 字面前缀匹配）：IBKR 账户 `IB-…` 现得到 `IBKR`，不再是 `IB`；没有描述符的账户必须在 `cerebro.run(monitor={'source': ...})` 里声明来源，不再由账户号文本猜测。
 
