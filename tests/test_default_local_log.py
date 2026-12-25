@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("nautilus_trader")
 
 
-def _run(tmp_path, monkeypatch, *, strategy_name='Business', keep=None, **run_kwargs):
+def _run(tmp_path, monkeypatch, *, strategy_name='Business', keep=None, store_kwargs=None, **run_kwargs):
     from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
     from nautilus_trader.execution import FixedFeeModel
     from nautilus_trader.model import AccountType, Bar, BarType, Currency, Money, OmsType
@@ -25,7 +25,7 @@ def _run(tmp_path, monkeypatch, *, strategy_name='Business', keep=None, **run_kw
 
     Business = type(strategy_name, (bt.Strategy,), {'next': lambda self: None})
 
-    value = store(tmp_path)
+    value = store(tmp_path, **(store_kwargs or {}))
     if keep is not None:
         keep.append(value)
     engine = bt.Cerebro(stdstats=False)

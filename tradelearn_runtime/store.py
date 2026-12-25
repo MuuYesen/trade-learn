@@ -176,9 +176,9 @@ class NautilusStore:
         self._state_root = Path(state_dir).resolve()
         self._trader_id = str(config.trader_id)
         self._default_identity = strategy_config is None
-        if strategy_config is not None:
-            self._set_identity(strategy_config)
-        # Without a StrategyConfig the strategy ID is the strategy class name; it is resolved when run() sees the class.
+        # Without a StrategyConfig the strategy ID is the strategy class name, resolved when run() sees the class;
+        # until then a placeholder keeps the account-isolated state path available.
+        self._set_identity(strategy_config or StrategyConfig(strategy_id=StrategyId('PENDING-001')))
         self._broker = NautilusBroker(_Disconnected())
         self._broker._store = self
         self._feeds = []
@@ -213,7 +213,8 @@ class NautilusStore:
             import fcntl
         except ImportError:  # no advisory locks on this platform; the platform's registration still rejects a duplicate
             return
-        directory = self._state_root / '_strategy_ids'
+        import tempfile
+        directory = Path(tempfile.gettempdir()) / 'tradelearn-strategy-ids'  # per machine, outside every state dir
         directory.mkdir(parents=True, exist_ok=True)
         handle = open(directory / f'{self._default_strategy_id}.lock', 'w')
         try:
@@ -586,8 +587,6 @@ class NautilusStore:
             remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
         self._resolve_default_identity(engine)
-        if remote is not False and getattr(self, '_default_strategy_id', None) and 'strategy_id' not in getattr(self, '_monitor_declaration', {}):
-            self._claim_default_strategy_id()
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -607,6 +606,9 @@ class NautilusStore:
         else:
             from leafquant_monitor.bootstrap import MonitorConnection
             self._remote_monitor = MonitorConnection.from_options(remote)
+        if remote is not False and getattr(self, '_default_strategy_id', None) \
+                and 'strategy_id' not in getattr(self, '_monitor_declaration', {}):
+            self._claim_default_strategy_id()
         self._used = True
         self._engine = engine
         engine._active_store_driver = self

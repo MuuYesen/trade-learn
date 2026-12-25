@@ -36,10 +36,22 @@ def test_declared_id_wins_and_declares_intervals(tmp_path, monkeypatch):
 
 def test_a_second_live_run_of_one_class_without_an_id_is_refused(tmp_path, monkeypatch):
     import fcntl
-    (tmp_path / "_strategy_ids").mkdir()
-    with open(tmp_path / "_strategy_ids" / "Twin.lock", "w") as held:  # another process running class Twin
+    import tempfile
+    from pathlib import Path
+    directory = Path(tempfile.gettempdir()) / "tradelearn-strategy-ids"
+    directory.mkdir(exist_ok=True)
+    with open(directory / "Twin.lock", "w") as held:  # another process running class Twin
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with pytest.raises(ValueError, match="同类多实例请设置策略 ID"):
             _run(tmp_path, monkeypatch, strategy_name="Twin")
-        _run(tmp_path, monkeypatch, strategy_name="Twin", monitor={"strategy_id": "Twin-B"})  # an explicit ID is fine
+        (tmp_path / "b").mkdir()
+        _run(tmp_path / "b", monkeypatch, strategy_name="Twin", monitor={"strategy_id": "Twin-B"})  # an explicit ID is fine
     _run(tmp_path, monkeypatch, strategy_name="Twin")  # the first run ended: the name is free again
+
+
+def test_explicit_strategy_config_is_untouched(tmp_path, monkeypatch):
+    from nautilus_trader.config import StrategyConfig
+    from nautilus_trader.model import StrategyId
+    start = _run_start(_run(tmp_path, monkeypatch, strategy_name="Anything",
+                            store_kwargs={"strategy_config": StrategyConfig(strategy_id=StrategyId("MT5ICSECOND-001"))}))
+    assert start["strategy_id"] == start["framework_strategy_id"] == "MT5ICSECOND-001"
