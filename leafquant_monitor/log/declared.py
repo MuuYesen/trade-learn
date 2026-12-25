@@ -14,7 +14,7 @@ from .decode import FORMAT
 
 _ENUMS = FORMAT["kinds"]["run_start"]["enum"]
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-FIELDS = ("display_name", "timezone", "market", "default_purpose", "trading_calendar",
+FIELDS = ("display_name", "timezone", "market", "trading_calendar",
           "decision_interval_ns", "long_only_targets")
 
 

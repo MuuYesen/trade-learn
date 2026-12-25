@@ -9,6 +9,7 @@
 
 #### Removed
 - 7.3 删除无人读取的登记声明 `run_start.daily_report_at`（类属性 `monitor_daily_report_at`，格式与解码校验一并删）。（`monitor_timing_*` 与 `run_start.timing_profile` 另由 tl-strategy-id 分支删除。）
+- 7.4 删除 `run_start.default_purpose`（类属性 `monitor_default_purpose`，格式、枚举与解码校验一并删）：框架按下单接口给每笔订单标用途（`order_intent.purpose`），不再需要登记兜底。
 
 ### [0.5.8] - 2026-12-24
 
