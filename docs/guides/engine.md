@@ -33,7 +33,7 @@ TL额外能力从独立模块接入：
 | 组合权重意图 | `tradelearn.backtest.targets.target_weights(strategy, weights)`；或原生`order_target_percent` |
 | Runtime/Context | 内部`tradelearn.backtest.event_runtime`；用户无需另启循环 |
 | 实时Store | `bt.stores.NautilusStore`（当前源码，正式032旧导入分列），见[实时指南](live.md) |
-| 日志 | Store集成配置，见[实时指南](live.md#可选-sqs-监控)；普通`bt.Strategy`透明装配为0.3.2之后源码，旧SDK基类仍保留兼容 |
+| 日志 | Store集成配置，见[实时指南](live.md#可选-sqs-监控)；普通`bt.Strategy`透明装配，不需要继承特殊类 |
 | 评价/报告 | 普通Analyzer继续；独立Reporter消费已计算结果 |
 | MLflow | `tradelearn.integrations.mlflow.log(strategies, research_result=...)`，运行后显式记录 |
 | 简单网格 | `tradelearn.integrations.search.grid_search`，不属于BT facade |

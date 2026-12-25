@@ -88,6 +88,26 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 
 只写声明、不写 `endpoint`/`credentials` 时仅在本地记录。
 
+## 策略类属性声明（`TradeLogStrategy`）
+
+继承 `TradeLogStrategy` 的策略可用类属性声明同样的登记事实，效果与 `run(monitor={...})` 的同名键相同（二选一即可）。未声明就不写、不猜：
+
+| 类属性 | 含义 |
+|---|---|
+| `monitor_display_name` / `monitor_timezone` / `monitor_market` / `monitor_trading_calendar` | 同上表的 `display_name` / `timezone` / `market` / `trading_calendar` |
+| `monitor_calendar` / `monitor_benchmark_instrument` | 同上表的 `calendar` / `benchmark`（收盘观察；两者都为 `None` 则不写 `session_close`） |
+| `monitor_long_only_targets` | 布尔，声明信号只做多（买=一手多头目标，卖=平仓），缺失不写 |
+| `monitor_decision_interval_ns` | 正整数纳秒，策略显式声明的决策时钟粒度，只表粒度；缺失读方不得用 K 线粒度猜 |
+| `monitor_timing_cutover_ns` | 执行时钟起算的原生时间（纳秒），写入 `run_start.timing_profile` |
+| `monitor_clock_domain` | 单调时钟域，框架设定，不要改 |
+
+## 环境变量
+
+| 变量 | 含义 |
+|---|---|
+| `LEAFQUANT_MONITOR_CONFIG` | 不经 Store 直接实例化 `TradeLogStrategy` 时，指向 `MonitorSettings` 文件的路径；经 `cerebro.run(...)` 运行时不需要 |
+| `LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS` | 发送间隔（秒，0.1–60）：调大只把更多完整日志行合并进同一批，不改变分块上限、顺序与送达保证；越界直接报错 |
+
 ## 账户读取与报价（任何适配器通用）
 
 - `NautilusStore(..., account_provider='native')`：用适配器发布的 Nautilus `AccountState` 作标准投影。币种取账户 `base_currency`（多币种且无基础币种时报错，不猜）；`equity`=该币种 `total`，`cash`=`free`，`margin_init`/`margin_maint`=已报告保证金之和；不从持仓或报价推算。

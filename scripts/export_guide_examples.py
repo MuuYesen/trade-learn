@@ -24,7 +24,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = tuple(
-    (row["id"], row["title"], row["path"], row["extras"])
+    (row["id"], row["title"], row["path"], row["extras"], row["notes"])
     for row in json.loads((ROOT / "examples/live/examples.json").read_text(encoding="utf-8"))
 )  # the per-adapter entries live in the examples directory, not in this script
 
@@ -38,7 +38,7 @@ def build(root: Path = ROOT, release_state: str = "candidate") -> dict:
         if dep.startswith("tl-store==")
     )
     examples = []
-    for ident, title, path, extras in EXAMPLES:
+    for ident, title, path, extras, notes in EXAMPLES:
         text = (root / path).read_text(encoding="utf-8")
         compile(text, path, "exec")
         distribution = [
@@ -55,6 +55,7 @@ def build(root: Path = ROOT, release_state: str = "candidate") -> dict:
                 sha256=hashlib.sha256(text.encode()).hexdigest(),
                 install=["pip install " + " ".join(f'"{d}"' for d in distribution)],
                 verify="pip show trade-learn tl-store",
+                notes=notes,
                 text=text,
             )
         )
