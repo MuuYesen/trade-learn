@@ -14,6 +14,9 @@
 #### Added
 - 7.1 `cerebro.run(monitor={...})` 增加 `display_name`、`timezone`、`market`、`trading_calendar` 4 个登记声明键（语义同 `TradeLogStrategy` 的 `monitor_*` 类属性，运行前即校验）：按公开示例写的 `bt.Strategy` 现在也能被自动登记。
 
+#### Documentation
+- 7.7 用户文档按现状补全：`docs/guides/strategy-logs.md` 补 `TradeLogStrategy` 类属性表与两个环境变量（`LEAFQUANT_MONITOR_CONFIG`、`LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS`）；`docs/guides/live.md` 去掉 0.3.2 头部、“待实现”与各候选/未发行段落；接入指南字段说明改由 `examples/live/examples.json` 的 `notes` 经 `guide-manifest.json` 提供（Sentinel 不再写死）。
+
 #### Changed
 - 7.2 日志来源默认值取 Store 所用适配器描述符的 `source`（新增 `leafquant_monitor.adapters.find_by_account_id`，按 `account_id_template` 字面前缀匹配）：IBKR 账户 `IB-…` 现得到 `IBKR`，不再是 `IB`；没有描述符的账户必须在 `cerebro.run(monitor={'source': ...})` 里声明来源，不再由账户号文本猜测。
 
