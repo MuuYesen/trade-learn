@@ -7,6 +7,19 @@
 
 ## [Unreleased]
 
+#### Removed
+- 7.3 删除无人读取的登记声明 `run_start.daily_report_at`（类属性 `monitor_daily_report_at`，格式与解码校验一并删）。（`monitor_timing_*` 与 `run_start.timing_profile` 另由 tl-strategy-id 分支删除。）
+- 7.4 删除 `run_start.default_purpose`（类属性 `monitor_default_purpose`，格式、枚举与解码校验一并删）：框架按下单接口给每笔订单标用途（`order_intent.purpose`），不再需要登记兜底。
+
+#### Added
+- 7.1 `cerebro.run(monitor={...})` 增加 `display_name`、`timezone`、`market`、`trading_calendar` 4 个登记声明键（语义同 `TradeLogStrategy` 的 `monitor_*` 类属性，运行前即校验）：按公开示例写的 `bt.Strategy` 现在也能被自动登记。
+
+#### Documentation
+- 7.7 用户文档按现状补全：`docs/guides/strategy-logs.md` 补 `TradeLogStrategy` 类属性表与两个环境变量（`LEAFQUANT_MONITOR_CONFIG`、`LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS`）；`docs/guides/live.md` 去掉 0.3.2 头部、“待实现”与各候选/未发行段落；接入指南字段说明改由 `examples/live/examples.json` 的 `notes` 经 `guide-manifest.json` 提供（Sentinel 不再写死）。
+
+#### Changed
+- 7.2 日志来源默认值取 Store 所用适配器描述符的 `source`（新增 `leafquant_monitor.adapters.find_by_account_id`，按 `account_id_template` 字面前缀匹配）：IBKR 账户 `IB-…` 现得到 `IBKR`，不再是 `IB`；没有描述符的账户必须在 `cerebro.run(monitor={'source': ...})` 里声明来源，不再由账户号文本猜测。
+
 #### Changed
 - 未配置策略 ID 时默认取策略类名（删除常量 `TL-001`）；框架策略 ID 为 `<类名>-001`。同一机器同类名第二份未写 ID 的实例启动即报错“同类多实例请设置策略 ID”。显式配置优先；改类名等于新策略。
 - `cerebro.run(monitor={...})` 增加 `decision_interval_ns`、`expected_order_interval_seconds`（后者写入 `run_start` 顶层，也可用类属性 `monitor_expected_order_interval_seconds`）。`market` 本就不必填，保持。

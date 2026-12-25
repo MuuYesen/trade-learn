@@ -12,6 +12,7 @@ import json
 
 from .execution import create_execution_host  # validates optional dependency/version
 from .broker import NautilusBroker
+from leafquant_monitor.log.declared import RUN_KEYS as REGISTRY_KEYS
 
 
 class _Disconnected:
@@ -462,7 +463,7 @@ class NautilusStore:
             from leafquant_monitor.tradelearn import TradeLogConfig
             declared = getattr(self, '_monitor_declaration', None) or {}
             monitor = MonitorSettings(
-                source=declared.get('source') or self.account_id.split('-', 1)[0],
+                source=declared.get('source') or self._descriptor_source(),
                 strategy_id=(declared.get('strategy_id') or getattr(self, '_default_strategy_id', None)
                              or str(self.strategy_config.strategy_id)),
                 account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
@@ -537,9 +538,10 @@ class NautilusStore:
                 host.monitor_calendar = declared['calendar']
             if declared.get('benchmark'):
                 host.monitor_benchmark_instrument = declared['benchmark']
-            for key in ('decision_interval_ns', 'expected_order_interval_seconds'):
-                if declared.get(key) is not None:
-                    setattr(host, f'monitor_{key}', declared[key])
+            # Registry declarations written into run_start (same keys, same validation as the strategy class attributes).
+            for key in REGISTRY_KEYS:
+                if key in declared:
+                    setattr(host, 'monitor_' + key, declared[key])
         host._source_bar_types = {symbol:data.bar_type for symbol,data in bindings}
         # Static factory capability is assembly metadata, never Store event forwarding.
         factory = next(iter(self.exec_factories.values()))
@@ -564,6 +566,16 @@ class NautilusStore:
             context['environment'] = 'paper' if str(self.config.environment).lower() == 'sandbox' else 'live'
         return host
 
+    def _descriptor_source(self):
+        """The log ``source`` of this Store's account: the ``source`` of its adapter descriptor (never guessed from
+        the account id text). An account without a descriptor must declare ``source`` in ``run(monitor={...})``."""
+        from leafquant_monitor import adapters
+        try:
+            return adapters.find_by_account_id(self.account_id)['source']
+        except KeyError:
+            raise ValueError(f'no adapter descriptor for account {self.account_id}: declare its log source with '
+                             "cerebro.run(monitor={'source': ...})") from None
+
     @staticmethod
     def _announce_local_log(directory):
         """Once, when the log directory is first created: where the trading log is and how to read or disable it."""
@@ -579,11 +591,13 @@ class NautilusStore:
         run_kwargs = dict(run_kwargs)
         remote = run_kwargs.pop('monitor', None)
         if isinstance(remote, dict):
-            # Declarations ride beside the connection options: registered identity (as Sentinel registered it)
-            # and the session-close calendar/benchmark. Only the remaining keys are connection options.
-            names = ('source', 'strategy_id', 'account_id', 'calendar', 'benchmark',
-                     'decision_interval_ns', 'expected_order_interval_seconds')
+            # Declarations ride beside the connection options: registered identity (as Sentinel registered it),
+            # the session-close calendar/benchmark and the registry facts (display name, time zone, market, trading
+            # calendar type). Only the remaining keys are connection options.
+            names = ('source', 'strategy_id', 'account_id', 'calendar', 'benchmark', *REGISTRY_KEYS)
             self._monitor_declaration = {k: remote[k] for k in names if k in remote}
+            from leafquant_monitor.log.declared import check_registry_fields
+            check_registry_fields({k: v for k, v in self._monitor_declaration.items() if k in REGISTRY_KEYS})
             remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
         self._resolve_default_identity(engine)
