@@ -94,3 +94,113 @@ def test_matches_a_real_rc7_position():
         fill(d, tid, "SELL", (D(comm), "USD"))
         detail = position(d, kind, "LONG", pair(position_.realized_pnl))
         assert detail["realized"]["gross_realized_pnl"] == {"t2": "40.00", "t3": "30.00"}[tid]
+
+
+def test_missing_position_realized_pnl_or_currency_mismatch_is_unknown_not_crash():
+    d = FillDetailDeriver()
+    assert fill(d, "t1", "BUY", (D("1.25"), "USD")) is None
+    opened = position(d, "opened", "LONG", None)
+    assert opened["realized"] == dict(
+        status="not_applicable", position_effect="OPEN", fee_gross_paid="1.25", fee_gross_rebate="0"
+    )
+    assert fill(d, "t2", "SELL", (D("-0.25"), "USD")) is None
+    closed = position(d, "closed", "FLAT", None)
+    assert closed["realized"] == dict(
+        status="unknown", position_effect="CLOSE", fee_gross_paid="0", fee_gross_rebate="0.25"
+    )
+    d2 = FillDetailDeriver()
+    fill(d2, "t3", "BUY", None)
+    position(d2, "opened", "LONG", (D("0"), "USD"))
+    fill(d2, "t4", "SELL", (D("0.50"), "EUR"))
+    mismatch = position(d2, "closed", "FLAT", (D("10.00"), "EUR"))
+    assert mismatch["realized"] == dict(
+        status="unknown", position_effect="CLOSE", fee_gross_paid="0.50", fee_gross_rebate="0"
+    )
+
+
+def test_trade_log_strategy_emits_commission_and_fill_detail_without_swap_on_standard_nautilus_events(tmp_path):
+    import json
+
+    nautilus = pytest.importorskip("nautilus_trader.model")
+    from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
+    from nautilus_trader.execution import FixedFeeModel
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+    from nautilus_trader.trading import StrategyConfig
+
+    from leafquant_monitor.log import Decoder
+    from leafquant_monitor.logger import MonitorSettings
+    from leafquant_monitor.strategy import TradeLogStrategy
+    from tests.log_recorder import Recorder
+    from tests.windows_private_directory import make_private_test_directory
+
+    make_private_test_directory(tmp_path)
+    instrument = TestInstrumentProvider.btcusdt_binance()
+    currency = instrument.quote_currency
+    bars = nautilus.BarType.from_str(f"{instrument.id}-1-MINUTE-LAST-EXTERNAL")
+    engine = BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
+    engine.add_venue(
+        instrument.id.venue, nautilus.OmsType.HEDGING, nautilus.AccountType.MARGIN,
+        [nautilus.Money(100_000, currency)], fee_model=FixedFeeModel(nautilus.Money(1.5, currency)),
+    )
+    engine.add_instrument(instrument)
+    base_ts = 1_792_886_400_000_000_000
+    engine.add_data([
+        nautilus.Bar(
+            bars, instrument.make_price(px), instrument.make_price(px), instrument.make_price(px),
+            instrument.make_price(px), instrument.make_qty(10), base_ts + i * 60_000_000_000,
+            base_ts + i * 60_000_000_000,
+        )
+        for i, px in enumerate((10000, 10200, 10200))
+    ])
+
+    class RoundTripStrategy(TradeLogStrategy):
+        def on_strategy_start(self):
+            self.subscribe_bars(bars)
+            self._step = 0
+
+        def on_strategy_bar(self, bar):
+            self._step += 1
+            if self._step == 1:
+                self.submit_order(self.order_factory.market(
+                    instrument.id, nautilus.OrderSide.BUY, instrument.make_qty(0.1),
+                ))
+            elif self._step == 2:
+                self.submit_order(self.order_factory.market(
+                    instrument.id, nautilus.OrderSide.SELL, instrument.make_qty(0.1), reduce_only=True,
+                ))
+
+    recorder = Recorder()
+    strategy = RoundTripStrategy(
+        StrategyConfig(strategy_id=nautilus.StrategyId("S-1")),
+        monitor=MonitorSettings(
+            "BINANCE", "ic-mt5-test", "53177800", str(tmp_path),
+            framework_strategy_id="S-1", framework_account_id="BINANCE-001",
+        ),
+        recorder=recorder,
+    )
+    try:
+        engine.add_strategy(strategy)
+        engine.run()
+    finally:
+        engine.dispose()
+
+    decoder = Decoder()
+    assert all("schema_version" not in row and "version" not in row for row in recorder.records)
+    records = [decoder.feed(json.dumps(row)) for row in recorder.records]
+    fills = [r for r in records if r.kind == "order_filled"]
+    details = [r for r in records if r.kind == "fill_detail"]
+    assert len(fills) == 2 and len(details) == 2
+    assert [f.payload["commission"] for f in fills] == ["1.50000000 USDT", "1.50000000 USDT"]
+    by_trade = {d.payload["trade_id"]: d.payload["realized"] for d in details}
+    opened = by_trade[fills[0].payload["trade_id"]]
+    closed = by_trade[fills[1].payload["trade_id"]]
+    assert opened == {
+        "status": "not_applicable", "position_effect": "OPEN",
+        "fee_gross_paid": "1.50000000", "fee_gross_rebate": "0",
+    }
+    assert closed["status"] == "complete" and closed["position_effect"] == "CLOSE"
+    assert D(closed["fee_gross_paid"]) == D("1.5") and D(closed["fee_gross_rebate"]) == D("0")
+    assert D(closed["gross_realized_pnl"]) == D("20") and D(closed["amount"]) == D("18.5")
+    assert closed["ccy"] == "USDT"
+    # Known gap: Nautilus v2.0.0rc7 standard events have no swap field.
+    assert "swap" not in opened and "swap" not in closed
