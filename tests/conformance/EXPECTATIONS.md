@@ -15,6 +15,7 @@
 ## TL + tl-store MT5（Demo；负责人 fcad1522）
 - `--source MT5 --account-id <登录号> --require-fill-detail`。
 - 每笔成交都有 `fill_detail`（`realized.status`：开仓 `not_applicable`，平仓 `complete` 且有 `amount`/`ccy`/`gross_realized_pnl`），按 `trade_id` 与 `order_filled` 对得上；`fee_gross_paid−fee_gross_rebate` 与 `order_filled.commission` 同一笔费用的两种口径，不相加。
+- 已知缺口（Nautilus `v2.0.0rc7` 标准路径）：`OrderFilled`、`PositionOpened/Changed/Closed`、`AccountState`、`FillReport`、`PositionStatusReport` 均无 `swap` 或独立券商 `deal.profit` 字段（`tl-store` MT5 适配器仅将 `-(deal.commission + deal.fee)` 写入 `OrderFilled.commission` / `FillReport.commission`），故标准路径 `fill_detail.realized` 不含 `swap`（不补 0）。
 - 没有 `mt5_deal`、`mt5_deal_coverage`、`account_flow_coverage`、`fill_fact`、`clock_calibration`、`order_event` 记录。
 - 首个应答是 Nautilus `OrderAccepted`（其 `mono` 是应答接收时钟）；失败下单是 `OrderRejected`/`OrderDenied`，各带 `reason`。
 - 账户快照的 `ext.account` 有 `equity`/`available_margin`/`margin_used`，`ext.gross_exposure.method=open_price`；`ext.positions` 每个持仓有 `market_value`、`valuation`、`avg_price`。
