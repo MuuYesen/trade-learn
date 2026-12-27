@@ -284,7 +284,10 @@ def test_broker_commission_parameters_and_percent_normalization_are_executed():
     engine=Cerebro(stdstats=False)
     actual=inspect.signature(type(engine.broker).setcommission)
     expected=inspect.signature(official.brokers.BackBroker.setcommission)
-    assert [(p.name,p.default) for p in actual.parameters.values()]==[(p.name,p.default) for p in expected.parameters.values()]
+    names=[(p.name,p.default) for p in actual.parameters.values()]
+    official_names=[(p.name,p.default) for p in expected.parameters.values()]
+    assert names[:len(official_names)]==official_names
+    assert [n for n,_ in names[len(official_names):]]==['margin_init','margin_maint','swap_long','swap_short']
     engine.broker.setcash(10000)
     engine.broker.setcommission(commission=.1,percabs=False)
     info=engine.broker.getcommissioninfo(None)
@@ -299,7 +302,7 @@ def test_broker_commission_parameters_and_percent_normalization_are_executed():
     assert s.stats.summary['final_value']==pytest.approx(9999.8)
 
 
-@pytest.mark.parametrize('options',[{'margin':10},{'mult':5},{'commtype':1},{'leverage':2},{'interest':.05},{'name':'A'}])
+@pytest.mark.parametrize('options',[{'mult':5},{'leverage':2},{'name':'A'}])
 def test_unqualified_broker_economics_reject_before_mutation(options):
     from tradelearn.engine import Cerebro
     broker=Cerebro().broker;initial=broker.getcommissioninfo(None)

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from tradelearn.backtest.models import Order, Position
+from tradelearn.backtest.order_observation import submission_observation
 from tradelearn.backtest.order_purpose import (
     cancellation_details,
     retain_order_intent,
@@ -11,6 +12,7 @@ from tradelearn.backtest.order_purpose import (
     target_order,
     target_order_scope,
 )
+from tradelearn.backtest.sizer import RiskSizer
 from tradelearn.backtest.targets import TargetWeightSnapshot, build_target_weight_intents
 from tradelearn.core.strategy_events import (
     add_observer,
@@ -255,6 +257,12 @@ class Strategy:
             return 1.0
         return sizer.getsizing(data, isbuy)
 
+    def _order_sizing(self, data, isbuy, exectype, price, pricelimit):
+        sizer = self._sizers.get(data, self._sizer)
+        if isinstance(sizer, RiskSizer):
+            return sizer._size_order(data, isbuy, exectype, price, pricelimit)
+        return self.getsizing(data, isbuy=isbuy)
+
     def _submit_order(
         self,
         side: int,
@@ -281,7 +289,9 @@ class Strategy:
             raise RuntimeError("strategy has no broker bound")
         isbuy = side == Order.Buy
         if size is None:
-            size = self.getsizing(data, isbuy=isbuy)
+            size = self._order_sizing(data, isbuy, exectype, price, kwargs.get("pricelimit"))
+            if size == 0 and isinstance(self._sizers.get(data, self._sizer), RiskSizer):
+                return None
         import math
         if isinstance(size, bool) or not math.isfinite(float(size)) or float(size) <= 0:
             raise ValueError("size must be a positive finite order quantity")
@@ -294,7 +304,8 @@ class Strategy:
         )
         emit_domain(self, "intent.submit_order", "before", details, observed_clock=entry_clock)
         try:
-            order = self.broker._submit(self, data, side, actual_size, price, exectype, **kwargs)
+            with submission_observation(self, intent):
+                order = self.broker._submit(self, data, side, actual_size, price, exectype, **kwargs)
             retain_order_intent(order, intent)
             emit_domain(self, "intent.submit_order", "after", dict(details, order=order, entry_clock=entry_clock))
             return order
@@ -539,44 +550,10 @@ class Strategy:
         Returns a list of exactly 3 orders ``[main, stop, limit]``; suppressed
         entries are ``None``.
         """
-        data = self._resolve_data(data)
-        # 边被抑制时不能把 None 当作 exectype 传下去，否则会被 broker 兜底成 Market 单。
-        main = self._buy_data(
-            data=data,
-            size=size,
-            price=price,
-            pricelimit=pricelimit,
-            exectype=exectype,
-            transmit=limitexec is None and stopexec is None,
-            **kwargs,
-            **dict(oargs or {}),
+        return self._submit_bracket(
+            True, data, size, price, stopprice, limitprice, pricelimit,
+            exectype, stopexec, limitexec, oargs, stopargs, limitargs, kwargs,
         )
-
-        stop = None
-        if stopexec is not None:
-            stop = self._sell_data(
-                data=data,
-                size=size,
-                price=stopprice,
-                exectype=stopexec,
-                parent=main,
-                transmit=limitexec is None,
-                **dict(stopargs or {}),
-            )
-
-        limit = None
-        if limitexec is not None:
-            limit = self._sell_data(
-                data=data,
-                size=size,
-                price=limitprice,
-                exectype=limitexec,
-                parent=main,
-                oco=stop,
-                transmit=True,
-                **dict(limitargs or {}),
-            )
-        return [main, stop, limit]
 
     def sell_bracket(
         self,
@@ -605,42 +582,55 @@ class Strategy:
         Suppress sides by passing ``None`` (``stopexec=None`` / ``limitexec=None``).
         Returns ``[main, stop, limit]`` with ``None`` for suppressed entries.
         """
-        data = self._resolve_data(data)
-        main = self._sell_data(
-            data=data,
-            size=size,
-            price=price,
-            pricelimit=pricelimit,
-            exectype=exectype,
-            transmit=limitexec is None and stopexec is None,
-            **kwargs,
-            **dict(oargs or {}),
+        return self._submit_bracket(
+            False, data, size, price, stopprice, limitprice, pricelimit,
+            exectype, stopexec, limitexec, oargs, stopargs, limitargs, kwargs,
         )
 
-        stop = None
-        if stopexec is not None:
-            stop = self._buy_data(
-                data=data,
-                size=size,
-                price=stopprice,
-                exectype=stopexec,
-                parent=main,
-                transmit=limitexec is None,
-                **dict(stopargs or {}),
+    def _submit_bracket(
+        self, isbuy, data, size, price, stopprice, limitprice, pricelimit,
+        exectype, stopexec, limitexec, oargs, stopargs, limitargs, controls,
+    ):
+        assert_observer_allows_mutation()
+        main_args = dict(data=data, size=size, price=price, exectype=exectype)
+        if pricelimit is not None:
+            main_args["pricelimit"] = pricelimit
+        main_args.update(controls)
+        main_args.update(oargs or {})
+        main_args["data"] = data = self._resolve_data(main_args["data"])
+        main_args["transmit"] = limitexec is None and stopexec is None
+        stop_args = {**dict(data=data, price=stopprice, exectype=stopexec), **(stopargs or {})}
+        limit_args = {**dict(data=data, price=limitprice, exectype=limitexec), **(limitargs or {})}
+        sizer = self._sizers.get(data, self._sizer)
+        if main_args["size"] is None and isinstance(sizer, RiskSizer):
+            if (stopexec is None or stop_args["exectype"] != Order.Stop
+                    or self._resolve_data(stop_args["data"]) is not data
+                    or (limitexec is not None and self._resolve_data(limit_args["data"]) is not data)):
+                raise ValueError("RiskSizer requires a bracket Stop on the entry instrument")
+            if "plimit" in main_args and "pricelimit" in main_args:
+                raise ValueError("plimit and pricelimit conflict")
+            main_args["size"] = sizer._size_order(
+                data, isbuy, main_args["exectype"], main_args["price"],
+                main_args.get("plimit", main_args.get("pricelimit")),
+                protection=stop_args["price"],
             )
+            if not main_args["size"]:
+                return [None, None, None]
 
-        limit = None
+        entry, exit_order = (
+            (self._buy_data, self._sell_data) if isbuy else (self._sell_data, self._buy_data)
+        )
+        main = entry(**main_args)
+        if main is None:
+            return [None, None, None]
+
+        stop = limit = None
+        if stopexec is not None:
+            stop_args.update(size=abs(main.size), parent=main, transmit=limitexec is None)
+            stop = exit_order(**stop_args)
         if limitexec is not None:
-            limit = self._buy_data(
-                data=data,
-                size=size,
-                price=limitprice,
-                exectype=limitexec,
-                parent=main,
-                oco=stop,
-                transmit=True,
-                **dict(limitargs or {}),
-            )
+            limit_args.update(size=abs(main.size), parent=main, oco=stop, transmit=True)
+            limit = exit_order(**limit_args)
         return [main, stop, limit]
 
     @observer_mutation_guard

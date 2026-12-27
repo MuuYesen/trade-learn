@@ -93,6 +93,7 @@ def test_actual_na_cash_position_subset_matches_fixed_bt_snapshot_views(tmp_path
             if len(self)==1:self.buy(size=2.)
     value=store(tmp_path,account_provider=provider);engine=bt.Cerebro(stdstats=False);engine.setbroker(value.getbroker());engine.adddata(value.getdata(typ));engine.addstrategy(Business)
     class Node:
+        def add_exec_algorithm(self,algorithm):native.add_exec_algorithm(algorithm)
         def add_strategy(self,actor):self.actor=actor;native.add_strategy(actor)
         def handle(self):return N(stop=lambda:None)
         async def run_async(self):

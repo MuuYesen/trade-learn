@@ -42,7 +42,7 @@
 
 **触发**：「跑一次回测」「这个数字对吗」「为什么没成交」。
 
-- **运行入口**：`tradelearn.lite.Backtest(data, Strategy, cash=..., commission=...)` 的 `run()`；需要 Engine 的订单规则时用 `tradelearn.engine.Cerebro(periods=...)`，并通过 `cerebro.broker.setcommission(commission=...)` 设置百分比费用。结果取 `stats.fills`、`stats.orders`、`stats.positions`、`stats.equity`、`stats.returns`、`stats.metric_metadata`。
+- **运行入口**：`tradelearn.lite.Backtest(data, Strategy, cash=..., commission=...)` 的 `run()`；需要 Engine 的订单规则时用 `tradelearn.engine.Cerebro(periods=...)`，并通过 `cerebro.broker.setcommission(commission=...)` 设置百分比费用；需要账户风控回测约束时可在运行前调用 `cerebro.broker.setrisk(...)`（`max_position`、`max_weight`、`max_gross_exposure`、`max_daily_loss`、`max_orders_per_day`、`quote_max_age_ms`、`max_spread_ticks`、`max_order_rate`、`max_notional_per_order`），也可在 `.tradelearn/config.yaml` 的 `risk:` 段设默认值，缺双边报价时报价年龄或点差规则会拒单。结果取 `stats.fills`、`stats.orders`、`stats.positions`、`stats.equity`、`stats.returns`、`stats.metric_metadata`。
 - **本地数据**：用 `tradelearn.data.open_dataset(用户给的文件)` 读取 CSV/Parquet，调用 `read(symbols=..., start=..., end=...)` 获取显式时区的 UTC 行情，使用同一查询的 `profile(...)` 检查行数、时间边界和质量。单标的策略需从面板显式选择标的。已有缓存用 `BarsCache.read` 读已知快照，记录文件、查询、时区、行情指纹和实际输入指纹。字段映射或时区需要转换时按 [行情审计](data-audit.md) 处理，再进入回测。
 - **信号与订单**：先从所装版本的 `tradelearn.indicators` 及其 `capabilities.json` 查 `talib`、`tdx`、`tv` 的可用实现。Lite 用 `Strategy.window`，Engine 可用 `tradelearn.backtest.history.window` 取历史窗口。按指标需要设置 `addminperiod`，记录预热长度、第一笔有效信号与下单时点。成交异常时沿信号 → `orders`（状态、时间、数量）→ `fills` → `positions` 核对。
 - **最少证据**：

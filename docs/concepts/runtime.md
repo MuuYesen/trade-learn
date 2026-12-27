@@ -69,6 +69,8 @@ runtime.stop()
 
 `strategy_cls`与已构造`strategy=`互斥；传类时构造即获得feeds。`strategy_args/parameters`显式传参，策略从runtime_context读取symbol/event/ts_event_ns/sequence。Engine和Lite都可绑定同一增量Runtime；Lite的订单便利语法仍受实际broker/venue能力限制，不承诺任意策略类原样互换。
 
+绑定到 Runtime 的 broker 必须实现 `_validate_risk_startup(owner)`。Runtime 在策略 `start` 前调用该方法，由 broker 校验本次配置和所需接口。只观察行情和指标的 Runtime 可不绑定 broker。
+
 ### 事件、时钟与可见数据
 
 - 同一owner线程顺序调用`start/step_market/step_broker/stop`；start/stop幂等，stop后禁止步进，策略或指标异常后禁止继续运行。没有内部轮询或异步loop。

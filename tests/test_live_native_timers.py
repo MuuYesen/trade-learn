@@ -36,6 +36,7 @@ def test_actual_na_bar_timer_retains_previous_indicator_phase_without_new_clock_
     engine.setbroker(value.getbroker());engine.adddata(as_feed(value.getdata(bars)));engine.addstrategy(Business)
     engine.add_timer(time(9),repeat=timedelta(minutes=5),strats=True,marker=42)
     class ReplayNode:
+        def add_exec_algorithm(self,algorithm):native.add_exec_algorithm(algorithm)
         def add_strategy(self,actor):self.actor=actor;native.add_strategy(actor)
         def handle(self):return SimpleNamespace(stop=lambda:None)
         async def run_async(self):native.run()

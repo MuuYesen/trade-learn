@@ -247,3 +247,67 @@ trade-learn 不公开 `tradelearn.live` 包。具体券商适配器由独立扩�
 [NautilusTrader](https://github.com/nautechsystems/nautilus_trader) 是公开的外部交易引擎。选择它作为执行宿主时，集成层必须安装并导入 `nautilus_trader` 及所需适配器；业务策略可以继续使用 TL API。公共 TL 本身不强制依赖 Nautilus。
 
 桥接随同一发行包提供；安装 `trade-learn[nautilus]` 才装配固定官方框架，基础包不导入 Nautilus，未装依赖或 Python 版本不支持时，实际桥接入口明确拒绝。本地自研适配器不随公共包交付，须独立核对其目标上游版本。接入方应声明并验证支持的版本、平台、订单能力、恢复语义和报告顺序。
+
+## 账户本地风控
+
+在运行前用同一个 broker 配置账户风控。推荐一账户一策略。同一账户下多个策略交易同一品种不受支持，TradeLearn 不做跨策略协调。
+
+```python
+cerebro.broker.setrisk(
+    max_position=2,
+    max_weight=0.20,
+    max_gross_exposure=1.5,
+    max_daily_loss=100,
+    max_drawdown=0.10,
+    max_orders_per_day=20,
+    quote_max_age_ms=250,
+    max_spread_ticks=30,
+    max_order_rate="5/s",
+    max_notional_per_order=5000,
+)
+```
+
+各项可单独配置。项目的 `.tradelearn/config.yaml` 中，`risk:` 下用相同字段设默认值。代码给出的字段优先，显式 `None` 清除同名默认值。未配置的字段不增加 TradeLearn 限制。
+
+| 字段 | 口径 |
+| --- | --- |
+| `max_position` | 一个统一数值，按每个品种的交易数量单位限制绝对持仓及未成交订单可能带来的敞口 |
+| `max_weight` | 单个品种的持仓市值／账户权益，`0.20` 代表 20% |
+| `max_gross_exposure` | 各品种绝对市值之和／账户权益，`1.5` 代表 150% |
+| `max_daily_loss` | 账户币种金额。以东京当日首个合格权益观测为基准。触线后仅放行可确认的减仓，次日东京零点后的首次观测恢复交易资格 |
+| `max_drawdown` | 总回撤比例（`(0, 1)`，如 `0.10` 代表 10%）。以与 `max_daily_loss` 相同的权益观测计算自历史高点起的回撤，缺少合格权益时非减仓单拒绝。回测从当次运行起始记录高点；实盘跨重启持久化保存高点与熔断状态。触线后仅放行可确认的减仓，**不会自动解除**，需修改配置并重启或显式调用 `broker.reset_drawdown()`（写 `lifecycle` 并把高点重置为当前权益）。回测出入金按金额同步调整高点；实盘 Nautilus 不提供外部出入金事件，出入金后须由用户人工调用 `broker.reset_drawdown()` 重置高点 |
+| `max_orders_per_day` | 东京自然日内已通过 TradeLearn 风控的下单笔数 |
+| `quote_max_age_ms`、`max_spread_ticks` | 已可见双边报价的最大年龄（毫秒）及最大点差（跳）。缺少所需报价资料时拒单 |
+| `max_order_rate`、`max_notional_per_order` | 原生提交速率和单笔名义金额。TradeLearn 把速率转换为 Nautilus 参数，金额按交易品种展开，单位是品种报价币种 |
+
+风控在运行本机执行并写交易日志。启用风控时，保持本地日志开启，远端发送可以独立关闭。若回测只有 OHLCV，按报价年龄或点差设限会因缺少双边价格或精度而拒单。需验证原生执行细节时使用官方 Nautilus 离线回放。
+
+启用实盘日志时，启动校验要求执行网关实现风控读取、准入及拒单清理接口，并要求策略已绑定 `monitor_logger`。配置 `setrisk` 时必须启用本地日志，缺少所需接口会在策略启动时列出。
+
+## 执行算法：TWAP
+
+按时间等分拆单，沿用 Backtrader 的下单写法，参数名与 Nautilus 原生 TWAP 一致。
+
+```python
+cerebro.broker.setexecution("twap", horizon_secs=300, interval_secs=30)   # 默认，作用于独立 Market 单
+self.buy(size=100)                                                         # 继承默认
+self.buy(size=100, execution="twap", horizon_secs=120)                     # 显式 TWAP，未给的参数取默认
+self.buy(size=100, execution="twap", horizon_secs=120, interval_secs=20)
+self.buy(size=100, execution=None)                                         # 此笔不拆
+cerebro.broker.setexecution(None)                                          # 清除默认
+```
+
+规则取自 Nautilus 2.0.0rc7 原生 `TwapAlgorithm`：
+
+- 片数 `n = floor(horizon_secs / interval_secs)`，每片 `总量 / n` 按品种数量小数位向零取整，余量作为额外一片放在 `n × interval_secs` 时刻，首片立即释放，最后一片是父单本体。
+- 每片经 Nautilus 风控；子单被拒绝、撤销或过期时，若父单尚未交出，其未成交量回补到父单。
+- 撤销父单只停止尚未释放的片，已经发出的子单各自成交或终止。
+- 每片数量小于最小数量或数量增量时整笔直接提交，不拆。
+
+只支持独立 Market 单。限价、止损、括号、OCO 和延迟发送的订单传 `execution="twap"` 会报错；Broker 默认只作用于独立 Market 单，其它订单类型不受影响。参数缺失、`horizon_secs < interval_secs`、非有限或非正数、与原生 `exec_algorithm_id` 同时给出，下单前报错，不会静默忽略。
+
+实盘由 `NautilusStore` 在启动 Node 时向官方节点注册 Python 版 `TWAP` 算法（`tradelearn_runtime.exec_algorithms`）。拆单计划只有一份实现（`tradelearn.core.execution_algo.plan_twap`），回测和实盘共用。下单时若算法尚未进入运行状态，TradeLearn 在送出前报错，因为 Nautilus 对尚未运行的算法会静默丢弃指令。同一个父单只在 `TradeLearn` 日志里记一次策略信号与风控检查，每个子单发送前写一条 `order_intent`，其 `details` 带父单 ID、序号和计划偏移，并继承父单的 `trace_id`。`setrisk` 的仓位、敞口和每日笔数按父单检查一次；`max_order_rate`、`max_notional_per_order` 由 Nautilus 对每个实际发出的子单检查。
+
+回测：同一份计划（`plan_twap`）在 `RustBroker` 里变成一组内部 Market 切片，策略只看到一个父单。首片按普通 Market 规则在下一根 bar 成交；之后每片的到点时刻是父单创建时刻加 `序号 × interval_secs`，**到点那根 bar 不可成交，严格晚于到点的下一根 bar 才可成交**（`trade_on_close` 下改为到点当根或其后第一根 bar 的收盘）。到点值按数据所处的时钟域换算：BT 日期用同一个 `bt_date_upper_tick` 换算（回放/重采样的投递视图用 IEEE 序数），无 BT 日期的订单直接用数据时钟单位（秒或纳秒）。切片成交累加到父单：父单在累计成交达到目标量前保持 `Partial`，全部成交后只有一次 `Completed`。撤销父单会撤掉尚未成交的切片，已成交部分保留。某个中间切片被终止（如保证金拒绝）时，若最后一片尚未被释放，未成交量并入最后一片（与原生一致）；最后一片已释放则不回补，父单以该终止原因结束并保留已成交部分。
+
+回测拆单需要数据帧 `attrs["instrument_metadata"]` 里的 `size_precision` 和 `size_increment`（可选 `min_quantity`），缺少时直接报错，不猜默认值。`horizon_secs` 短于数据的 K 线周期时退化为整单成交，父单 `order.info["execution_note"]` 写明「时长短于 K 线周期，未体现拆单」。

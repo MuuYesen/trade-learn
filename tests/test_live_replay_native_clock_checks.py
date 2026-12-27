@@ -85,6 +85,7 @@ def test_actual_na_admitted_late_replay_does_not_rewrite_source_clock(tmp_path,m
     engine.replaydata(raw,timeframe=bt.TimeFrame.Minutes,compression=7,adjbartime=True,takelate=takelate,name='sample')
     engine.addstrategy(strategy(bt,actual,actual_order))
     class Node:
+        def add_exec_algorithm(self,algorithm):native.add_exec_algorithm(algorithm)
         def add_strategy(self,actor):self.actor=actor;native.add_strategy(actor)
         def handle(self):return NS(stop=lambda:None)
         async def run_async(self):

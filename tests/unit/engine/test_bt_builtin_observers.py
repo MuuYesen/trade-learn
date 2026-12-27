@@ -98,7 +98,7 @@ def test_builtin_observer_stream_projection_is_bounded_and_uses_supplied_account
     from types import SimpleNamespace as N
     from tradelearn.backtest.event_runtime import StrategyRuntime
     from tradelearn_runtime.components import LiveComponents
-    account=N(fundmode=True,fundvalue=250.,fundshares=40.,getcash=lambda:10000.,getvalue=lambda:account.fundvalue*40)
+    account=N(_validate_risk_startup=lambda owner: None, fundmode=True,fundvalue=250.,fundshares=40.,getcash=lambda:10000.,getvalue=lambda:account.fundvalue*40)
     class Business(tl.Strategy):pass
     engine=tl.Cerebro(stdstats=False,runonce=False)
     for name in ('Value','Broker','BuySell','Trades','DrawDown','TimeReturn'):

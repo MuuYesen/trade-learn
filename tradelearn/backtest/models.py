@@ -334,6 +334,7 @@ class Order:
     def __post_init__(self):
         quantity = abs(float(self.size))
         self.size = quantity if self.ordtype == self.Buy else -quantity
+        self._tl_decision = None
 
     Status = ("Created", "Submitted", "Accepted", "Partial", "Completed",
               "Canceled", "Expired", "Margin", "Rejected")

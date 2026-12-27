@@ -80,6 +80,7 @@ def test_native_clock_closes_observed_replay_without_new_bar(tmp_path,monkeypatc
     (engine.replaydata if kind=='replay' else engine.resampledata)(raw,timeframe=bt.TimeFrame.Minutes,compression=7,name='sample',**options)
     engine.addstrategy(business(bt,actual))
     class Node:
+        def add_exec_algorithm(self,algorithm):native.add_exec_algorithm(algorithm)
         def add_strategy(self,actor):self.actor=actor;native.add_strategy(actor)
         def handle(self):return NS(stop=lambda:None)
         async def run_async(self):

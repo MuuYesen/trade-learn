@@ -217,6 +217,15 @@ def _load_rust_backtest_engine() -> Any:
 def run_backtest(cerebro: Any) -> list[Any]:
     """Unified backtest engine that runs any strategy inheriting from core.Strategy."""
     runtime_config = BacktestRuntimeConfig.from_owner(cerebro)
+    from pathlib import Path
+    from .broker import RustBroker
+
+    broker = cerebro.broker
+    if isinstance(broker, RustBroker):
+        broker._load_risk_limits(Path.cwd())
+        broker._risk_submit_times.clear()
+        broker._order_risk_state = None
+        broker._signal_log_disabled = getattr(cerebro, '_signal_log_disabled', False)
     cerebro.runtime_config = runtime_config
     strategy_cls, args, kwargs = cerebro.strats[0]
     bind_strategy_context = getattr(cerebro, "_bind_strategy_context", None)
@@ -228,11 +237,23 @@ def run_backtest(cerebro: Any) -> list[Any]:
     runtime._bt_event_indicators = runtime._bt_line_views and not bool(
         getattr(getattr(cerebro, "p", None), "runonce", True)
     )
+    if isinstance(broker, RustBroker):
+        broker._risk_started = True
+        broker._execution_started = True
     try:
         return _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_context)
     except BaseException as error:
         runtime.cleanup(error)
         raise
+    finally:
+        if isinstance(broker, RustBroker):
+            broker._risk_started = False
+            broker._execution_started = False
+            broker.owner = None
+            logger = broker._backtest_signal_log
+            broker._backtest_signal_log = None
+            if logger is not None:
+                logger.close()
 
 
 def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_context):
@@ -246,6 +267,8 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
     if cerebro.datas:
         strategy.data = cerebro.datas[0]
     strategy.broker = cerebro.broker
+    if callable(getattr(cerebro.broker, "bind", None)):
+        cerebro.broker.bind(strategy)
 
     # ... (Rust Engine Initialization omitted for brevity but preserved in real file) ...
     # ---------------------------------------------------------
@@ -415,6 +438,15 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
     end_terminal_order_suppression = (
         getattr(broker, "end_terminal_order_suppression", None) if broker else None
     )
+    has_daily_loss = isinstance(broker, RustBroker) and broker._risk_limits.observes_equity
+
+    def observe_risk_day(i):
+        if has_daily_loss:
+            timeline = runtime._clock._deliveries if runtime._clock.has_delivery_views else runtime._clock.timestamps
+            raw = timeline[i]
+            stamp = int(raw) if runtime._clock.unit == 'ns' else broker._stamp_to_ns(raw)
+            broker._observe_simulated_risk_day(strategy, stamp)
+
     strategy_next = lambda name: runtime.invoke_business(name)
 
     use_rust_bar_loop = (
@@ -491,6 +523,7 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
             if notify_cashvalue is not None:
                 notify_cashvalue(broker_getcash(), broker_getvalue())
 
+        observe_risk_day(i)
         # Strategy Next
         ready, _ = runtime.step_bound(i, run_strategy_next_python)
         if not ready and has_observer_nexts and getattr(runtime, "_bt_line_views", False):
@@ -519,6 +552,7 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
                 broker_process_fills(strategy, i)
                 if notify_cashvalue is not None:
                     notify_cashvalue(broker_getcash(), broker_getvalue())
+                observe_risk_day(i)
                 ready, orders = runtime.step_bound(i, dispatch)
                 raise_if_runstopped()
                 if not ready and has_observer_nexts and getattr(runtime, "_bt_line_views", False):

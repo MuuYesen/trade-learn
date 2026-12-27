@@ -54,6 +54,7 @@ def test_actual_native_source_uses_completed_live_resample_without_source_eof(tm
     target=(engine.replaydata if replay else engine.resampledata)(source,timeframe=bt.TimeFrame.Minutes if unit=='minutes' else bt.TimeFrame.Seconds,compression=compression)
     engine.addstrategy(Business)
     class ReplayNode:
+        def add_exec_algorithm(self,algorithm):native.add_exec_algorithm(algorithm)
         def add_strategy(self,actor):self.actor=actor;native.add_strategy(actor)
         def handle(self):return NS(stop=lambda:None)
         async def run_async(self):
