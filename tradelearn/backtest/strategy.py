@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from tradelearn.backtest.models import Order, Position
+from tradelearn.backtest.order_observation import submission_observation
 from tradelearn.backtest.order_purpose import (
     cancellation_details,
     retain_order_intent,
@@ -294,7 +295,8 @@ class Strategy:
         )
         emit_domain(self, "intent.submit_order", "before", details, observed_clock=entry_clock)
         try:
-            order = self.broker._submit(self, data, side, actual_size, price, exectype, **kwargs)
+            with submission_observation(self, intent):
+                order = self.broker._submit(self, data, side, actual_size, price, exectype, **kwargs)
             retain_order_intent(order, intent)
             emit_domain(self, "intent.submit_order", "after", dict(details, order=order, entry_clock=entry_clock))
             return order

@@ -129,3 +129,9 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 | `completed` / `aborted` | 终态 | **必须**带 `outcome_id` 与 `status`（`succeeded`/`partial`/`failed`）；`aborted` 的原因写 `reason` |
 
 `aborted` 就是失败终态（不写 `status=succeeded`）。终态之后同一 `batch_id` 不再写阶段，一致性检查会标出。读方映射：`started`→调仓开始，`selling`→`sell`、`buying`→`buy` 阶段，`completed`/`aborted`→终态（`outcome_id`、`status`）。
+
+### 自动信号与逐单风控
+
+TradeLearn 对实际送出的订单自动写 `signal`，包括方向、标的、目标持仓和已知的双边报价中间价。目标方法达到现有目标时不发单，也不产生信号。原文用 `trace_id` 和订单 ID 关联随后的下单意图与执行事实，同一计算回调可以产生多个信号。
+
+每笔有效订单请求有一条本地 `risk_check`。通过时记录所检查各项的实际值和阈值；拦截时记录规则、实际值和阈值，并停在风控检查，无下单意图。Nautilus 原生拒单显示「订单拒绝(本地)」和原生原因。日内亏损触线及恢复写 `lifecycle`。控制台信号与风控行省略关联 ID，原文保留以供核对。

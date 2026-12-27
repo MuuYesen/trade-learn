@@ -49,6 +49,17 @@ class IntentJournal:
             with db:yield db
         finally:db.close()
 
+    def read_risk_state(self):
+        with self._mutex, self._connection() as db:
+            row = db.execute("SELECT value FROM metadata WHERE key='account_risk'").fetchone()
+            return json.loads(row[0]) if row is not None else None
+
+    def write_risk_state(self, state):
+        with self._mutex, self._connection() as db:
+            if self._closed:
+                raise RuntimeError('intent journal closed')
+            db.execute("INSERT OR REPLACE INTO metadata VALUES('account_risk',?)", (json.dumps(state),))
+
     def prepare(self,oid,payload):
         with self._mutex,self._connection() as db:
             if self._closed:raise RuntimeError('intent journal closed')

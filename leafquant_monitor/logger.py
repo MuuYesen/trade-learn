@@ -176,7 +176,10 @@ class TradeLogger:
         self._last_snapshot = None   # (fingerprint, observed_ns) of the last written account_snapshot
         self._budget_checks = 0
         self._budget_warned = False
-        self._pending_tl_entry = None  # TradeLearn decision entry of the order being submitted (set by TL observer)
+        self._pending_tl_entry = None  # Set synchronously by the TL observer.
+        self._tl_orders = {}
+        self._tl_order_calcs = {}
+        self._staged_tl_references = {}
         self._instruments = {}
         self._console = None if console is False else ConsoleLogEmitter(stream=None if console is True else console)
         self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted,
@@ -468,6 +471,37 @@ class TradeLogger:
         entry, self._pending_tl_entry = self._pending_tl_entry, None
         return entry
 
+    def _stage_tl_order(self, client_order_id, fields, quote, risk, *, decision=None, is_child=False):
+        if decision is None:
+            decision = self.take_tl_entry()
+        cid = str(client_order_id)
+        if fields is not None:
+            fields = dict(fields)
+            if not is_child and self._active_calculation is not None:
+                trace = f'{self.run_id}:trace:{uuid.uuid4().hex}'
+                fields['calculation_id'] = self._active_calculation['calculation_id']
+                fields['_staged_trace_id'] = trace
+                self._active_calculation['trace_ids'].append(trace)
+                self._tl_order_calcs[cid] = (self._active_calculation, trace)
+        self._tl_orders[cid] = decision, fields, quote, risk
+
+    def _take_tl_order(self, client_order_id, *, discard=False):
+        cid = str(client_order_id)
+        staged_calc = self._tl_order_calcs.pop(cid, None)
+        entry = self._tl_orders.pop(cid, (None, None, None, None))
+        if discard and staged_calc is not None:
+            calc, trace = staged_calc
+            if trace in calc['trace_ids']:
+                calc['trace_ids'].remove(trace)
+        return entry
+
+    def _stage_order_reference(self, client_order_id, reference):
+        if reference is not None:
+            self._staged_tl_references[str(client_order_id)] = self._validate_reference(reference)
+
+    def _take_order_reference(self, client_order_id):
+        return self._staged_tl_references.pop(str(client_order_id), None)
+
     def log_market_quote(self, *, client_order_id, instrument_id, quote, observed_ts_ns=None, observed_mono_ns=None):
         """The best bid/ask the strategy had in the cache when it submitted ``client_order_id`` (one small record per
         order; nothing when the cache holds no quote)."""
@@ -672,19 +706,20 @@ class TradeLogger:
                 out[key] = value
         return out
 
-    def signal(self, fields):
-        trace = f'{self.run_id}:trace:{uuid.uuid4().hex}'
+    def signal(self, fields, *, observed_ts_ns=None, observed_mono_ns=None):
         formatted = self._format_signal_fields(fields)
+        trace = formatted.pop('_staged_trace_id', None) or f'{self.run_id}:trace:{uuid.uuid4().hex}'
         formatted['trace_id'] = trace
-        if self._active_calculation is not None:
+        if 'calculation_id' not in formatted and self._active_calculation is not None:
             formatted['calculation_id'] = self._active_calculation['calculation_id']
-        self.record('signal', formatted)
-        if self._active_calculation is not None:
+        self.record('signal', formatted, observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns)
+        if self._active_calculation is not None and trace not in self._active_calculation['trace_ids']:
             self._active_calculation['trace_ids'].append(trace)
         return trace
 
-    def risk_check(self, *, trace_id, passed, reason, fields=None):
-        return self.record('risk_check', dict(fields or {}, trace_id=trace_id, passed=bool(passed), reason=reason))
+    def risk_check(self, *, trace_id, passed, reason, fields=None, observed_ts_ns=None):
+        return self.record('risk_check', dict(fields or {}, trace_id=trace_id, passed=bool(passed), reason=reason),
+                           observed_ts_ns=observed_ts_ns)
 
     @staticmethod
     def _validate_reference(reference):

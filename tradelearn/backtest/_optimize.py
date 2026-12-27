@@ -63,6 +63,7 @@ def fresh_broker(broker):
     )
     for name in _BROKER_CONFIG:
         setattr(clone, name, deepcopy(getattr(broker, name)))
+    clone.setrisk(**getattr(broker, '_risk_overrides', {}))
     clone.set_fundmode(clone._fundmode, clone._fundstartval)
     return clone
 
