@@ -241,7 +241,124 @@ ENUMS = {
 
 # Reason classes (format.json reason_class) and broker reason codes read in Chinese from one place.
 REASON_CLASS_ZH = {"limit_up": "涨停", "limit_down": "跌停", "suspended": "停牌", "price_band": "价格带限制", "other": "其他"}
-REASON_CODE_ZH = {"MARKET_CLOSED": "市场休市"}
+REASON_CODE_ZH = {
+    # MetaTrader 5: https://www.mql5.com/en/docs/constants/errorswarnings/enum_trade_return_codes
+    "mt5 10004": "重新报价",
+    "mt5 10006": "请求被拒",
+    "mt5 10007": "交易者取消请求",
+    "mt5 10008": "订单已下达",
+    "mt5 10009": "请求已完成",
+    "mt5 10010": "请求部分完成",
+    "mt5 10011": "请求处理错误",
+    "mt5 10012": "请求超时取消",
+    "mt5 10013": "无效的请求",
+    "mt5 10014": "无效的交易量",
+    "mt5 10015": "无效的价格",
+    "mt5 10016": "无效的止损或止盈设置",
+    "mt5 10017": "禁止交易",
+    "mt5 10018": "市场休市",
+    "mt5 10019": "资金不足",
+    "mt5 10020": "价格已变动",
+    "mt5 10021": "无可用报价",
+    "mt5 10022": "无效的订单到期时间",
+    "mt5 10023": "订单状态已变更",
+    "mt5 10024": "请求过于频繁",
+    "mt5 10025": "请求无变更",
+    "mt5 10026": "服务器禁用自动交易",
+    "mt5 10027": "客户端禁用自动交易",
+    "mt5 10028": "请求已锁定，正在处理",
+    "mt5 10029": "订单或持仓已冻结",
+    "mt5 10030": "无效的订单成交方式",
+    "mt5 10031": "未连接交易服务器",
+    "mt5 10032": "仅实盘账户可执行",
+    "mt5 10033": "挂单数已达上限",
+    "mt5 10034": "该品种订单和持仓的总交易量已达上限",
+    "mt5 10035": "订单类型无效或被禁止",
+    "mt5 10036": "指定持仓已平仓",
+    "mt5 10038": "平仓量超过当前持仓量",
+    "mt5 10039": "已有针对该持仓的平仓单",
+    "mt5 10040": "持仓数已达上限",
+    "mt5 10041": "挂单激活被拒，订单已取消",
+    "mt5 10042": "该品种只允许做多",
+    "mt5 10043": "该品种只允许做空",
+    "mt5 10044": "该品种只允许平仓",
+    "mt5 10045": "该账户只能按先进先出顺序平仓",
+    "mt5 10046": "禁止对冲持仓",
+    # cTrader: https://help.ctrader.com/open-api/model-messages/#protooaerrorcode
+    "market_closed": "市场休市",
+    "symbol_has_holiday": "品种因假期休市",
+    "not_enough_money": "资金不足",
+    "max_exposure_reached": "敞口已达上限",
+    "position_not_found": "找不到持仓",
+    "order_not_found": "找不到订单",
+    "position_not_open": "持仓未开立或已平仓",
+    "position_locked": "当前持仓状态不允许此操作",
+    "too_many_positions": "账户持仓或挂单数已达上限",
+    "trading_bad_volume": "无效的交易量",
+    "trading_bad_stops": "无效的止损或止盈价格",
+    "trading_bad_prices": "无效的价格",
+    "trading_bad_expiration_date": "无效的订单到期时间",
+    "protection_is_too_close_to_market": "保护价格过于接近市价",
+    "no_quotes": "无可用报价",
+    "trading_disabled": "禁止交易",
+    "trading_not_allowed": "交易账户只读",
+    "unable_to_cancel_order": "无法撤单",
+    "unable_to_amend_order": "无法改单",
+    "short_selling_not_allowed": "禁止做空",
+    "request_frequency_exceeded": "请求过于频繁",
+    "broker native rejection": "券商拒单",
+    # IBKR TWS API: https://interactivebrokers.github.io/tws-api/message_codes.html
+    "ibkr 103": "订单编号重复",
+    "ibkr 104": "已成交的订单不能修改",
+    "ibkr 105": "改单与原订单不匹配",
+    "ibkr 107": "订单缺少必填字段",
+    "ibkr 109": "价格超出允许范围",
+    "ibkr 110": "价格不符合最小变动单位",
+    "ibkr 111": "订单类型与有效期不兼容",
+    "ibkr 200": "找不到证券定义或合约定义有歧义",
+    "ibkr 201": "订单被拒",
+    "ibkr 202": "订单已撤销",
+    "ibkr 203": "该账户不可交易此证券",
+    "ibkr 321": "服务器校验请求失败",
+    "ibkr 354": "未订阅请求的行情",
+    "ibkr 10147": "找不到要撤销的订单",
+    "ibkr 10148": "订单当前状态不允许撤销",
+    "ib reports inactive after a venue notice": "收到券商通知后，订单状态为未激活",
+    "order rejected - reason": "订单被拒",
+    "order cancelled - reason": "订单已撤销",
+    # Lifecycle and local risk. Reuse labels for reasons that are also lifecycle enums.
+    **{code: ENUMS[code] for code in ("fatal_stop", "failed", "completed")},
+    "reduce_only": "只减仓",
+    "halt": "停止交易",
+    "halted": "已停止交易",
+    "disable_trading": "禁止交易",
+    "stop_trading": "停止交易",
+    "normal": "正常",
+    "shutdown": "关闭进程",
+    "crashed": "进程崩溃",
+    "abnormal_exit": "异常退出",
+    "error": "错误",
+    "exception": "异常",
+    "order rejected": "订单被拒",
+    "order denied": "本地拒单",
+    "order canceled or partially filled": "订单已撤销或部分成交",
+    "terminal order closed without expected position state": "订单已结束，持仓状态与预期不符",
+    "submission failed": "提交订单失败",
+    "mt5 demo order policy": "MT5 模拟盘下单规则",
+    "max_position": "持仓上限",
+    "max_weight": "权重上限",
+    "max_gross_exposure": "总敞口上限",
+    "max_daily_loss": "日内亏损上限",
+    "max_drawdown": "总回撤上限",
+    "max_orders_per_day": "每日订单数上限",
+    "quote_max_age_ms": "报价时效上限（毫秒）",
+    "max_spread_ticks": "点差上限（跳）",
+    "max_order_rate": "下单频率上限",
+    "max_notional_per_order": "单笔订单名义金额上限",
+}
+_NATIVE_MT5_REJECTION = re.compile(r"(MT5 rejected the order) \(([0-9]+)\)")
+_NUMERIC_REASON = re.compile(r"(?:(mt5|ibkr)\s+)?([0-9]+)", re.IGNORECASE)
+_SYMBOLIC_REASON = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 _TERMINAL_ORDER_KINDS = frozenset({"order_rejected", "order_denied", "order_canceled", "order_expired"})
 _TERMINAL_NOTIFY_STATUSES = frozenset({"4", "5", "6", "7", "8", "FILLED", "CANCELED", "EXPIRED", "DENIED", "REJECTED"})
 
@@ -710,12 +827,31 @@ def _format_timing(timing: dict) -> str:
     return " / ".join(parts) + (" ms" if has_ms else "")
 
 
-def reason_text(reason: str) -> str:
-    """The Chinese reading of a rejection/denial/cancel reason; unknown reasons stay as the source wrote them."""
-    code, _, rest = reason.partition(":")
-    if code.strip() in REASON_CODE_ZH:
-        rest = rest.strip()
-        return REASON_CODE_ZH[code.strip()] + (f"（{rest}）" if rest else "")
+def reason_text(reason: str, *, venue: str = "") -> str:
+    """Translate an exact reason and keep broker-supplied details and numeric codes."""
+    if match := _NATIVE_MT5_REJECTION.fullmatch(reason):
+        original, code = match.groups()
+        return f"{REASON_CODE_ZH.get(f'mt5 {code}', original)}（{code}）"
+
+    head, _, detail = reason.partition(":")
+    head, detail = head.strip(), detail.strip()
+    if match := _NUMERIC_REASON.fullmatch(head):
+        broker, code = match.groups()
+        label = REASON_CODE_ZH.get(f"{(broker or venue).lower()} {code}")
+        if label is not None:
+            evidence = f"{code}：{detail}" if detail else code
+            return f"{label}（{evidence}）"
+        return f"{detail}（{code}）" if detail else reason
+
+    label = REASON_CODE_ZH.get(head.lower())
+    if label is not None:
+        return f"{label}（{detail}）" if detail else label
+    if detail and _SYMBOLIC_REASON.fullmatch(head):
+        return f"{detail}（{head}）"
+    # Lifecycle producers also use "submission failed (RuntimeError)".
+    head, sep, detail = reason.partition(" (")
+    if sep and detail.endswith(")") and (label := REASON_CODE_ZH.get(head.lower())):
+        return f"{label}（{detail[:-1]}）"
     return reason
 
 
@@ -781,7 +917,10 @@ def _render_order_event(record: Record, timing: dict | None) -> list[str]:
     elif kind == "order_accepted" and p.get("venue_order_id"):
         fields.append(f"交易所单 {p['venue_order_id']}")
     if isinstance(p.get("reason"), str) and p["reason"]:
-        fields.append(f"原因 {reason_text(p['reason'])}")
+        venue = sym.rpartition(".")[2].lower() if sym else ""
+        if venue not in {"mt5", "ibkr"}:
+            venue = record.identity.get("adapter") or record.identity.get("source", "")
+        fields.append(f"原因 {reason_text(p['reason'], venue=venue)}")
     if p.get("reason_class") in REASON_CLASS_ZH:
         fields.append(f"类别 {REASON_CLASS_ZH[p['reason_class']]}")
     if p.get("client_order_id"):
@@ -946,9 +1085,9 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
             fields.append(f"订单 {short_order_id(p['client_order_id'])}")
         return fields or [p.get("exception_id", "")]
     if kind == "lifecycle":
-        phase = _val(p.get("phase", ""))
+        phase = reason_text(_val(p.get("phase", "")))
         if p.get("state"):
-            phase = f"{phase} {_val(p['state'])}"
+            phase = f"{phase} {reason_text(_val(p['state']))}"
         fields = [phase] if phase else []
         if p.get("symbol"):
             fields.append(str(p["symbol"]))
