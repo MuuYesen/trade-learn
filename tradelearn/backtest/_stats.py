@@ -462,6 +462,8 @@ def _stats_config(
         result["broker"]["swap_config"] = {
             "source": broker._swap_source, "swap_long": swap_rates[0], "swap_short": swap_rates[1]}
         result["broker"]["swap"] = list(broker._swap_records)
+    if getattr(broker, "_filler_perc", None) is not None:
+        result["broker"]["filler"] = {"kind": "FixedBarPerc", "perc": broker._filler_perc}
     if getattr(broker, "_shortcash", True) is False:
         result["broker"]["shortcash"] = False
     configured_slippage = getattr(getattr(cerebro, "broker", None), "_configured_slippage", None)

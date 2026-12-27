@@ -114,6 +114,7 @@ class RustBroker(_RiskBroker):
         self._swap_rates: tuple[float | None, float | None] | None = None
         self._swap_source: str | None = None
         self._shortcash = True
+        self._filler_perc: float | None = None
         self._liquidations: list[dict[str, Any]] = []
         self._swap_records: list[dict[str, Any]] = []
         self._instruments = {}
@@ -504,6 +505,46 @@ class RustBroker(_RiskBroker):
         return {"mode": "fixed", "initial": margin, "maintenance": margin, "leverage": levered,
                 "mult": multiplier, "commission": fixed_commission}
 
+    @observer_mutation_guard
+    def set_filler(self, filler):
+        """Cap each bar's executable volume (Backtrader ``fillers.FixedBarPerc``); ``None`` fills whole."""
+        from .fillers import FixedBarPerc
+
+        if self._engine is not None:
+            raise ValueError("set_filler must be configured before the backtest")
+        if filler is None:
+            self._filler_perc = None
+        elif type(filler) is FixedBarPerc:
+            self._filler_perc = filler.p.perc
+        else:
+            raise NotImplementedError("set_filler supports only None or fillers.FixedBarPerc")
+
+    def _bind_filler(self, datas, instruments):
+        if self._filler_perc is None:
+            return
+        import numpy as np
+
+        from .data import native_data_symbols
+
+        steps = {}
+        for symbol, data in zip(native_data_symbols(datas), datas, strict=True):
+            if hasattr(data, "_execution_quote_values"):
+                raise ValueError("set_filler requires ordinary source bars, without replay/resample views")
+            frame = getattr(data, "_frame", None)
+            if frame is None or not any(name in frame.columns for name in ("volume", "Volume")):
+                raise ValueError(f"set_filler needs a volume column for {symbol}")
+            volume = np.asarray(data._volume, dtype=float)
+            invalid = ~np.isfinite(volume) | (volume < 0)
+            if np.any(invalid):
+                raise ValueError(f"invalid volume for {symbol}, row {int(np.flatnonzero(invalid)[0])}")
+            step = instruments[id(data)]["size_increment"]
+            if step is not None:
+                steps[symbol] = float(step)
+        configure = getattr(self._engine, "configure_filler", None) if self._engine is not None else None
+        if not callable(configure):
+            raise RuntimeError("set_filler requires the matching TradeLearn native kernel")
+        configure(self._filler_perc, steps)
+
     def _configure_swap(self, swap_long, swap_short, source="swap"):
         if self._engine is not None:
             raise NotImplementedError("swap changes after native initialization are not implemented")
@@ -751,6 +792,7 @@ class RustBroker(_RiskBroker):
     def bind_datas(self, datas: list[Any]) -> None:
         instruments = {id(data): self._instrument_facts(data) for data in datas}
         self._bind_spreads(datas)
+        self._bind_filler(datas, instruments)
         currencies = {facts["settlement_currency"] for facts in instruments.values()}
         self._active_datas = list(datas)
         self._instruments = instruments
@@ -958,6 +1000,9 @@ class RustBroker(_RiskBroker):
             spread = getattr(order, "_spread_at_close", None)
             if spread is None:
                 spread = order.data.get_value("spread")
+        if self._filler_perc is not None:
+            self._fills[-1].update(remaining_qty=abs(order.executed.remsize),
+                                   bar_volume=order.data.get_value("volume"))
         self._fills[-1].update(spread=spread, spread_source=source,
                                price_reference=price - slippage, slippage=slippage)
         if getattr(order.data,'_native_delivery_views',False):
@@ -2092,22 +2137,36 @@ class RustBroker(_RiskBroker):
                 continue
             filled_order_refs.add(int(order_id))
 
-            order.status = Order.Completed
             abs_size = abs(signed_size)
+            previous = order.executed
+            prior_size = previous.size if order.status == Order.Partial else 0.0
+            total_size = prior_size + signed_size
+            leftover = 0.0
+            if self._filler_perc is not None and not getattr(order, "_liquidation", False):
+                leftover = float(order.size) - total_size
+                if abs(leftover) <= 1e-9 * max(1.0, abs(float(order.size))):
+                    leftover = 0.0
+            if prior_size:
+                value = previous.value + abs_size * price * mult
+                average = value / (abs(total_size) * mult)
+                comm_total = previous.comm + comm
+            else:
+                value, average, comm_total = abs_size * price * mult, price, comm
+            order.status = Order.Partial if leftover else Order.Completed
             order.executed = ExecutedInfo(
-                price=price,
-                size=signed_size,
-                comm=comm,
-                value=abs_size * price * mult,
-                remsize=0.0,
+                price=average,
+                size=total_size,
+                comm=comm_total,
+                value=value,
+                remsize=leftover,
             )
 
             order._set_execution_clock(self._fill_datetime(order.data))
             if getattr(order,'_bt_coc',False):order.executed.dt=order.created.dt
             data = order.data
             if not getattr(order, "_liquidation", False):
-                requested_size = float(order.size)
-                pending = pending_size.get(data, 0.0) - requested_size
+                settled = signed_size if leftover else float(order.size) - prior_size
+                pending = pending_size.get(data, 0.0) - settled
                 pending_size[data] = 0.0 if abs(pending) < 1e-9 else pending
 
             pos = self._positions.setdefault(data, Position(size=0.0, price=0.0))
@@ -2142,7 +2201,8 @@ class RustBroker(_RiskBroker):
             )
             self._notify_fill_event(strategy, order, signed_size, price, comm)
             self._notify_order_event(strategy, order)
-            self._activate_child_orders(strategy, order)
+            if not leftover:
+                self._activate_child_orders(strategy, order)
             self._cancel_oco_siblings(strategy, order)
         return filled_order_refs
 

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::matching::{
-    advance_trailing_order, calculate_commission, fill_from_raw_price, is_exit_fill, is_exit_order_for_position,
+    advance_trailing_order, calculate_commission, execution_precision, fill_from_raw_price, is_exit_fill, is_exit_order_for_position,
     match_order, match_order_smart, signed_order_size, smart_match_price, smart_order_priority,
 };
 use crate::types::*;
@@ -115,6 +115,10 @@ pub struct BacktestEngine {
     swap_day: Option<i64>,
     swap_records: Vec<SwapRecord>,
     day_ticks: i64,
+    filler_perc: Option<f64>,
+    filler_steps: HashMap<String, f64>,
+    bar_volume_used: HashMap<String, (Timestamp, f64)>,
+    flat_commission_charged: HashSet<OrderId>,
 
     // Records
     results: BacktestResults,
@@ -211,6 +215,10 @@ impl BacktestEngine {
             swap_day: None,
             swap_records: Vec::new(),
             day_ticks: 86_400,
+            filler_perc: None,
+            filler_steps: HashMap::new(),
+            bar_volume_used: HashMap::new(),
+            flat_commission_charged: HashSet::new(),
             results: BacktestResults::default(),
         }
     }
@@ -306,6 +314,84 @@ impl BacktestEngine {
         self.swap_on_average_price = on_average_price;
         self.day_ticks = if nanos { 86_400_000_000_000 } else { 86_400 };
         Ok(())
+    }
+
+    /// Backtrader `FixedBarPerc`: every symbol's bar can execute at most `perc`% of its volume,
+    /// shared by all orders (and stop-out fills) of that bar, in whole units or `size_increment`s.
+    pub(crate) fn configure_filler(&mut self, perc: f64, steps: HashMap<String, f64>) -> Result<(), String> {
+        if !perc.is_finite() || !(0.0..=100.0).contains(&perc)
+            || steps.values().any(|step| !step.is_finite() || *step <= 0.0)
+        {
+            return Err("invalid bar volume filler".into());
+        }
+        self.filler_perc = Some(perc);
+        self.filler_steps = steps;
+        Ok(())
+    }
+
+    /// Volume this bar can still execute; `None` when no filler is configured.
+    fn bar_volume_available(&self, bar: &BarEvent) -> Option<f64> {
+        let perc = self.filler_perc?;
+        let step = self.filler_steps.get(&bar.symbol).copied().unwrap_or(1.0);
+        let capacity = if bar.volume.is_finite() && bar.volume > 0.0 {
+            ((bar.volume * perc / 100.0 / step) + 1e-9).floor() * step
+        } else {
+            0.0
+        };
+        let used = self.bar_volume_used.get(&bar.symbol)
+            .filter(|(ts, _)| *ts == bar.ts).map_or(0.0, |(_, used)| *used);
+        Some((capacity - used).max(0.0))
+    }
+
+    /// Cut a match to the bar's remaining volume. `None` means no volume is left this bar;
+    /// the second value is the order's unfilled remainder, which stays pending unchanged.
+    fn clip_fill(
+        &self, order: &OrderEvent, mut fill: FillEvent, bar: &BarEvent, options: &ExecutionOptions,
+    ) -> Option<(FillEvent, Option<OrderEvent>)> {
+        let Some(available) = self.bar_volume_available(bar) else { return Some((fill, None)) };
+        let mut rest = None;
+        if available <= 1e-12 {
+            return None;
+        }
+        if fill.size.abs() > available + 1e-12 {
+            fill.size = fill.size.signum() * available;
+            fill.commission = execution_precision(
+                calculate_commission(fill.price, fill.size, order.side, options.commission, options.mult),
+                options,
+            );
+            let mut remainder = order.clone();
+            remainder.size = order.size - available;
+            rest = Some(remainder);
+        }
+        if matches!(options.commission, CommissionModel::Fixed(_))
+            && self.flat_commission_charged.contains(&order.order_id)
+        {
+            fill.commission = 0.0;
+        }
+        Some((fill, rest))
+    }
+
+    /// Charge the executed volume to the bar and keep flat per-order commission single.
+    fn settle_volume(&mut self, bar: &BarEvent, order_id: OrderId, size: f64) {
+        if self.filler_perc.is_none() {
+            return;
+        }
+        let entry = self.bar_volume_used.entry(bar.symbol.clone()).or_insert((bar.ts, 0.0));
+        if entry.0 != bar.ts {
+            *entry = (bar.ts, 0.0);
+        }
+        entry.1 += size;
+        self.flat_commission_charged.insert(order_id);
+    }
+
+    /// Re-reserve initial margin for the part of a partially filled order that stays pending.
+    fn keep_remainder(
+        &mut self, rest: OrderEvent, reserve: Option<f64>, whole: f64, remaining: &mut Vec<OrderEvent>,
+    ) {
+        if let Some(reserve) = reserve {
+            self.initial_reserves.insert(rest.order_id, reserve * rest.size / whole);
+        }
+        remaining.push(rest);
     }
 
     /// Backtrader `shortcash=False` for cash accounts.
@@ -422,14 +508,21 @@ impl BacktestEngine {
                 let id = self.submit_order(symbol, side, OrderType::Close, size.abs(), None, None, None, None);
                 let order = self.pending.pop().expect("new liquidation order");
                 let (pricing, options) = self.order_pricing(&order, bar, &self.options);
-                if let Some(fill) = match_order(&order, &pricing, &options) {
+                let matched = match_order(&order, &pricing, &options)
+                    .and_then(|fill| self.clip_fill(&order, fill, bar, &options).map(|(fill, _)| fill));
+                if self.filler_perc.is_some() && matched.is_none() {
+                    record.detail = Some("bar_volume_exhausted");
+                }
+                if let Some(fill) = matched {
                     record.phase = "filled";
                     record.detail = None;
                     record.order_id = Some(id);
                     record.signed_size = fill.size;
                     record.price = Some(fill.price);
                     record.commission = fill.commission;
+                    let taken = fill.size.abs();
                     fills.push(self.commit_fill(fill, side));
+                    self.settle_volume(bar, id, taken);
                     self.portfolio.mark_to_market(std::slice::from_ref(bar), self.options.mult);
                     record.after = self.margin_level();
                 }
@@ -561,13 +654,23 @@ impl BacktestEngine {
             let (pricing, pricing_options) = self.order_pricing(&order, bar, options);
             let matched = match_order(&order, &pricing, &pricing_options);
             if let Some(fill_event) = matched {
+                let Some((fill_event, rest)) = self.clip_fill(&order, fill_event, bar, options) else {
+                    remaining.push(order);
+                    continue;
+                };
                 if !self.can_apply_fill(&fill_event, options.mult) {
                     self.initial_reserves.remove(&order.order_id);
                     self.terminal_events.push((order.order_id, "margin".into()));
                     continue;
                 }
+                let reserve = self.initial_reserves.get(&order.order_id).copied();
+                let taken = fill_event.size.abs();
                 fills.push(self.commit_fill(fill_event, order.side));
+                self.settle_volume(bar, order.order_id, taken);
                 excluded.extend(self.cancel_oco(order.order_id));
+                if let Some(rest) = rest {
+                    self.keep_remainder(rest, reserve, order.size, &mut remaining);
+                }
             } else {
                 // 未成交的跟踪单：用当前 bar 极值推进水位后回写，供下一根 bar 使用。
                 let mut carried = order;
@@ -626,11 +729,15 @@ impl BacktestEngine {
 
         let mut filled = HashSet::new();
         let mut canceled = HashSet::new();
+        let mut partial: HashMap<usize, OrderEvent> = HashMap::new();
         for (_, _, idx, fill_event) in candidates {
             if filled.contains(&idx) || canceled.contains(&idx) {
                 continue;
             }
             let order = &current_pending[idx];
+            let Some((fill_event, rest)) = self.clip_fill(order, fill_event, bar, options) else {
+                continue;
+            };
             if !self.can_apply_fill(&fill_event, options.mult) {
                 self.initial_reserves.remove(&order.order_id);
                 self.terminal_events.push((order.order_id, "margin".into()));
@@ -639,8 +746,16 @@ impl BacktestEngine {
             }
             let old_size = self.get_position_for_symbol(&order.symbol).0;
             let fill_size = fill_event.size;
+            let reserve = self.initial_reserves.get(&order.order_id).copied();
+            let taken = fill_event.size.abs();
             fills.push(self.commit_fill(fill_event, order.side));
+            self.settle_volume(bar, order.order_id, taken);
             filled.insert(idx);
+            if let Some(rest) = rest {
+                let mut carried = Vec::new();
+                self.keep_remainder(rest, reserve, order.size, &mut carried);
+                partial.extend(carried.into_iter().map(|rest| (idx, rest)));
+            }
 
             let siblings = self.cancel_oco(order.order_id);
             // Preserve the existing smart-mode protective-exit behavior. Explicit
@@ -678,6 +793,11 @@ impl BacktestEngine {
             .into_iter()
             .enumerate()
             .filter_map(|(idx, mut order)| {
+                if let Some(rest) = partial.remove(&idx) {
+                    if !canceled.contains(&idx) {
+                        return Some(rest);
+                    }
+                }
                 if filled.contains(&idx) || canceled.contains(&idx) {
                     None
                 } else {
@@ -924,13 +1044,23 @@ impl BacktestEngine {
                 match_order(&order, &pricing, &pricing_options)
             };
             if let Some(fill_event) = matched {
+                let Some((fill_event, rest)) = self.clip_fill(&order, fill_event, bar, options) else {
+                    remaining.push(order);
+                    continue;
+                };
                 if !self.can_apply_fill(&fill_event, options.mult) {
                     self.initial_reserves.remove(&order.order_id);
                     self.terminal_events.push((order.order_id, "margin".into()));
                     continue;
                 }
+                let reserve = self.initial_reserves.get(&order.order_id).copied();
+                let taken = fill_event.size.abs();
                 fills.push(self.commit_fill(fill_event, order.side));
+                self.settle_volume(bar, order.order_id, taken);
                 excluded.extend(self.cancel_oco(order.order_id));
+                if let Some(rest) = rest {
+                    self.keep_remainder(rest, reserve, order.size, &mut remaining);
+                }
             } else {
                 // 未成交的跟踪单：用当前 bar 极值推进水位后回写，供下一根 bar 使用。
                 let mut carried = order;

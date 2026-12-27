@@ -499,7 +499,7 @@ pub(crate) fn calculate_commission(
     }
 }
 
-fn execution_precision(value: f64, options: &ExecutionOptions) -> f64 {
+pub(crate) fn execution_precision(value: f64, options: &ExecutionOptions) -> f64 {
     if options.preserve_input_precision { value } else { round_precision(value) }
 }
 

@@ -428,6 +428,10 @@ impl RustBacktestEngine {
         self.inner.configure_swap((long, short), on_average_price, nanos).map_err(PyValueError::new_err)
     }
 
+    fn configure_filler(&mut self, perc: f64, steps: std::collections::HashMap<String, f64>) -> PyResult<()> {
+        self.inner.configure_filler(perc, steps).map_err(PyValueError::new_err)
+    }
+
     fn configure_short_cash(&mut self, proceeds_are_cash: bool) {
         self.inner.configure_short_cash(proceeds_are_cash);
     }

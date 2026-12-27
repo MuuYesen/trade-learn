@@ -12,7 +12,6 @@ from tradelearn.backtest.broker import RustBroker
 UNIMPLEMENTED_BROKER_METHODS = {
     "set_slippage_fixed": "use broker.configure_matching(slippage=FixedSlippage(...))",
     "set_slippage_perc": "use broker.configure_matching(slippage=PercentSlippage(...))",
-    "set_filler": "orders fill in full against OHLCV bars",
     "set_coo": "broker-level cheat-on-open is not qualified",
     "set_checksubmit": "submission margin checks are not configurable",
     "set_eosbar": "end-of-session bar handling is not configurable",

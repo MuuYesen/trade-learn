@@ -45,6 +45,7 @@ _BROKER_CONFIG = (
     "_swap_rates",
     "_swap_source",
     "_shortcash",
+    "_filler_perc",
     "_comminfo",
     "_comminfo_factory",
     "_fundmode",
