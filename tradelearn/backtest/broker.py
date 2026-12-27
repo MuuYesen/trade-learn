@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime
+from collections import deque
+from decimal import Decimal
 import math
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -24,6 +26,10 @@ from tradelearn.backtest.models import ExecutedInfo, Order, Position, Trade, _no
 from tradelearn.backtest.strategy import Strategy as CoreStrategy
 from tradelearn.core.broker_events import BrokerEventPump
 from tradelearn.core.costs import FixedSlippage, PercentSlippage
+from tradelearn.core.local_risk import (
+    Exposure, RiskLimits, _RiskBroker, decimal_fact, order_exposures, quote_metrics, record_risk,
+)
+from tradelearn.backtest.order_observation import current_submission, quote_mid, signal_fields
 from tradelearn.core.strategy_events import (
     dispatch_callback, has_observers, invoke_component, observer_mutation_guard,
 )
@@ -32,7 +38,7 @@ if TYPE_CHECKING:
     from tradelearn.backtest.strategy import Strategy
 
 
-class RustBroker:
+class RustBroker(_RiskBroker):
     """Proxy for the high-performance Rust backtesting engine."""
 
     _RUST_MATCH_MODES = {"exact", "smart"}
@@ -90,6 +96,9 @@ class RustBroker:
         self._deferred_child_orders: dict[int, list[tuple[Order, bool, float, float | None]]] = {}
         self._oco_order_count = 0
         self._order_count = 0
+        self._risk_submit_times = deque()
+        self._signal_log_disabled = False
+        self._backtest_signal_log = None
         self._closed_trade_count = 0
         self._winning_trade_count = 0
         self._last_fill_idx = 0
@@ -294,6 +303,8 @@ class RustBroker:
                 raise ValueError('unknown, repeated or conflicting native cash acknowledgement')
             seen.add(cid)
             if kind=='add':
+                if self._risk_limits.max_daily_loss is not None:
+                    self._order_risk().add_cash_flow(decimal_fact(amount))
                 if not self._fundval:raise ValueError('native cash flow requires a nonzero prior fund unit')
                 shares+=amount/self._fundval
                 if not math.isfinite(shares) or shares==0:
@@ -1108,6 +1119,7 @@ class RustBroker:
         if kwargs.get("client_oid"):
             order.info["client_oid"] = kwargs["client_oid"]
         order._initialize_clock(owner, self._submission_datetime(owner, order.data))
+        order._tl_submission = current_submission(owner)
         group = id(order.parent) if order.parent is not None else id(order)
         if not order.transmit:
             self._held_orders.setdefault(group, []).append((owner, order))
@@ -1148,6 +1160,7 @@ class RustBroker:
             exectype=exectype,
         )
         order._initialize_clock(owner, self._submission_datetime(owner, order.data))
+        order._tl_submission = current_submission(owner)
         if self._terminal_order_suppression:
             self._stage_terminal_order(owner, order)
             return order
@@ -1190,6 +1203,191 @@ class RustBroker:
         self._orders_by_ref[order.ref] = order
         self._active_orders[order.ref] = order
 
+    def _validate_risk_startup(self, owner):
+        if self._signal_log_disabled and self._risk_limits != RiskLimits():
+            raise ValueError('setrisk requires the local order log')
+
+    def _backtest_order_log(self, owner, data=None):
+        logger = getattr(owner, 'monitor_logger', None)
+        if logger is None and self._signal_log_disabled:
+            return None
+        if logger is None and self._backtest_signal_log is None:
+            from pathlib import Path
+            from uuid import uuid4
+            from leafquant_monitor.logger import MonitorSettings, TradeLogger
+
+            settings = MonitorSettings(
+                source='tradelearn-backtest', strategy_id=type(owner).__name__,
+                account_id='simulation',
+                state_dir=str(Path('.tradelearn/logs/backtest') / uuid4().hex),
+            )
+            self._backtest_signal_log = TradeLogger(settings, console=False)
+            for feed in self._active_datas:
+                self._backtest_signal_log.register_instrument(
+                    dict(feed._frame.attrs.get('instrument_metadata', {}), id=self._rust_symbol(feed)),
+                )
+        if logger is None:
+            logger = self._backtest_signal_log
+        if data is not None:
+            logger.register_instrument(
+                dict(data._frame.attrs.get('instrument_metadata', {}), id=self._rust_symbol(data)),
+            )
+        return logger
+
+    def _observe_simulated_risk_day(self, owner, now_ns):
+        if self._risk_limits.max_daily_loss is not None:
+            _, transition = self._order_risk().observe(
+                now_ns=now_ns, equity=decimal_fact(self.getvalue()),
+            )
+            if transition is not None:
+                logger = self._backtest_order_log(owner)
+                if logger is not None:
+                    state, reason = transition
+                    logger.log_lifecycle('risk_state', state=state, reason=reason, observed_ts_ns=now_ns)
+
+    def _simulated_quote(self, data):
+        if data._cursor < 0:
+            return None
+        arrays = data._arrays
+        if not all(name in arrays for name in ('bid', 'ask')):
+            return None
+        exact_ns = data._clock_timestamps
+        event_ns = (
+            int(exact_ns[data._cursor]) if exact_ns is not None
+            else int(data._datetime[data._cursor]) * 1_000_000_000
+        )
+        return {
+            'bid': arrays['bid'][data._cursor], 'ask': arrays['ask'][data._cursor],
+            'tick': data.get_value('price_increment'),
+            'ts_event': event_ns, 'ts_init': event_ns,
+        }
+
+    def _simulated_native_denial(self, owner, order, now_ns, exposure):
+        limit = self._risk_limits.max_notional_per_order
+        if limit is not None:
+            price = decimal_fact(order.price)
+            if price is None:
+                price = exposure.mark_in_account_currency if exposure is not None else None
+            else:
+                mult = decimal_fact(owner._position_mult(order.data))
+                if mult is None:
+                    return '无可用估值乘数'
+                price *= mult
+            if price is None:
+                return '无可用估值价格'
+            notional = abs(Decimal(str(order.size))) * price
+            if notional > limit:
+                return f'单笔名义金额 {notional} / {limit}'
+        limit = self._risk_limits.max_order_rate
+        if limit is not None:
+            sent = self._risk_submit_times
+            while sent and sent[0] <= now_ns - 1_000_000_000:
+                sent.popleft()
+            if len(sent) >= int(limit[:-2]):
+                return f'提交速率 {len(sent) + 1}/s / {limit}'
+            sent.append(now_ns)
+        return None
+
+    @staticmethod
+    def _stamp_to_ns(stamp):
+        import numbers
+        import pandas as pd
+        if stamp is None or pd.isna(stamp):
+            return 0
+        if isinstance(stamp, pd.Timestamp):
+            ts = stamp.tz_localize('UTC') if stamp.tzinfo is None else stamp.tz_convert('UTC')
+            return max(0, int(ts.value))
+        if isinstance(stamp, datetime.datetime):
+            ts = pd.Timestamp(stamp)
+            ts = ts.tz_localize('UTC') if ts.tzinfo is None else ts.tz_convert('UTC')
+            return max(0, int(ts.value))
+        if isinstance(stamp, numbers.Real) and not isinstance(stamp, bool):
+            val = float(stamp)
+            if val >= 10**17:
+                return int(stamp)
+            if val >= 10**8:
+                return int(val * 1_000_000_000)
+            if val > 0:
+                from .clock import num2date
+                ts = pd.Timestamp(num2date(val), tz='UTC')
+                return max(0, int(ts.value))
+        return 0
+
+    def _admit_simulated_order(self, owner, order):
+        from tradelearn.core.observation_clock import monotonic_ns
+
+        details = getattr(order, '_tl_submission', None)
+        if details is None:
+            return True
+        now_ns = self._stamp_to_ns(order.created_ts)
+        cid = order.info.get('client_oid') or f'backtest-{order.ref}'
+        instrument = self._rust_symbol(order.data)
+        quote = self._simulated_quote(order.data)
+        quote_age, spread = quote_metrics(quote, now_ns)
+        mark_by_symbol = {}
+        datas = list(self._active_datas)
+        if order.data not in datas:
+            datas.append(order.data)
+        for data in datas:
+            data_quote = self._simulated_quote(data)
+            mark = quote_mid(data_quote)
+            if mark is None and data._cursor >= 0:
+                mark = decimal_fact(data.close[0])
+            multiplier = decimal_fact(owner._position_mult(data))
+            position = decimal_fact(self.getposition(data).size)
+            if position is not None:
+                mark_by_symbol[self._rust_symbol(data)] = Exposure(
+                    position, mark_in_account_currency=(
+                        mark * multiplier if mark is not None and mark > 0 and multiplier is not None else None
+                    ),
+                )
+        pending = (item for item in self.get_orders_open() if item is not order)
+        exposures = order_exposures(mark_by_symbol, pending, symbol_of=self._rust_symbol)
+        risk = self._order_risk()
+        result = risk.check(
+            now_ns=now_ns, instrument=instrument, delta=Decimal(str(order.size)),
+            exposures=exposures, equity=decimal_fact(self.getvalue()),
+            quote_age_ms=quote_age, spread_ticks=spread,
+        )
+        logger = self._backtest_order_log(owner, order.data)
+        trace = None
+        if logger is not None and result.passed:
+            if order.parent is not None:
+                trace = getattr(order.parent, '_tl_trace_id', None)
+            else:
+                fields = signal_fields(details, order, client_order_id=cid, instrument_id=instrument)
+                if quote_age is not None:
+                    fields['mid_price'] = quote_mid(quote)
+                trace = logger.signal(fields, observed_ts_ns=now_ns)
+                order._tl_trace_id = trace
+        record_risk(logger, result, cid, trace_id=trace, now_ns=now_ns)
+        if not result.passed:
+            order.info['risk_reason'] = result.reason
+            return False
+        risk.reserve_order()
+        if logger is not None:
+            clock = monotonic_ns()
+            logger.log_order_intent(
+                dict(client_order_id=cid, instrument_id=instrument,
+                     side='BUY' if order.isbuy() else 'SELL',
+                     quantity=format(Decimal(str(abs(order.size))), 'f'),
+                     submit_mono_ns=clock, submit_utc_ns=now_ns, trace_id=trace),
+                dispatch={}, decision=dict(observed_mono_ns=clock, observed_ts_ns=now_ns, details=details),
+                observed_ts_ns=now_ns, observed_mono_ns=clock,
+            )
+        native_denial = self._simulated_native_denial(owner, order, now_ns, exposures.get(instrument))
+        if native_denial is None:
+            return True
+        order.info['risk_reason'] = native_denial
+        if logger is not None:
+            logger._emit(
+                'order_denied',
+                dict(type='OrderDenied', instrument_id=instrument, client_order_id=cid, event_id=f'{cid}:denied',
+                     ts_event=now_ns, ts_init=now_ns, reason=native_denial, trace_id=trace, simulated=True),
+                observed_ts_ns=now_ns, source_ts_ns=now_ns,
+            )
+        return False
+
     def _register_and_route_order(
         self,
         owner: Strategy,
@@ -1203,6 +1401,13 @@ class RustBroker:
         order.status = Order.Submitted
         self._orders.append(order)
         self._orders_by_ref[order.ref] = order
+        if order.parent is not None and not order.parent.alive():
+            self.cancel(order)
+            return
+        if not self._admit_simulated_order(owner, order):
+            order.status = Order.Rejected
+            self._notify_order_event(owner, order)
+            return
         if order.oco is not None:
             self._oco_order_count += 1
         self._notify_order_event(owner, order)

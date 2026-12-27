@@ -409,6 +409,9 @@ def test_explicit_market_groups_match_default_clock_trace_and_preserve_sparse_fe
             self.record('next')
             if len(self.data0) == 2: self.buy(size=1, price=.1, exectype=Order.Limit)
     class IntentBroker:
+        def _validate_risk_startup(self, owner):
+            pass
+
         def _submit(self, owner, data, side, size, price, exectype, **kwargs):
             return Order(ref=1,data=data,ordtype=side,size=size,price=price,exectype=exectype)
     bars = pd.DataFrame(dict(open=[2.,4.,6.],high=[2.,4.,6.],low=[2.,4.,6.],close=[2.,4.,6.],volume=[1.]*3), index=pd.date_range('2026-01-01', periods=3, tz='UTC'))
@@ -576,6 +579,9 @@ def test_closing_closed_and_failed_runtime_reject_new_orders_before_pending_or_i
     submitted, intents = [], []
     primary = LookupError('failed strategy')
     class Broker:
+        def _validate_risk_startup(self, owner):
+            pass
+
         def _submit(self, *args, **kwargs): submitted.append(args)
     class Probe(Strategy):
         strategy_observer_factories = (lambda strategy: ObserverSpec(intents.append,events=frozenset({'intent.submit_order'})),)

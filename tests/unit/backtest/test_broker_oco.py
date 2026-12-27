@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from tradelearn.backtest.broker import RustBroker
 from tradelearn.backtest.models import Order
 from tradelearn.engine import Strategy
@@ -8,12 +10,23 @@ from tradelearn.engine import Strategy
 class DummyData:
     _name = "primary"
     _datetime = [0]
+    _cursor = 0
+    _arrays = {}
+    _frame = SimpleNamespace(attrs={})
+    _clock_timestamps = None
+    close = [10.0]
 
 
 class DummyEngine:
     def __init__(self) -> None:
         self.next_order_id = 1
         self.submissions: list[tuple] = []
+
+    def get_cash(self) -> float:
+        return 10_000.0
+
+    def get_position(self) -> tuple[float, float]:
+        return (0.0, 0.0)
 
     def submit_order(self, *args) -> int:
         order_id = self.next_order_id

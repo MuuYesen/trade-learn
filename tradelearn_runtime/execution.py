@@ -22,6 +22,7 @@ from nautilus_trader.model import AccountId, ClientOrderId, PositionId, OrderSid
 from nautilus_trader.trading import Strategy as NautilusStrategy
 from tradelearn.backtest.models import Position, Trade
 from .broker import NautilusBroker
+from .risk_inputs import RiskGateway
 from ._data_period import feed_period_metadata as _feed_period_metadata
 from tradelearn.engine import Strategy
 from tradelearn.backtest.event_runtime import StrategyRuntime
@@ -96,7 +97,7 @@ def _unclosed_native_orders(cache,strategy_id):
 # Native redelivery happens within the reconciliation look-back (hours); a day of events is far beyond that.
 POSITION_EVENT_GUARD=50_000
 
-class _RuntimeBridge:
+class _RuntimeBridge(RiskGateway):
     def __new__(cls, config, **kwargs):
         return super().__new__(cls, config)
 
@@ -112,6 +113,7 @@ class _RuntimeBridge:
         if account_id is None and not offline_test:
             raise ValueError('explicit native account binding required')
         self._account_id = str(account_id) if account_id is not None else None
+        self._monitor_enabled = monitor is not None
         if monitor is None:
             if recorder is not None or sender_factory is not None:
                 raise ValueError('recorder and sender require explicit monitor settings')
@@ -339,6 +341,11 @@ class _RuntimeBridge:
         provided_broker=getattr(self,'_provided_broker',None)
         self.frontend_broker=provided_broker if provided_broker is not None else NautilusBroker(self)
         self.frontend_broker.bind_gateway(self)
+        self.frontend_broker._monitoring = self._monitor_enabled
+        self.frontend_broker._validate_risk_gateway()
+        limits = self.frontend_broker._risk_limits
+        if limits.max_daily_loss is not None or limits.max_orders_per_day is not None:
+            self.frontend_broker._order_risk().bind(self.intent_journal)
         self.frontend=StrategyRuntime(self._business_cls,feeds=self._feeds,
                                    broker=self.frontend_broker,parameters=self._parameters,
                                    strategy_args=getattr(self,'_strategy_args',()),
@@ -440,6 +447,32 @@ class _RuntimeBridge:
         return [(str(p.id),'LONG' if number(p.signed_qty)>0 else 'SHORT',abs(p.quantity.as_decimal()))
                 for p in found if str(p.account_id)==self._account_id and (not owned_only or p.strategy_id==identity)]
 
+    def _risk_quote(self, symbol):
+        from .risk_inputs import native_risk_quote
+
+        return native_risk_quote(_RuntimeBridge._read_cache(self), self._instrument_ids[symbol])
+
+    def _risk_account(self):
+        if self._account_provider is None:
+            return {}
+        try:
+            return self.account()
+        except ValueError:
+            return {}
+
+    def _risk_exposures(self, currency):
+        from .risk_inputs import native_risk_exposures
+
+        return native_risk_exposures(
+            _RuntimeBridge._read_cache(self), self._account_id, self._instrument_ids, currency,
+        )
+
+    def _risk_preflight(self, request):
+        return None
+
+    def _risk_rejected(self):
+        return None
+
     def native_quote(self,instrument_id):
         """Latest cached QuoteTick as bid/ask/mid (None before the first quote); read-only, owner thread."""
         from decimal import Decimal
@@ -454,6 +487,8 @@ class _RuntimeBridge:
         return dict(bid=float(bid),ask=float(ask),mid=float((bid+ask)/2),ts_event=int(tick.ts_event),ts_init=int(tick.ts_init))
 
     def on_strategy_quote(self,quote):
+        if self.frontend is not None and self.frontend_broker is not None and self.frontend_broker._risk_limits.max_daily_loss is not None:
+            self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         symbol=next((s for s,bound in self._instrument_ids.items() if bound==quote.instrument_id),None)
         if symbol is None or self._feeds.get(symbol)!='tick':
             return  # Quote-only subscription: the native cache already holds it for native_quote().
@@ -515,6 +550,8 @@ class _RuntimeBridge:
 
     def _on_bar_check(self,symbol,event):
         if self._stopping or self.frontend.failed:return
+        if self.frontend_broker._risk_limits.max_daily_loss is not None:
+            self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         import pandas as pd
         self._bar_check_timers.pop(symbol,None)
         try:
@@ -545,6 +582,8 @@ class _RuntimeBridge:
 
     def on_strategy_bar(self,bar):
         if self._stopping or self.frontend.failed:return
+        if self.frontend_broker is not None and self.frontend_broker._risk_limits.max_daily_loss is not None:
+            self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         import pandas as pd
         try:
             row = dict(open=number(bar.open),high=number(bar.high),low=number(bar.low),

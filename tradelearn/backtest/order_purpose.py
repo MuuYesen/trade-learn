@@ -115,6 +115,9 @@ def submission_details(owner, data, controls, signed_size):
             # An optional context read must not change whether an order can be sent.
             pass
     details = dict(intent, pre_position=pre_position)
+    if (target is not None and target["type"] in {"value", "percent", "weight"}
+            and parent is None and replacement is None and not getattr(owner, "_bt_minperiods", False)):
+        details["target_pending_size"] = owner._target_pending_size(data)
     details["target_position"] = (
         pre_position + signed_size
         if pre_position is not None and intent["purpose"] == "rebalance"

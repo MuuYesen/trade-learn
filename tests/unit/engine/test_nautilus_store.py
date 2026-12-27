@@ -243,6 +243,7 @@ def test_tradelog_strategy_no_super_has_generated_local_context(tmp_path, monkey
     async def run():
         # Constructing the real Runtime exercises the unchanged param metaclass
         # and observer assembly; no broker or network calls are made.
+        a.getbroker().bind_gateway(node.actor)
         node.actor.frontend = StrategyRuntime(
             node.actor._business_cls, feeds={'BTCUSDT.BINANCE': 'bar'},
             broker=a.getbroker(), parameters=node.actor._parameters)
@@ -387,6 +388,7 @@ def test_engine_monitor_assembles_one_logger_and_joins_sender(tmp_path, monkeypa
     engine = engine_for(a, Business, period=3)
     node = FakeNode([])
     async def run():
+        a.getbroker().bind_gateway(node.actor)
         node.actor.frontend = StrategyRuntime(
             node.actor._business_cls, feeds={'BTCUSDT.BINANCE': 'bar'},
             broker=a.getbroker(), parameters=node.actor._parameters)

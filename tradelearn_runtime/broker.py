@@ -8,9 +8,15 @@ from itertools import count
 from contextlib import contextmanager
 from threading import get_ident
 import math
+from decimal import Decimal
 import uuid
 from tradelearn.backtest.models import Order
+from tradelearn.backtest.order_observation import current_submission, signal_fields
 from tradelearn.core.broker_contracts import OrderRequest
+from tradelearn.core.local_risk import (
+    RiskLimits, _RiskBroker, decimal_fact, order_exposures, quote_metrics, record_risk,
+)
+from .risk_inputs import REQUIRED_RISK_GATEWAY_METHODS
 
 
 def _valid_expiry_ns(valid, owner):
@@ -48,7 +54,7 @@ class _ClosedGateway:
         raise RuntimeError('native execution host has closed')
 
 
-class NautilusBroker:
+class NautilusBroker(_RiskBroker):
     _order_control_keys = frozenset({
         'client_oid', 'tif', 'valid', 'reduce_only', 'position_id', 'pricelimit',
         'trailamount', 'trailpercent', 'parent', 'oco', 'transmit', 'info', 'post_only',
@@ -67,6 +73,8 @@ class NautilusBroker:
         self._unresolved = set()
         self._recovery_blocks = set()
         self._history_spill = None
+        self._monitoring = False
+        self._risk_validated = False
         self._thread = get_ident()
         self.storage = None
         from tradelearn.engine.comminfo import CommInfoBase
@@ -244,8 +252,17 @@ class NautilusBroker:
         order._initialize_clock(owner)
         order.info.update(info)
         order.valid = valid_value
+        order._tl_decision = None
+        if self._monitoring or self._has_risk_limits():
+            if not self._risk_validated:
+                self._validate_risk_startup(owner)
         if grouped:
+            order._tl_submission = current_submission(owner)
+            if self._monitoring:
+                order._tl_decision = owner.monitor_logger.take_tl_entry()
             return self._stage_group(owner, order, request, dict(kwargs), parent, oco, transmit)
+        if not self._admit_order(owner, order, request, current_submission(owner)):
+            return order
         order.status = Order.Submitted
         order.info['submission_state']='SUBMITTED'
         self._orders[oid] = order
@@ -262,6 +279,88 @@ class NautilusBroker:
             self._notify(owner,order)
             return order
         return order
+
+    def _has_risk_limits(self):
+        return self._risk_limits != RiskLimits()
+
+    def _validate_risk_gateway(self):
+        if not (self._has_risk_limits() or self._monitoring):
+            return
+        missing = [
+            name for name in REQUIRED_RISK_GATEWAY_METHODS
+            if not callable(getattr(self.gateway, name, None))
+        ]
+        if missing:
+            raise RuntimeError(
+                f"gateway {type(self.gateway).__name__} 缺少风控必需接口: {', '.join(missing)}"
+            )
+
+    def _validate_risk_startup(self, owner):
+        self._validate_risk_gateway()
+        if self._has_risk_limits() and not self._monitoring:
+            raise ValueError('setrisk requires the local order log')
+        if self._monitoring and (not hasattr(owner, 'monitor_logger') or owner.monitor_logger is None):
+            raise RuntimeError('live monitoring requires monitor_logger on strategy')
+        self._risk_validated = True
+
+    def _observe_risk_day(self, now_ns, account):
+        risk = self._order_risk()
+        if risk.limits.max_daily_loss is None:
+            return
+        equity = None if account.get('stale') else decimal_fact(account.get('equity'))
+        _, transition = risk.observe(now_ns=now_ns, equity=equity)
+        if transition is not None:
+            state, reason = transition
+            self.owner.monitor_logger.log_lifecycle(
+                'risk_state', state=state, reason=reason, observed_ts_ns=now_ns,
+            )
+
+    def _admit_order(self, owner, order, request, details):
+        risk_enabled = self._has_risk_limits()
+        if not self._monitoring and not risk_enabled:
+            return True
+        if not self._risk_validated:
+            self._validate_risk_startup(owner)
+        now_ns = self.gateway.native_now_ns()
+        quote = self.gateway._risk_quote(request.symbol)
+        quote_age, spread = quote_metrics(quote, now_ns)
+        account = self.gateway._risk_account()
+        equity = None if account.get('stale') else decimal_fact(account.get('equity'))
+        exposures = order_exposures(
+            self.gateway._risk_exposures(account.get('currency')),
+            self.get_orders_open(),
+            symbol_of=lambda data: getattr(data, '_symbol', data._name),
+        )
+        strategy_check = self.gateway._risk_preflight(request)
+        risk = self._order_risk()
+        result = risk.check(
+            now_ns=now_ns, instrument=request.symbol, delta=Decimal(str(order.size)),
+            exposures=exposures, equity=equity, quote_age_ms=quote_age, spread_ticks=spread,
+            strategy_check=strategy_check,
+        )
+        logger = owner.monitor_logger if self._monitoring else None
+        if not result.passed:
+            if logger is not None:
+                logger.take_tl_entry()
+            record_risk(logger, result, request.client_oid, now_ns=now_ns)
+            order.status = Order.Rejected
+            order.info.update(submission_state='REJECTED', risk_reason=result.reason)
+            self._orders[request.client_oid] = order
+            self._owners[request.client_oid] = owner
+            self._notify(owner, order)
+            self.gateway._risk_rejected()
+            return False
+
+        risk.reserve_order()
+        if logger is not None:
+            fields = signal_fields(
+                details, order, client_order_id=request.client_oid, instrument_id=request.symbol,
+            ) if details is not None else None
+            logger._stage_tl_order(
+                request.client_oid, fields, quote, result,
+                decision=order._tl_decision, is_child=(order.parent is not None),
+            )
+        return True
 
     def _stage_group(self, owner, order, request, controls, parent, oco, transmit):
         """Buffer only untransmitted intents in the existing projection, never manage fills."""
@@ -295,14 +394,34 @@ class NautilusBroker:
         if not transmit:
             self._notify(owner,order)
             return order
+        risk = self._order_risk()
+        prior_orders = risk.orders
         for value in orders:
+            if not self._admit_order(owner, value, value._native_request, value._tl_submission):
+                risk.orders = prior_orders
+                risk._persist()
+                for peer in orders:
+                    if peer is not value:
+                        if self._monitoring:
+                            owner.monitor_logger._take_tl_order(peer.info['client_oid'], discard=True)
+                            owner.monitor_logger._take_order_reference(peer.info['client_oid'])
+                        if peer.alive():
+                            self.cancel(peer)
+                return order
             value.status = Order.Submitted
             value.info['submission_state'] = 'SUBMITTED'
         for value in orders:
             if any(not candidate.alive() for candidate in orders):
-                return order
+                break
             self._notify(owner,value)
         if any(not value.alive() for value in orders):
+            risk.orders = prior_orders
+            risk._persist()
+            if self._monitoring:
+                logger = owner.monitor_logger
+                for value in orders:
+                    logger._take_tl_order(value.info['client_oid'], discard=True)
+                    logger._take_order_reference(value.info['client_oid'])
             return order  # a synchronous cancellation before native admission stays local
         for value in orders:
             value._pending_transmit = False

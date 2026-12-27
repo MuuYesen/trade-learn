@@ -208,6 +208,7 @@ ENUMS = {
     "closed": "已关闭",
     "startup_flatten": "启动清仓",
     "fatal_stop": "熔断停机",
+    "risk_state": "本地风控",
     "engaged": "触发",
     "released": "解除",
     "selling": "卖出",
@@ -922,7 +923,7 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
             mid_txt = _fmt_decimal(p["mid_price"], px_prec)
             ccy = f" {p['currency']}" if p.get("currency") else ""
             fields.append(f"中间价 {mid_txt}{ccy}")
-        handled = {"side", "instrument_id", "target_position", "mid_price", "currency", "trace_id", "calculation_id"}
+        handled = {"side", "instrument_id", "target_position", "mid_price", "currency", "trace_id", "calculation_id", "client_order_id", "origin"}
         for k, v in p.items():
             if k not in handled and v is not None and not isinstance(v, (dict, list)):
                 fields.append(f"{k} {v}")

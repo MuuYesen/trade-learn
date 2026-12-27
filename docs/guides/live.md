@@ -247,3 +247,37 @@ trade-learn 不公开 `tradelearn.live` 包。具体券商适配器由独立扩�
 [NautilusTrader](https://github.com/nautechsystems/nautilus_trader) 是公开的外部交易引擎。选择它作为执行宿主时，集成层必须安装并导入 `nautilus_trader` 及所需适配器；业务策略可以继续使用 TL API。公共 TL 本身不强制依赖 Nautilus。
 
 桥接随同一发行包提供；安装 `trade-learn[nautilus]` 才装配固定官方框架，基础包不导入 Nautilus，未装依赖或 Python 版本不支持时，实际桥接入口明确拒绝。本地自研适配器不随公共包交付，须独立核对其目标上游版本。接入方应声明并验证支持的版本、平台、订单能力、恢复语义和报告顺序。
+
+## 账户本地风控
+
+在运行前用同一个 broker 配置账户风控。推荐一账户一策略。同一账户下多个策略交易同一品种不受支持，TradeLearn 不做跨策略协调。
+
+```python
+cerebro.broker.setrisk(
+    max_position=2,
+    max_weight=0.20,
+    max_gross_exposure=1.5,
+    max_daily_loss=100,
+    max_orders_per_day=20,
+    quote_max_age_ms=250,
+    max_spread_ticks=30,
+    max_order_rate="5/s",
+    max_notional_per_order=5000,
+)
+```
+
+各项可单独配置。项目的 `.tradelearn/config.yaml` 中，`risk:` 下用相同字段设默认值。代码给出的字段优先，显式 `None` 清除同名默认值。未配置的字段不增加 TradeLearn 限制。
+
+| 字段 | 口径 |
+| --- | --- |
+| `max_position` | 一个统一数值，按每个品种的交易数量单位限制绝对持仓及未成交订单可能带来的敞口 |
+| `max_weight` | 单个品种的持仓市值／账户权益，`0.20` 代表 20% |
+| `max_gross_exposure` | 各品种绝对市值之和／账户权益，`1.5` 代表 150% |
+| `max_daily_loss` | 账户币种金额。以东京当日首个合格权益观测为基准。触线后仅放行可确认的减仓，次日东京零点后的首次观测恢复交易资格 |
+| `max_orders_per_day` | 东京自然日内已通过 TradeLearn 风控的下单笔数 |
+| `quote_max_age_ms`、`max_spread_ticks` | 已可见双边报价的最大年龄（毫秒）及最大点差（跳）。缺少所需报价资料时拒单 |
+| `max_order_rate`、`max_notional_per_order` | 原生提交速率和单笔名义金额。TradeLearn 把速率转换为 Nautilus 参数，金额按交易品种展开，单位是品种报价币种 |
+
+风控在运行本机执行并写交易日志。启用风控时，保持本地日志开启，远端发送可以独立关闭。若回测只有 OHLCV，按报价年龄或点差设限会因缺少双边价格或精度而拒单。需验证原生执行细节时使用官方 Nautilus 离线回放。
+
+启用实盘日志时，启动校验要求执行网关实现风控读取、准入及拒单清理接口，并要求策略已绑定 `monitor_logger`。配置 `setrisk` 时必须启用本地日志，缺少所需接口会在策略启动时列出。

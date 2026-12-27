@@ -413,11 +413,49 @@ class NautilusStore:
         native = getattr(getattr(self, 'config', None), 'logging', None)
         return diagnostic_config(self._diagnostic_logging, native=native, directory=directory)
 
+    def _node_builder(self, name):
+        from nautilus_trader.live import LiveNodeBuilder, LiveRiskEngineConfig
+
+        builder = LiveNodeBuilder.from_config(
+            name, self.config, data_factories=self.data_factories, exec_factories=self.exec_factories,
+        )
+        limits = self._broker._risk_limits
+        if self._engine is None:
+            if limits.max_notional_per_order is not None:
+                raise ValueError('setrisk max_notional_per_order requires bound strategy data')
+            instruments = set()
+        else:
+            instruments = {data.bar_type.instrument_id for data in self._engine.datas}
+        updates = limits.native_options(instruments)
+        if not updates:
+            return builder
+        current = self.config.risk_engine
+        if current.bypass:
+            raise ValueError('setrisk requires active Nautilus pre-trade checks')
+        if ('max_order_submit_rate' in updates and current.max_order_submit_rate != '100/00:00:01'
+                and current.max_order_submit_rate != updates['max_order_submit_rate']):
+            raise ValueError('setrisk max_order_rate conflicts with LiveRiskEngineConfig.max_order_submit_rate')
+        if 'max_notional_per_order' in updates:
+            for key, value in updates['max_notional_per_order'].items():
+                if key in current.max_notional_per_order and str(current.max_notional_per_order[key]) != str(value):
+                    raise ValueError(f'setrisk max_notional_per_order conflicts with LiveRiskEngineConfig for {key}')
+        values = dict(
+            bypass=False, max_order_submit_rate=current.max_order_submit_rate,
+            max_order_modify_rate=current.max_order_modify_rate,
+            max_notional_per_order=current.max_notional_per_order,
+            full_position_exit_venues=current.full_position_exit_venues, debug=current.debug,
+        )
+        if 'max_notional_per_order' in updates:
+            updates['max_notional_per_order'] = {
+                **current.max_notional_per_order, **updates['max_notional_per_order'],
+            }
+        values.update(updates)
+        return builder.with_risk_engine_config(LiveRiskEngineConfig(**values))
+
     def _build_node(self):
-        from nautilus_trader.live import LiveNodeBuilder
-        return LiveNodeBuilder.from_config('TradeLearn', self.config,
-            data_factories=self.data_factories, exec_factories=self.exec_factories
-        ).with_logging(self.get_logging_config(directory=str(self.state_path / 'diagnostics'))).build()
+        return self._node_builder('TradeLearn').with_logging(
+            self.get_logging_config(directory=str(self.state_path / 'diagnostics')),
+        ).build()
 
     def _prepare_runtime(self, runtime):
         from tradelearn.core.strategy_events import ObserverSpec
@@ -601,6 +639,14 @@ class NautilusStore:
             remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
         self._resolve_default_identity(engine)
+        self._broker._load_risk_limits(Path.cwd())
+        self._broker._monitoring = remote is not False
+        self._broker._risk_started = True
+        if remote is False:
+            from tradelearn.core.local_risk import RiskLimits
+
+            if self._broker._risk_limits != RiskLimits():
+                raise ValueError('setrisk requires the local order log')
         try:
             asyncio.get_running_loop()
         except RuntimeError:
