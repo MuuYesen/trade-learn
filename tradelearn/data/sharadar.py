@@ -1,7 +1,8 @@
-"""Sharadar (api.sharadar.com) US reference-data adapter: SPY adjusted closes, SEP daily bars, ticker sectors.
+"""Sharadar (api.sharadar.com) US reference-data adapter.
 
-Implements ``ReferenceDataProvider`` for US: SPY adjusted closes, SEP bars, ticker sectors, S&P 500 members
-weighted by ``marketcap`` (approximation of the float-adjusted index) and ``daily`` valuation/liquidity. The API key is held in memory only and never appears in errors.
+Implements ``ReferenceDataProvider`` for US: SPY adjusted closes, SEP bars, ticker sectors, S&P 500
+members weighted by ``marketcap`` (approximation of the float-adjusted index) and ``daily``
+valuation/liquidity. The API key is held in memory only and never appears in errors.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ _COLUMNS = ["open", "high", "low", "close", "volume", "closeadj"]
 
 
 class SharadarProvider:
-    """Daily US prices and sectors from Sharadar. Adjustment follows ``closeadj`` (splits and dividends)."""
+    """Daily US prices and sectors from Sharadar; adjusted by ``closeadj`` (splits, dividends)."""
 
     ENDPOINT = "https://api.sharadar.com/v1.0/data"
     ROW_LIMIT = 20000
@@ -63,7 +64,8 @@ class SharadarProvider:
     def prefetch(self, symbols, start, end):
         """Load daily prices, valuations and sectors of many tickers in a few batched requests.
 
-        Later per-ticker reads inside [start, end] are served from memory; a batch that reaches the row limit
+        Later per-ticker reads inside [start, end] are served from memory; a batch that reaches the
+        row limit
         raises instead of silently truncating.
         """
         start, end = self._date(start), self._date(end)
@@ -89,7 +91,7 @@ class SharadarProvider:
                 }
                 frame = self._transport(route, params)
                 if len(frame) >= self.ROW_LIMIT:
-                    raise ValueError("Sharadar batch may be truncated; use a smaller batch or range")
+                    raise ValueError("Sharadar batch may be truncated; use a smaller batch/range")
                 frames.append(frame)
             frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
             self._loaded[route] = (start, end, frozenset(tickers), frame)
@@ -137,12 +139,12 @@ class SharadarProvider:
         return numbers.sort_index(), ticker
 
     def index_daily_close(self, index, start, end):
-        """Adjusted close (dividends reinvested) of the benchmark fund, e.g. SPY, by session date."""
+        """Adjusted close (dividends reinvested) of the benchmark fund (e.g. SPY) by session."""
         numbers, _ = self._prices("funds", index, start, end)
         return numbers["closeadj"]
 
     def security_daily(self, symbol, start, end, *, adjust="none"):
-        """Daily Bars. ``none``: Sharadar split-adjusted prices; ``post``: OHLC scaled by closeadj/close."""
+        """Daily Bars. ``none``: split-adjusted prices; ``post``: OHLC scaled by closeadj/close."""
         if adjust not in ("none", "post"):
             raise ValueError("Unsupported Sharadar adjustment")
         numbers, ticker = self._prices("stocks", symbol, start, end)
@@ -188,7 +190,7 @@ class SharadarProvider:
         return re.sub(r"[\s/_-]+", ".", str(value).strip().upper())
 
     def _membership(self):
-        """(current set, [(date, ticker, +1 added / -1 removed)] newest first) from the SP500 table."""
+        """(current set, [(date, ticker, +1 added / -1 removed)] newest first), from SP500."""
         if self._sp500 is None:
             self._sp500 = self._transport("sp500", {})
         frame = self._sp500
@@ -206,6 +208,7 @@ class SharadarProvider:
             frame["date"][action.isin(("added", "removed"))],
             action[action.isin(("added", "removed"))],
             ticker[action.isin(("added", "removed"))],
+            strict=True,
         ):
             key = (pd.Timestamp(day).strftime("%Y-%m-%d"), name)
             net[key] = net.get(key, 0) + (1 if kind == "added" else -1)
@@ -223,7 +226,7 @@ class SharadarProvider:
         return members
 
     def _snapshot_dates(self, start, end):
-        """Last session with published daily values in each month of the range, with that day's rows."""
+        """Last session with published daily values in each month, with that day's rows."""
         out = []
         for month in pd.period_range(start, end, freq="M"):
             day = min(end, month.end_time.normalize())
@@ -241,7 +244,7 @@ class SharadarProvider:
         return out
 
     def index_weights(self, index, start, end):
-        """Month-end snapshots of S&P 500 members weighted by Sharadar ``marketcap`` (not float-adjusted)."""
+        """Month-end S&P 500 member snapshots weighted by ``marketcap`` (not float-adjusted)."""
         start, end = self._date(start), self._date(end)
         rows = []
         for day, frame in self._snapshot_dates(start, end):
@@ -261,7 +264,7 @@ class SharadarProvider:
         return pd.concat(rows).sort_values(["date", "symbol"], ignore_index=True)
 
     def daily_basic(self, symbol, start, end):
-        """``pb``, ``total_mv`` (USD) and ``turnover_rate`` (% of shares; shares = marketcap / close) by date."""
+        """``pb``, ``total_mv`` (USD), ``turnover_rate`` (% of shares = marketcap / close)."""
         start, end = self._date(start), self._date(end)
         ticker = self._ticker(symbol)
         frame = self._rows("daily", ticker, start, end)

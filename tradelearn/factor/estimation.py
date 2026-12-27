@@ -156,13 +156,13 @@ def estimate_style_exposures(
 ) -> pd.DataFrame:
     """Estimate six cross-sectional standardized exposures at the as-of close.
 
-    With ``neutral_value`` a security whose book value is not positive (``pb <= 0``, so the log is undefined)
-    gets the neutral value exposure 0 after standardization instead of staying missing; a missing ``pb`` stays
-    missing either way.
+    With ``neutral_value`` a security whose book value is not positive (``pb <= 0``, so the log is
+    undefined) gets the neutral value exposure 0 after standardization instead of staying missing;
+    a missing ``pb`` stays missing either way.
 
-    daily_basic must be indexed by symbol at as_of, with total_mv (market capitalization in any one
-    consistent currency unit; only its standardized log is used) and pb (price to book). The contract is
-    market-neutral: Tushare and Sharadar provider outputs both satisfy it unchanged.
+    daily_basic must be indexed by symbol at as_of, with total_mv (market capitalization in any
+    one consistent currency unit; only its standardized log is used) and pb (price to book). The
+    contract is market-neutral: Tushare and Sharadar provider outputs both satisfy it unchanged.
     turnover is a date-by-symbol panel of daily turnover rates. Missing prices,
     valuations and liquidity remain missing for the affected security.
     """
