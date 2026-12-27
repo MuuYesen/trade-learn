@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+import numbers
 from typing import Any
 
 import pandas as pd
@@ -83,6 +84,75 @@ class LiteStats(Mapping[str, Any]):
         return self.stats.config
 
 
+class _LiteBroker(RustBroker):
+    """Lite facade broker: reuses RustBroker while rejecting Engine-only features."""
+
+    def set_filler(self, *args: Any, **kwargs: Any) -> None:
+        """Volume fillers are only available through the Engine facade."""
+        raise NotImplementedError(
+            "Lite does not support volume fillers (set_filler); use the Engine (tradelearn.engine)"
+        )
+
+    def setstopout(self, *args: Any, **kwargs: Any) -> None:
+        """Maintenance-margin stopout is only available through the Engine facade."""
+        raise NotImplementedError(
+            "Lite does not support stopout (setstopout); use the Engine (tradelearn.engine)"
+        )
+
+    def setrisk(self, *args: Any, **kwargs: Any) -> None:
+        """Local risk limits (setrisk) are only available through the Engine facade."""
+        raise NotImplementedError(
+            "Lite does not support setrisk; use the Engine (tradelearn.engine)"
+        )
+
+    def setcommission(
+        self,
+        commission: float = 0.0,
+        margin: float | None = None,
+        mult: float = 1.0,
+        commtype: Any = None,
+        percabs: bool = True,
+        stocklike: bool = False,
+        interest: float = 0.0,
+        interest_long: bool = False,
+        leverage: float = 1.0,
+        automargin: bool = False,
+        name: str | None = None,
+        margin_init: float | None = None,
+        margin_maint: float | None = None,
+        swap_long: float | None = None,
+        swap_short: float | None = None,
+    ) -> None:
+        """Configure commission/margin while rejecting swap and borrow interest on Lite."""
+        if interest or interest_long or swap_long is not None or swap_short is not None:
+            raise NotImplementedError(
+                "Lite does not support swap or borrow interest; use the Engine (tradelearn.engine)"
+            )
+        return super().setcommission(
+            commission=commission,
+            margin=margin,
+            mult=mult,
+            commtype=commtype,
+            percabs=percabs,
+            stocklike=stocklike,
+            interest=interest,
+            interest_long=interest_long,
+            leverage=leverage,
+            automargin=automargin,
+            name=name,
+            margin_init=margin_init,
+            margin_maint=margin_maint,
+            swap_long=swap_long,
+            swap_short=swap_short,
+        )
+
+    def _configure_swap(self, *args: Any, **kwargs: Any) -> None:
+        """Swap and borrow interest are only available through the Engine facade."""
+        raise NotImplementedError(
+            "Lite does not support swap or borrow interest; use the Engine (tradelearn.engine)"
+        )
+
+
 class Backtest:
     """Tradelearn Lite quick backtest facade."""
 
@@ -104,9 +174,27 @@ class Backtest:
         storage: dict | None = None,
         match_mode: str = 'exact', # Default to exact for alignment
         periods: int | None = None,
+        spread: float = .0,
     ):
+        """Initialize a Lite backtest mapped onto the shared Engine runtime.
+
+        ``spread`` and ``margin`` follow ``backtesting.py`` parameter names,
+        defaults, and economic meaning (source: ``kernc/backtesting.py``
+        ``backtesting/backtesting.py`` lines 1200-1223, 1246-1261, 715, 734,
+        825-840) and delegate to the shared Batch-2 ``RustBroker`` matching and
+        margin paths without a second implementation:
+
+        - ``spread`` (default ``0.0``): constant relative bid-ask spread rate as
+          a fraction of price (e.g. ``0.0002``). Mapped per bar to
+          ``close * spread`` on the shared ``RustBroker`` spread path
+          (buy ``+spread/2``, sell ``-spread/2``, total ask-bid width
+          ``close * spread``).
+        - ``margin`` (default ``1.0``): required margin ratio in ``(0, 1]``
+          with no initial/maintenance distinction (leverage ``1 / margin``).
+          Mapped when ``margin < 1.0`` to
+          ``RustBroker.setcommission(margin_init=margin, margin_maint=margin, mult=1.0, leverage=1.0)``.
+        """
         unsupported = {
-            "margin": margin != 1.,
             "hedging": hedging,
             "exclusive_orders": exclusive_orders,
             "holding": bool(holding),
@@ -117,6 +205,12 @@ class Backtest:
         for name, requested in unsupported.items():
             if requested:
                 raise NotImplementedError(f"Lite Backtest does not implement non-default {name}")
+        if not isinstance(spread, numbers.Real):
+            raise TypeError("spread must be a real number")
+        spread_value = RustBroker._economic_number("spread", spread, low=0)
+        if not isinstance(margin, numbers.Real):
+            raise TypeError("margin must be a real number")
+        margin_value = RustBroker._economic_number("margin", margin, low=0, high=1, strict_low=True)
         # Return observations per year for annualized summary metrics. Unset
         # infers intraday frequency and keeps 252 for daily data; pass 365 for
         # markets trading every calendar day.
@@ -126,7 +220,8 @@ class Backtest:
         self._cash = cash
         self._commission = commission
         self._holding = holding or {}
-        self._margin = margin
+        self._margin = margin_value
+        self._spread = spread_value
         self.trade_on_close = trade_on_close
         self.hedging = hedging
         self.exclusive_orders = exclusive_orders
@@ -147,8 +242,19 @@ class Backtest:
         self.stats_mode = stats_mode
         from tradelearn.backtest.sizer import FixedSize
         self._sizer_spec = (FixedSize, {})
-        self.broker = RustBroker(cash=cash, commission=commission, match_mode=match_mode)
-        self.broker.configure_matching(trade_on_close=self.trade_on_close)
+        self.broker = _LiteBroker(cash=cash, commission=commission, match_mode=match_mode)
+        self.broker.configure_matching(
+            trade_on_close=self.trade_on_close,
+            spread_rate=spread_value if spread_value > 0 else None,
+        )
+        if margin_value != 1.0:
+            self.broker.setcommission(
+                commission=commission,
+                margin_init=margin_value,
+                margin_maint=margin_value,
+                mult=1.0,
+                leverage=1.0,
+            )
         self.broker.execution_unavailable_reason = (
             "Lite does not support execution algorithms (TWAP); use the Engine "
             "(tradelearn.engine) with cerebro.broker.setexecution(...) or execution= on the order"

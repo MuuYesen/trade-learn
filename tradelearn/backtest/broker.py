@@ -111,6 +111,7 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
         self._step_fills_from_collect: list[Any] | CompactFillBatch | None = None
         self._active_datas: list[Any] = []
         self._spread_points = None
+        self._spread_rate = None
         self._spread_sources = {}
         self._margin_config: dict[str, Any] | None = None
         self._stopout_level: float | None = None
@@ -166,6 +167,7 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
         trade_on_close: bool | None = None,
         slippage: Any | None = None,
         commission: Any | None = None,
+        spread_rate: float | None = None,
     ) -> None:
         """Configure matching options exposed to facade runners."""
         if slippage is not None:
@@ -173,6 +175,13 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
                 raise NotImplementedError("slippage changes after native initialization are not implemented")
             kind, value = self._slippage_parameters(slippage)
             slippage = FixedSlippage(value) if kind == "fixed" else PercentSlippage(value)
+        if spread_rate is not None:
+            if self._engine is not None:
+                raise ValueError("spread must be configured before the backtest")
+            rate = self._economic_number("spread", spread_rate, low=0)
+            if rate > 0 and self._spread_points is not None:
+                raise ValueError("spread_rate and setspread points cannot be combined")
+            self._spread_rate = rate if rate > 0 else None
         if trade_on_close is not None:
             self._trade_on_close = bool(trade_on_close)
         if slippage is not None:
@@ -354,6 +363,8 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
             raise ValueError("setspread must be configured before the backtest")
         if isinstance(points, bool) or not math.isfinite(points) or points < 0:
             raise ValueError("spread points must be finite and nonnegative")
+        if self._spread_rate is not None:
+            raise ValueError("spread_rate and setspread points cannot be combined")
         self._spread_points = float(points)
 
     def _bind_spreads(self, datas):
@@ -368,13 +379,26 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
             frame = getattr(data, "_frame", None)
             column = frame is not None and "spread" in frame.columns
             aggregate_spread = frame is not None and frame.attrs.get("_execution_spread_source")
-            source = "column" if column else "points" if self._spread_points is not None else None
+            source = (
+                "column"
+                if column
+                else "points"
+                if self._spread_points is not None
+                else "rate"
+                if self._spread_rate is not None
+                else None
+            )
             sources[id(data)] = source
             if (source or aggregate_spread) and hasattr(data, "_execution_quote_values"):
                 raise ValueError("spread requires ordinary source bars, without replay/resample views")
             if source is None:
                 continue
-            spreads = np.asarray(frame["spread"], dtype=float) if column else self._spread_points
+            if source == "column":
+                spreads = np.asarray(frame["spread"], dtype=float)
+            elif source == "rate":
+                spreads = np.asarray(data._close, dtype=float) * self._spread_rate
+            else:
+                spreads = self._spread_points
             prices = np.asarray(data._low, dtype=float)
             invalid = ~np.isfinite(spreads) | (spreads < 0) | ~np.isfinite(prices) | (prices <= spreads / 2)
             if np.any(invalid):
@@ -384,9 +408,11 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
             if len(timestamps) > 1 and np.any(timestamps[1:] <= timestamps[:-1]):
                 raise ValueError(f"spread requires unique increasing execution bars for {symbol}")
             profiles.append((symbol, timestamps.tolist(),
-                             spreads.tolist() if column else [spreads] * len(timestamps)))
+                             [spreads] * len(timestamps) if source == "points" else spreads.tolist()))
         if self._spread_points is not None and "points" not in sources.values():
             raise ValueError("setspread points are unused because all feeds supply spread")
+        if self._spread_rate is not None and "rate" not in sources.values():
+            raise ValueError("spread rate is unused because all feeds supply spread")
         if self._engine is not None and profiles:
             configure = getattr(self._engine, "configure_spreads", None)
             if configure is None:
@@ -468,16 +494,15 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
     def _configure_rate_margin(self, factory, *, commission, margin, mult, commtype, percabs,
                                stocklike, interest, interest_long, leverage, automargin, name,
                                margin_init, margin_maint):
-        if not callable(factory):
-            raise NotImplementedError("margin_init/margin_maint are available on the Engine broker")
         if self._engine is not None:
             raise NotImplementedError("commission changes after native initialization are not implemented")
         if margin not in (None, 0):
             raise ValueError("margin (Backtrader fixed amount) and margin_init cannot be combined")
         if margin_init is None:
             raise ValueError("margin_maint requires margin_init")
-        if (commtype not in (None, factory.COMM_PERC) or stocklike or interest or interest_long
-                or automargin or name is not None):
+        comm_perc = factory.COMM_PERC if callable(factory) else None
+        if ((commtype is not None and commtype != comm_perc) or (not callable(factory) and not percabs)
+                or stocklike or interest or interest_long or automargin or name is not None):
             raise NotImplementedError("rate margin supports only percentage commission without interest, automargin or names")
         initial = self._economic_number("margin_init", margin_init, low=0, high=1, strict_low=True)
         maintenance = initial if margin_maint is None else self._economic_number(
@@ -485,11 +510,14 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
         multiplier = self._economic_number("mult", mult, low=0, strict_low=True)
         levered = self._economic_number("leverage", leverage, low=1)
         self._economic_number("commission", commission, low=0)
-        # The comminfo is only the BT sizing estimate; Rust owns the account.
-        info = factory(commission=commission, mult=multiplier, commtype=factory.COMM_PERC,
-                       percabs=percabs, stocklike=False, leverage=1.0,
-                       automargin=multiplier * initial / levered)
-        self._set_comminfo(info)
+        if callable(factory):
+            # The comminfo is only the BT sizing estimate; Rust owns the account.
+            info = factory(commission=commission, mult=multiplier, commtype=factory.COMM_PERC,
+                           percabs=percabs, stocklike=False, leverage=1.0,
+                           automargin=multiplier * initial / levered)
+            self._set_comminfo(info)
+        else:
+            self._configure_commission(commission=commission, mult=multiplier)
         self._margin_config = {"mode": "rate", "initial": initial, "maintenance": maintenance,
                                "leverage": levered, "mult": multiplier, "commission": None}
 
@@ -1002,6 +1030,10 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
             spread = getattr(order, "_spread_at_close", None)
             if spread is None:
                 spread = order.data.get_value("spread")
+        elif source == "rate":
+            spread = getattr(order, "_spread_at_close", None)
+            if spread is None:
+                spread = float(order.data.get_value("close")) * self._spread_rate
         if self._filler_perc is not None:
             self._fills[-1].update(remaining_qty=abs(order.executed.remsize),
                                    bar_volume=order.data.get_value("volume"))
@@ -1247,7 +1279,7 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
         self._bound_orders.add(id(order))
         owner=self._order_owners.get(id(order))
         reference=float(order.created.price)
-        if self._bt_notifications and getattr(owner,'_bt_minperiods',False) and math.isfinite(reference):
+        if (self._margin_config is not None or (self._bt_notifications and getattr(owner,'_bt_minperiods',False))) and math.isfinite(reference):
             self._submission_checks[rust_ref]=reference
 
         self._control_updates[id(order)] = order
@@ -1267,6 +1299,8 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
             self._market_close_updates[rust_ref]=float(order.created.pclose)
             if self._spread_sources.get(id(order.data)) == "column":
                 order._spread_at_close = order.data.get_value("spread")
+            elif self._spread_sources.get(id(order.data)) == "rate":
+                order._spread_at_close = float(order.data.get_value("close")) * self._spread_rate
         for other in self._orders if self._oco_order_count else ():
             if other.oco is order and id(other) in self._bound_orders:
                 self._control_updates[id(other)] = other

@@ -335,7 +335,7 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
 
     # 2. Initialize Sizer & Analyzers
     sizer_cls, sizer_kwargs = cerebro._sizer_spec
-    strategy.setsizer(sizer_cls(**sizer_kwargs))
+    CoreStrategy.setsizer(strategy, sizer_cls(**sizer_kwargs))
 
     # Support indicators from both facades
     indicators = getattr(strategy, "_indicators", [])

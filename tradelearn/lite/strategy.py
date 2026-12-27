@@ -363,3 +363,9 @@ class Strategy(CoreStrategy):
     def start_on_bar(self, n: int) -> None:
         """Start ``next`` no earlier than bar index ``n``."""
         self.start_on_day(n)
+
+    def setsizer(self, sizer: Any, name: Any = None) -> Any:
+        """Refuse custom sizers on the Lite facade."""
+        raise NotImplementedError(
+            "Lite does not support custom sizers; use the Engine (tradelearn.engine)"
+        )
