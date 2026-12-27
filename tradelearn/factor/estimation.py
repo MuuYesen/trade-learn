@@ -152,10 +152,17 @@ def estimate_style_exposures(
     *,
     as_of,
     lookback: int = 60,
+    neutral_value: bool = False,
 ) -> pd.DataFrame:
     """Estimate six cross-sectional standardized exposures at the as-of close.
 
-    daily_basic must be indexed by symbol at as_of, with total_mv and pb.
+    With ``neutral_value`` a security whose book value is not positive (``pb <= 0``, so the log is
+    undefined) gets the neutral value exposure 0 after standardization instead of staying missing;
+    a missing ``pb`` stays missing either way.
+
+    daily_basic must be indexed by symbol at as_of, with total_mv (market capitalization in any
+    one consistent currency unit; only its standardized log is used) and pb (price to book). The
+    contract is market-neutral: Tushare and Sharadar provider outputs both satisfy it unchanged.
     turnover is a date-by-symbol panel of daily turnover rates. Missing prices,
     valuations and liquidity remain missing for the affected security.
     """
@@ -203,7 +210,10 @@ def estimate_style_exposures(
     )
     raw = raw.where(np.isfinite(raw))
     scale = raw.std(ddof=0)
-    return (raw - raw.mean()).div(scale.mask(scale == 0, 1))
+    exposures = (raw - raw.mean()).div(scale.mask(scale == 0, 1))
+    if neutral_value:
+        exposures.loc[pb.notna() & (pb <= 0), "value"] = 0.0
+    return exposures
 
 
 def estimate_style_factor_returns(exposures: pd.DataFrame, asset_returns: pd.Series) -> pd.Series:
@@ -236,6 +246,7 @@ def estimate_style_model(
     as_of,
     return_date,
     lookback: int = 60,
+    neutral_value: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build one session of inputs for PerformanceAttribution.
 
@@ -245,7 +256,13 @@ def estimate_style_model(
     daily results on each axis-0 index before passing to PerformanceAttribution.
     """
     exposures = estimate_style_exposures(
-        adjusted_close, benchmark_close, daily_basic, turnover, as_of=as_of, lookback=lookback
+        adjusted_close,
+        benchmark_close,
+        daily_basic,
+        turnover,
+        as_of=as_of,
+        lookback=lookback,
+        neutral_value=neutral_value,
     )
     as_of, return_date = pd.Timestamp(as_of), pd.Timestamp(return_date)
     sessions = _series_dates(benchmark_close, "benchmark_close").index

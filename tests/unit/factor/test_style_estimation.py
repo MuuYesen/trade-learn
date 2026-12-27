@@ -81,3 +81,47 @@ def test_estimated_market_model_parity_uses_only_history():
     assert model["exposures"]["stock"]["market"] == pytest.approx(1.5)
     assert model["metadata"]["alphas"]["stock"] == pytest.approx(0.001)
     assert model["metadata"]["observations"] == 6
+
+
+def test_style_exposures_do_not_depend_on_market_value_currency_unit():
+    """total_mv is any one consistent currency unit: only its standardized log is used."""
+    rng = np.random.default_rng(7)
+    dates = pd.date_range("2024-01-01", periods=22)
+    assets = [f"s{i}" for i in range(10)]
+    benchmark = pd.Series(100 * np.cumprod(1 + rng.normal(0, 0.02, len(dates))), index=dates)
+    closes = pd.DataFrame(
+        100 * np.cumprod(1 + rng.normal(0, 0.02, (22, 10)), axis=0), index=dates, columns=assets
+    )
+    basic = pd.DataFrame(
+        {"total_mv": np.exp(rng.normal(size=10)), "pb": np.exp(rng.normal(size=10))}, index=assets
+    )
+    turnover = pd.DataFrame(rng.uniform(size=(22, 10)), index=dates, columns=assets)
+    args = dict(as_of=dates[-1], lookback=20)
+    base = estimate_style_exposures(closes, benchmark, basic, turnover, **args)
+    scaled = basic.assign(total_mv=basic["total_mv"] * 1e6)
+    other = estimate_style_exposures(closes, benchmark, scaled, turnover, **args)
+    pd.testing.assert_frame_equal(base, other)
+
+
+def test_neutral_value_gives_nonpositive_book_a_zero_value_exposure_only_when_asked():
+    rng = np.random.default_rng(11)
+    dates = pd.date_range("2024-01-01", periods=22)
+    assets = [f"s{i}" for i in range(10)]
+    benchmark = pd.Series(100 * np.cumprod(1 + rng.normal(0, 0.02, len(dates))), index=dates)
+    closes = pd.DataFrame(
+        100 * np.cumprod(1 + rng.normal(0, 0.02, (22, 10)), axis=0), index=dates, columns=assets
+    )
+    basic = pd.DataFrame(
+        {"total_mv": np.exp(rng.normal(size=10)), "pb": np.exp(rng.normal(size=10))}, index=assets
+    )
+    basic.loc["s0", "pb"] = -2.0
+    basic.loc["s1", "pb"] = np.nan
+    turnover = pd.DataFrame(rng.uniform(size=(22, 10)), index=dates, columns=assets)
+    args = dict(as_of=dates[-1], lookback=20)
+    kept = estimate_style_exposures(closes, benchmark, basic, turnover, **args)
+    assert np.isnan(kept.loc["s0", "value"]) and np.isnan(kept.loc["s1", "value"])
+    neutral = estimate_style_exposures(
+        closes, benchmark, basic, turnover, neutral_value=True, **args
+    )
+    assert neutral.loc["s0", "value"] == 0.0 and np.isnan(neutral.loc["s1", "value"])
+    pd.testing.assert_frame_equal(kept.drop(index="s0"), neutral.drop(index="s0"))

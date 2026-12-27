@@ -113,6 +113,10 @@ def reference_data_provider(
 ) -> ReferenceDataProvider:
     """Select a provider by market without contacting the network."""
     market = market.strip().upper()
+    if market == "US":
+        from tradelearn.data.sharadar import SharadarProvider
+
+        return SharadarProvider(api_key=token, transport=transport, cache=cache)
     if market != "CN":
         raise UnsupportedReferenceMarketError(market)
 
