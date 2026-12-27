@@ -170,6 +170,12 @@ def test_capabilities_detect_without_calling():
     assert called == []
 
 
+def test_installed_tradelearn_exposes_sentinel_capability():
+    tradelearn = pytest.importorskip("tradelearn")
+    caps = checks.capabilities(tradelearn)
+    assert caps["sentinel"] == "可用"
+
+
 def test_save_local_evidence_writes_json_without_mlflow(tmp_path):
     sys.modules.pop("mlflow", None)
     records = [{"format": "tradelearn.search.trial.v1", "index": 0, "status": "completed",
@@ -275,10 +281,24 @@ def test_lite_optimize_not_used_for_selection():
     assert "return_pct" in routes
 
 
-def test_sentinel_is_not_claimed_available():
+def test_sentinel_is_preferred_with_guardrails():
+    skill = _text("SKILL.md")
+    routes = _text("routes.md")
     live = _text("live-review.md")
-    assert "没有 `tradelearn.sentinel`" in live
-    assert "暂停" in live
+    assert "没有 `tradelearn.sentinel`" not in live
+    assert "暂不可用" not in live
+    assert "方式 A：Sentinel 只读查询（首选）" in live
+    assert "tradelearn.sentinel" in live and "describe()" in live
+    assert "以 Sentinel" in live and "截止时间" in live
+    assert "退路" in live and "方式 B" in live and "方式 C" in live
+    assert "禁止自己拼接口地址" in live and "禁止向用户索要" in live
+    assert "不要自己拼接口地址" in live and "不要让用户把凭据交给你" in live
+    assert "tradelearn.sentinel" in skill and "首选" in skill
+    assert "不要自己拼接口地址" in skill and "不要向用户索要凭据" in skill
+    assert "tradelearn.sentinel" in routes and "不要自己拼接口地址" in routes
+    live_route = _route("只读复盘")
+    assert "首选方式 A" in live_route and "describe()" in live_route
+    assert "不索要凭据" in live_route and "不自拼接口地址" in live_route
     assert "当前版本为 `leafquant_monitor.codec.decode_fact`" not in live
 
 

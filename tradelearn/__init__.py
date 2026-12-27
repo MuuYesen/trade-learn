@@ -23,6 +23,10 @@ def __getattr__(name: str) -> Any:
         return importlib.import_module("tradelearn.indicators.tv")
     if name == "optimize":
         return importlib.import_module("tradelearn.optimize")
+    if name == "query":
+        return importlib.import_module("tradelearn.query")
+    if name == "sentinel":
+        return importlib.import_module("tradelearn.sentinel")
     if name == "lab":
         return importlib.import_module("tradelearn.lab")
     if name == "cli":

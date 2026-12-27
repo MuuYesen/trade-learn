@@ -28,28 +28,36 @@
 - 开局差**不是**证伪，除非触发了事先写好的停用条件。
 - 实盘观测按有效观测数计（`validation.md` 第三节）。
 
-**复盘在哪里做**：用户下载的原文（第三节方式 C）在任何环境都能复盘，包括 Muse 这类云电脑。读本机日志（方式 B）需要在跑实盘的那台机器上。不要让用户把凭据交给你。
+**复盘在哪里做**：首选在任何具备网络和只读查询凭据的环境通过 Sentinel 只读查询（第三节方式 A，`tradelearn.sentinel.QueryClient`）取数；若当前环境无法使用只读查询，再退回跑实盘机器上的本机日志（方式 B）或用户从 Sentinel 下载的原文（方式 C）。**不要让用户把凭据交给你，也不要自己拼接口地址去请求。**
 
 ## 三、取实盘数据
 
-先判断在不在实盘机器上（方式 A 暂不可用）：本机有实盘进程的状态目录、能读到 `<state_dir>` 下递归查找到的 `segments/*.log`（按策略身份可能分在子目录或 `logs/` 下，用 `**/segments/*.log` 查找），就是在实盘机器上。然后按顺序选择第一种可用的方式。
+按顺序选择第一种可用的方式（首选方式 A；无法使用只读查询时，再退回方式 B 或 C）：
 
-### 方式 A：Sentinel 只读查询（暂不可用）
+### 方式 A：Sentinel 只读查询（首选）
 
-当前发行版没有 `tradelearn.sentinel`，只读查询客户端的实施已暂停；能力核验（`routes.md` 第零节）中 `sentinel` 为"缺失"。不要尝试其他接口名，也不要自己拼接口地址去请求。直接用方式 B 或 C。将来版本提供时，也只做只读查询，以它给出的口径和数据截止时间为准，并先查看它自带的字段说明再写查询。
+先做能力核验（`routes.md` 第零节），确认 `sentinel` 为"可用"后，使用 `tradelearn.sentinel.QueryClient`（与 `tradelearn.query.QueryClient` 同一实现，默认连接 `https://sentinel.leafquant.com`）。**禁止自己拼接口地址去请求，禁止向用户索要或写入凭据**（仅使用环境中已配置好的只读查询凭据）。凭据由用户在 Sentinel 首页「接入指南」第 5 节「用程序读取数据」生成查询密钥（只显示一次，可轮换，只能查询），保存到环境变量或本地文件后再运行；没有时请用户自行配置，不要在对话里索取。
 
-### 方式 B：本机的实盘日志
+1. **先 `connect()` 再 `describe()`**：连接令牌约 60 秒有效，过期后重新 `connect()`。每次开始查询前**先调用 `describe()`**，查看 `apis`、`bindings`（`binding_id`、`generation`、`visible_rows`）、`sources`（已登记关系与列）、`metrics`（可查指标族、绑定与最大跨度）和 `day_format`（`YYYYMMDD`），**不得猜测表名、视图名、列名或指标名**。`sources[*].definitions` 给出每个视图、每个字段的口径（单位、符号、归日规则、缺值含义），**按它解释数字**，不要凭字段名猜；`undefined_columns` 里的字段口径尚未定义，只描述不推断，并在报告里写明。
+2. **按能力查询并遵守限制**：
+   - `sql(statement, parameters=())`：只读一条 `SELECT`，视图必须带 `leafquant_batch.` 前缀且写明列名（`select *` 会被拒绝，可用 `count(*)`），单次限 1 秒、500 行、256 KiB；必须按 `binding_id`、`generation` 与 `day`（`YYYYMMDD`）范围分页查询。常见已登记关系为元数据表 `results` 以及 `review_fills_v`、`review_roundtrips_v`、`review_exec_fills_v`、`review_cost_hist_v`、`review_daily_v`、`review_attribution_v`（实际以 `describe()["sources"]` 为准）。
+   - `records(binding_id, file_key, offset=0, kinds=...)`：按记录类型分页读取完整日志记录（优先于 `logs` 块）；或用 `files(binding_id, "YYYYMMDD")` 与 `download(binding_id, file_key)` 取完整原文。
+   - `metrics(endpoint, ...)`：仅查询 `describe()["metrics"]` 列出的已登记绑定与指标族，且跨度不超过 `max_range_seconds`。
+   - 不想手写 SQL 时用 `RestrictedQuery(client, binding_id, generation, start, end).run({"view": ..., "select": [...], "where": [[列, 比较符, 值]], "group_by": [...], "order_by": [...], "limit": n})`：只能选 `describe()` 登记的视图与列，强制限定绑定、代次与区间，聚合限 `count/sum/avg/min/max`，行数与字符数有上限（`QueryRejected` 说明被拒原因）。
+3. **口径与截止时间**：实盘数值口径与数据截止时间（如 `results` 表的 `as_of` / `committed_at`）**一律以 Sentinel 返回为准**，不从原始日志另算一套替代它。
 
-策略运行时会把日志先写在本机的状态目录里：`<state_dir>` 下递归查找到的 `segments/*.log`（按策略身份可能分在子目录或 `logs/` 下，用 `**/segments/*.log` 查找）。
+### 方式 B：本机的实盘日志（退路）
+
+当方式 A 不可用（例如 `sentinel` 缺失、无查询凭据），或需要核查尚未上传的本地分段时，若本机有实盘进程的状态目录并能读到 `<state_dir>` 下递归查找到的 `segments/*.log`（按策略身份可能分在子目录或 `logs/` 下，用 `**/segments/*.log` 查找），只读本机日志：
 
 - 每行一条 JSON 记录；**只用以换行结尾的完整行**，最后一行如果没有换行，说明写入被中断，忽略它。
 - 每条记录带策略、账户、来源和字段。TradeLearn 发行包里没有确认可用的解码函数（`tradelearn.strategy_logging` 只是转发到另行安装的 `leafquant_monitor`）：先做能力核验，已安装包确实提供解码函数时才用，否则按原文 JSON 字段读，并在报告里写明。
 - 常见的记录类型：信号（`SIGNAL_START`）、风控检查（`RISK_CHECK`）、下单（`ORDER_SEND`）、交易所确认（`EXCHANGE_ACK`）、成交（`ORDER_FILL`）、行情观测（`BAR_OBSERVATION`）、心跳（`HEARTBEAT`）。
 - 只读，不要改动或移动这些文件——它们是发往 Sentinel 的原件。
 
-### 方式 C：用户下载的原文
+### 方式 C：用户下载的原文（退路）
 
-用户可以在 Sentinel 的「日志」页面下载原始文件交给你，格式和方式 B 相同。
+当方式 A 与方式 B 都不可用时，用户可以在 Sentinel 的「日志」页面下载原始文件交给你，格式和方式 B 相同。
 
 ## 四、先核账
 
@@ -162,7 +170,7 @@ Sentinel 已经把实盘数据算成了复盘结果。**先读这些结果，以
 | **看板时序**：权益、持仓、成交、运行状态 | 整体表现与运行是否正常 | 先排除断线、停机、拒单这类运行问题（第五节）；再把实盘权益放到回测的模拟分布里看落在哪个分位 |
 | **原始日志**：信号、风控、下单、确认、成交、行情观测 | 每一笔到底发生了什么 | 和回测在同一时点的信号与成交逐笔对齐（第六节的差异账本），找漏单、多单和价格偏差 |
 
-这些结果目前从用户下载的文件或 Sentinel 页面得到；不要假设有查询接口。
+这些结果优先通过方式 A（`tradelearn.sentinel.QueryClient` 先 `describe()` 再 `sql()` / `records()` / `metrics()` / `files()`）读取，以 Sentinel 的口径和数据截止时间为准；无法使用只读查询时，再从用户下载的文件或 Sentinel 页面得到。不要自己拼接口地址去请求。
 
 ## 十、按策略类型看重点
 
@@ -176,7 +184,7 @@ Sentinel 已经把实盘数据算成了复盘结果。**先读这些结果，以
 
 例如"复盘一下这周的实盘，和回测比滑点差多少"。按这个顺序做，不要先问细节：
 
-1. 确定策略：从本机 `<state_dir>` 下递归查找到的 `segments/*.log`（按策略身份可能分在子目录或 `logs/` 下，用 `**/segments/*.log` 查找） 里的策略字段，或用户下载的原文里确定。用户有多个策略又没说清时，列出来让用户选；什么数据都拿不到时，请用户从 Sentinel「日志」页下载原文（第三节方式 C）。
+1. 确定策略与数据源：优先使用方式 A（`tradelearn.sentinel.QueryClient` 调用 `connect()` 与 `describe()` 查看 `bindings` 列表）；无法使用只读查询时，再从本机 `<state_dir>` 下递归查找到的 `segments/*.log`（按策略身份可能分在子目录或 `logs/` 下，用 `**/segments/*.log` 查找）里的策略字段，或用户下载的原文里确定。用户有多个策略又没说清时，列出来让用户选；什么数据都拿不到时，请用户自行配置只读查询凭据或从 Sentinel「日志」页下载原文（第三节方式 C），不要索要凭据。
 2. 定窗口：用户说的区间；没说就取最近一周，并写明。同时确认窗口内**策略版本**有没有变——跨版本的数据要分开看。
 3. **核账**（第四节）：数据完整、账户闭合。账不平，先报告账的问题。
 4. **确认按设计运行**（第五节）：看板时序里的断线、停机、拒单，以及版本和规则执行。运行有问题，先报告运行问题，再谈策略。
