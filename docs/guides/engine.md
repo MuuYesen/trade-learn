@@ -38,7 +38,7 @@ TL额外能力从独立模块接入：
 | MLflow | `tradelearn.integrations.mlflow.log(strategies, research_result=...)`，运行后显式记录 |
 | 简单网格 | `tradelearn.integrations.search.grid_search`，不属于BT facade |
 
-Engine根不再导出DataFeed、Params、Runtime、成本类、目标约束、grid_search、日志策略、TV/TDX/PTA或Sizer具体类。Feed使用`bt.feeds.PandasData`，Sizer使用`bt.sizers.FixedSize/PercentSizer/AllInSizer`。PTA退出；指标来源通过`tradelearn.indicators`选择，资格以[指标指南](indicators.md)为准。
+Engine根不再导出DataFeed、Params、Runtime、成本类、目标约束、grid_search、日志策略、TV/TDX/PTA或Sizer具体类。Feed使用`bt.feeds.PandasData`，Sizer使用`bt.sizers.FixedSize/FixedSizeTarget/FixedReverser/PercentSizer/PercentSizerInt/AllInSizer/AllInSizerInt`。PTA退出；指标来源通过`tradelearn.indicators`选择，资格以[指标指南](indicators.md)为准。
 
 策略基类不自动注入研究结果；使用自己的参数与状态显式提供组件/部署bundle，研究组件登记与执行沿[研究指南](research.md)。未实现的多tradeid账本明确拒绝。回测通过不代表NA/券商组合合格；实际支持和拒绝见实时指南。
 
