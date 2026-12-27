@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
-from typing import Mapping
 
 __all__ = [
     "TWAP_ALGORITHM_ID",
@@ -57,10 +57,16 @@ class QuantitySpec:
     def __post_init__(self) -> None:
         if type(self.size_precision) is not int or self.size_precision < 0:
             raise ValueError("size_precision must be a non-negative integer")
-        if not isinstance(self.size_increment, Decimal) or not self.size_increment.is_finite() or self.size_increment <= 0:
+        if (
+            not isinstance(self.size_increment, Decimal)
+            or not self.size_increment.is_finite()
+            or self.size_increment <= 0
+        ):
             raise ValueError("size_increment must be a positive finite Decimal")
         if self.min_quantity is not None and (
-            not isinstance(self.min_quantity, Decimal) or not self.min_quantity.is_finite() or self.min_quantity <= 0
+            not isinstance(self.min_quantity, Decimal)
+            or not self.min_quantity.is_finite()
+            or self.min_quantity <= 0
         ):
             raise ValueError("min_quantity must be a positive finite Decimal or None")
         if self.increment_precision > self.size_precision:
@@ -68,7 +74,7 @@ class QuantitySpec:
 
     @property
     def increment_precision(self) -> int:
-        """Decimal places of ``size_increment`` ignoring trailing zeros (rc7 min_size_increment_precision)."""
+        """Decimal places of ``size_increment`` ignoring trailing zeros."""
         return max(0, -self.size_increment.normalize().as_tuple().exponent)
 
 
@@ -130,7 +136,7 @@ def interval_to_ns(interval_secs: float) -> int:
 
 
 def _make_qty(value: Decimal, spec: QuantitySpec) -> Decimal:
-    """``try_make_qty_from_decimal``: ties-to-even at increment precision, zero from positive is an error."""
+    """``try_make_qty_from_decimal``: ties-to-even at increment precision, zero is an error."""
     rounded = value.quantize(Decimal(1).scaleb(-spec.increment_precision), rounding=ROUND_HALF_EVEN)
     if value > 0 and rounded == 0:
         raise ValueError("value rounded to zero for quantity")
@@ -171,7 +177,9 @@ def plan_twap(
     if count == 0:
         raise TwapPlanError("num_intervals is 0")
     if count > MAX_TWAP_SLICES:
-        raise TwapPlanError(f"num_intervals={count} exceeds the supported maximum {MAX_TWAP_SLICES}")
+        raise TwapPlanError(
+            f"num_intervals={count} exceeds the supported maximum {MAX_TWAP_SLICES}"
+        )
 
     floored = _floor_div(total, count, spec.size_precision)
     try:
@@ -194,9 +202,13 @@ def plan_twap(
     if interval_ns == 0:
         raise TwapPlanError(f"interval_secs={_rust_f64(interval)} rounds to a zero duration")
     if interval_ns > _U64_MAX:
-        raise TwapPlanError(f"interval_secs={_rust_f64(interval)} exceeds the clock nanosecond range")
+        raise TwapPlanError(
+            f"interval_secs={_rust_f64(interval)} exceeds the clock nanosecond range"
+        )
     if now_ns is not None and now_ns + interval_ns > _U64_MAX:
-        raise TwapPlanError(f"interval_secs={_rust_f64(interval)} exceeds the clock timestamp headroom")
+        raise TwapPlanError(
+            f"interval_secs={_rust_f64(interval)} exceeds the clock timestamp headroom"
+        )
 
     quantities = [per_slice] * count
     if remainder > 0:
@@ -213,7 +225,7 @@ def plan_twap(
     return TwapPlan(horizon, interval, interval_ns, slices)
 
 
-# --- order-level API shared by the simulated and the native broker --------------------------------------
+# --- order-level API shared by the simulated and the native broker ----------------------------
 
 _ABSENT = object()
 _PARAM_KEYS = ("horizon_secs", "interval_secs")
@@ -242,7 +254,9 @@ def _seconds(name: str, value: object) -> float:
     return number
 
 
-def make_execution_spec(algorithm: object, horizon_secs: object, interval_secs: object) -> ExecutionSpec:
+def make_execution_spec(
+    algorithm: object, horizon_secs: object, interval_secs: object,
+) -> ExecutionSpec:
     if algorithm != "twap" or type(algorithm) is not str:
         raise ValueError("execution must be 'twap' or None")
     if horizon_secs is None or interval_secs is None:
@@ -271,7 +285,9 @@ def resolve_order_execution(
     if choice is not _ABSENT and choice is not None and (
         "exec_algorithm_id" in controls or "exec_algorithm_params" in controls
     ):
-        raise ValueError("execution= cannot be combined with native exec_algorithm_id/exec_algorithm_params")
+        raise ValueError(
+            "execution= cannot be combined with native exec_algorithm_id/exec_algorithm_params"
+        )
     if choice is _ABSENT:
         if horizon is not None or interval is not None:
             raise ValueError("horizon_secs/interval_secs require execution='twap'")
@@ -298,8 +314,14 @@ class ExecutionBroker:
     _execution_default: ExecutionSpec | None = None
     _execution_started = False
 
-    def setexecution(self, algorithm: object = None, *, horizon_secs: object = None, interval_secs: object = None):
-        """Set (``"twap"`` with seconds) or clear (``None``) the default for standalone Market orders."""
+    def setexecution(
+        self,
+        algorithm: object = None,
+        *,
+        horizon_secs: object = None,
+        interval_secs: object = None,
+    ):
+        """Set (``"twap"`` with seconds) or clear (``None``) the default for Market orders."""
         if self._execution_started:
             raise RuntimeError("setexecution must be called before the broker starts")
         if algorithm is None:

@@ -417,6 +417,11 @@ class _RuntimeBridge(RiskGateway):
         broker = getattr(self, 'frontend_broker', None)
         if broker is not None:
             broker._release_gateway(self)
+        algorithms = self.__dict__.pop('_tl_exec_algorithms', None)
+        if algorithms:
+            for algorithm in algorithms.values():
+                if hasattr(algorithm, 'set_intent_sink'):
+                    algorithm.set_intent_sink(None)
         logger = getattr(self, 'logger', None)
         if logger is not None and getattr(logger._monotonic_ns, '__self__', None) is self:
             # The SDK method delegates to this exact shared clock. A retained

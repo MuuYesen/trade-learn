@@ -137,3 +137,7 @@ TradeLearn 对实际送出的订单自动写 `signal`，包括方向、标的、
 每笔有效订单请求有一条本地 `risk_check`。通过时记录所检查各项的实际值和阈值；拦截时记录规则、实际值和阈值，并停在风控检查，无下单意图。Nautilus 原生拒单显示「订单拒绝(本地)」和原生原因。日内亏损触线及恢复写 `lifecycle`。控制台信号与风控行省略关联 ID，原文保留以供核对。
 
 信号落盘时，`target_position` 按品种的 `size_precision` 量化，`mid_price` 按 `price_precision` 量化。实盘精度来自 Nautilus 品种元数据。回测可通过输入 DataFrame 的 `attrs["instrument_metadata"]` 提供精度，例如 `{"price_precision": 2, "size_precision": 3}`。缺少品种精度时保留字段原值。只有可证实的双边报价才写入中间价。
+
+### TWAP 执行算法子单意图
+
+实盘启用 `execution="twap"` 时，父单按上述规则记一次 `signal`、`risk_check` 与 `order_intent`。定时器或首片释放的中间子单在进入 Nautilus 风控前经 `child_intent_sink` 各自写一条 `order_intent`：通过 `bind_order` 继承父单 `trace_id`，以当次提交时刻为时钟起点（不猜测决策入口与市场报价），并在 `details` 写入 `exec_spawn_id`（父单 `client_order_id`）、`exec_algorithm_id`（`"TWAP"`）、`spawn_seq`（切片序号）和 `planned_offset_ns`（相对父单的计划偏移纳秒）。最后一片复用父单本体，不重复写入 `order_intent`。

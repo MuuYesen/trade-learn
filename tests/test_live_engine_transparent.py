@@ -67,6 +67,9 @@ def test_plain_strategy_warmup_position_partial_and_rejection_remain_native(
     engine.addsizer(bt.sizers.FixedSize, stake=10)
 
     class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
         def add_strategy(self, actor):
             self.actor = actor
             native.add_strategy(actor)

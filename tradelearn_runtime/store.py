@@ -793,6 +793,7 @@ class NautilusStore:
             if self._host is not None:
                 self._host._release_runtime_owner()
                 self._host = _ClosedHost(self._host.frontend, getattr(self._host, 'logger', None))
+            self._exec_algorithms = ()
             from .execution import _release_exception_native_owners
             if primary is not None:
                 _release_exception_native_owners(primary)

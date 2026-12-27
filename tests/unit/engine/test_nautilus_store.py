@@ -87,6 +87,10 @@ class FakeNode:
     def __init__(self, events, error=None):
         self.events, self.error = events, error
         self.actor = None
+        self.exec_algorithms = []
+
+    def add_exec_algorithm(self, algorithm):
+        self.exec_algorithms.append(algorithm)
 
     def add_strategy(self, actor):
         self.actor = actor
@@ -192,6 +196,9 @@ def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monk
     engine.adddata(_as_feed(a.getdata(bar_type)))
     engine.addstrategy(Business, 'hello', period=3)
     class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
         def add_strategy(self, actor):
             self.actor = actor
             native.add_strategy(actor)

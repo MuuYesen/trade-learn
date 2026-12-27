@@ -94,6 +94,7 @@ def test_actual_na_callback_reads_optional_fund_source_on_the_one_runtime(tmp_pa
         engine.addanalyzer(bt.analyzers.DrawDown,_name='dd',fund=True)
         engine.addanalyzer(bt.analyzers.Returns,_name='returns',fund=True)
     class ReplayNode:
+        def add_exec_algorithm(self,algorithm):native.add_exec_algorithm(algorithm)
         def add_strategy(self,actor):self.actor=actor;native.add_strategy(actor)
         def handle(self):return NS(stop=lambda:None)
         async def run_async(self):native.run()

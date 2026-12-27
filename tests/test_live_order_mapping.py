@@ -18,6 +18,7 @@ def native_host():
         cache=NS(instrument=lambda iid:instrument,order=lambda oid:None),
         order_factory=OrderFactory(TraderId('TEST-001'),StrategyId('TL-001'),Clock.new_test()))
     host._make_order=MethodType(ExecutionHost._make_order,host)
+    host._require_tl_exec_algorithm=MethodType(ExecutionHost._require_tl_exec_algorithm,host)
     return host
 
 

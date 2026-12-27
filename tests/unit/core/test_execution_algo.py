@@ -75,14 +75,17 @@ def test_whole_when_per_slice_below_min_quantity():
 
 
 def test_zero_per_slice_value_is_whole_not_error():
-    plan = plan_twap(D("0.002"), 60, 20, BTC)  # floors to 0.000: zero is accepted, then below increment
+    # Floors to 0.000: zero is accepted, then falls below increment.
+    plan = plan_twap(D("0.002"), 60, 20, BTC)
     assert plan.whole_reason == "below_size_increment"
 
 
 def test_positive_value_rounding_to_zero_at_increment_precision_denied():
     spec = QuantitySpec(size_precision=3, size_increment=D("0.01"), min_quantity=None)
-    with pytest.raises(TwapPlanError, match="invalid qty_per_interval=0.004: value rounded to zero"):
-        plan_twap(D("0.012"), 60, 20, spec)  # 0.012/3 = 0.004 -> rounds to 0.00 at increment precision
+    msg = "invalid qty_per_interval=0.004: value rounded to zero"
+    with pytest.raises(TwapPlanError, match=msg):
+        # 0.012/3 = 0.004 -> rounds to 0.00 at increment precision.
+        plan_twap(D("0.012"), 60, 20, spec)
 
 
 def test_remainder_rounding_to_zero_denied():
@@ -93,7 +96,8 @@ def test_remainder_rounding_to_zero_denied():
 
 def test_sum_mismatch_denied_when_increment_precision_below_size_precision():
     spec = QuantitySpec(size_precision=3, size_increment=D("0.01"), min_quantity=None)
-    with pytest.raises(TwapPlanError, match="scheduled quantity 1.010 does not equal order quantity 1.009"):
+    msg = "scheduled quantity 1.010 does not equal order quantity 1.009"
+    with pytest.raises(TwapPlanError, match=msg):
         plan_twap(D("1.009"), 100, 10, spec)
 
 
@@ -177,9 +181,13 @@ def test_default_applies_to_standalone_market_only():
 
 def test_explicit_none_and_twap_are_distinguishable():
     assert resolve_order_execution(DEFAULT, {"execution": None}, standalone_market=True) is None
-    assert resolve_order_execution(None, {"execution": "twap", "horizon_secs": 60, "interval_secs": 20},
-                                   standalone_market=True) == ExecutionSpec("twap", 60.0, 20.0)
-    merged = resolve_order_execution(DEFAULT, {"execution": "twap", "horizon_secs": 120}, standalone_market=True)
+    controls = {"execution": "twap", "horizon_secs": 60, "interval_secs": 20}
+    assert resolve_order_execution(
+        None, controls, standalone_market=True
+    ) == ExecutionSpec("twap", 60.0, 20.0)
+    merged = resolve_order_execution(
+        DEFAULT, {"execution": "twap", "horizon_secs": 120}, standalone_market=True
+    )
     assert merged == ExecutionSpec("twap", 120.0, 30.0)
 
 
@@ -196,7 +204,11 @@ def test_resolution_consumes_its_controls():
     ({"horizon_secs": 5}, None, "require execution='twap'"),
     ({"execution": None, "interval_secs": 5}, None, "cannot be combined with execution=None"),
     ({"execution": "twap", "horizon_secs": 10, "interval_secs": 20}, None, "greater than or equal"),
-    ({"execution": "twap", "horizon_secs": 60, "interval_secs": 20, "exec_algorithm_id": "X"}, None, "cannot be combined"),
+    (
+        {"execution": "twap", "horizon_secs": 60, "interval_secs": 20, "exec_algorithm_id": "X"},
+        None,
+        "cannot be combined",
+    ),
 ])
 def test_invalid_order_execution_rejected(controls, default, message):
     with pytest.raises(ValueError, match=message):
@@ -210,13 +222,14 @@ def test_seconds_must_be_finite_positive_numbers(bad):
 
 
 def test_twap_on_non_market_rejected():
+    controls = {"execution": "twap", "horizon_secs": 60, "interval_secs": 20}
     with pytest.raises(ValueError, match="standalone Market"):
-        resolve_order_execution(None, {"execution": "twap", "horizon_secs": 60, "interval_secs": 20},
-                                standalone_market=False)
+        resolve_order_execution(None, controls, standalone_market=False)
 
 
 def test_native_choice_outranks_broker_default():
-    assert resolve_order_execution(DEFAULT, {"exec_algorithm_id": "X"}, standalone_market=True) is None
+    controls = {"exec_algorithm_id": "X"}
+    assert resolve_order_execution(DEFAULT, controls, standalone_market=True) is None
 
 
 def test_setexecution_set_clear_and_started_guard():
@@ -236,7 +249,8 @@ def test_setexecution_set_clear_and_started_guard():
 
 
 def test_native_params_are_round_trip_text():
-    assert ExecutionSpec("twap", 0.3, 0.1).native_params() == {"horizon_secs": "0.3", "interval_secs": "0.1"}
+    params = ExecutionSpec("twap", 0.3, 0.1).native_params()
+    assert params == {"horizon_secs": "0.3", "interval_secs": "0.1"}
 
 
 def test_backtest_broker_never_silently_ignores_twap():
@@ -247,5 +261,5 @@ def test_backtest_broker_never_silently_ignores_twap():
     with pytest.raises(NotImplementedError, match="TWAP slicing"):
         broker._submit(None, None, 1, 1.0, execution="twap", horizon_secs=60, interval_secs=20)
     with pytest.raises(NotImplementedError, match="TWAP slicing"):
-        broker._submit(None, None, 1, 1.0)  # the broker default applies to a standalone Market order
+        broker._submit(None, None, 1, 1.0)  # broker default applies to standalone Market order
     assert "execution" in RustBroker._order_control_keys
