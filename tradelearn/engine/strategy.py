@@ -184,7 +184,10 @@ class Strategy(_BaseStrategy, LineRoot):
         assert_observer_allows_mutation()
         entry_clock = capture_observation_clock(self, "intent.submit_order")
         data = self._resolve_data(data)
-        size = abs(self.getsizing(data, isbuy=side == Order.Buy) if size is None else size)
+        size = abs(size if size is not None else self._order_sizing(
+            data, side == Order.Buy, exectype, price,
+            plimit if plimit is not None else controls.get("pricelimit"),
+        ))
         if not size:
             return None
         if valid is not None:
