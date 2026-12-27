@@ -6,7 +6,7 @@ import datetime
 from collections import deque
 from decimal import Decimal
 import math
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from tradelearn.backtest._broker_helpers import (
@@ -106,6 +106,8 @@ class RustBroker(_RiskBroker):
         self._position_state_cache: dict[str, tuple[int, float, float]] = {}
         self._step_fills_from_collect: list[Any] | CompactFillBatch | None = None
         self._active_datas: list[Any] = []
+        self._instruments = {}
+        self._account_currency = None
         self._buffer_order_submissions = False
         self._terminal_order_suppression = False
         self._bt_notifications = False
@@ -541,7 +543,43 @@ class RustBroker(_RiskBroker):
         return self._position_views if self._engine is not None else self._positions
 
     def bind_datas(self, datas: list[Any]) -> None:
+        instruments = {id(data): self._instrument_facts(data) for data in datas}
+        currencies = {facts["settlement_currency"] for facts in instruments.values()}
         self._active_datas = list(datas)
+        self._instruments = instruments
+        self._account_currency = next(iter(currencies)) if len(currencies) == 1 else None
+
+    def getinstrument(self, data):
+        """Read the validated instrument facts of a bound historical feed."""
+        return self._instruments[id(data)]
+
+    def getaccount(self):
+        """Read account values in the known common settlement currency."""
+        return {"equity": self.getvalue(), "cash": self.getcash(),
+                "currency": self._account_currency}
+
+    def _instrument_facts(self, data):
+        frame = getattr(data, "_frame", None)
+        raw = getattr(frame, "attrs", {}).get("instrument_metadata", {})
+        facts = {}
+        for name in ("size_increment", "min_quantity", "max_quantity"):
+            value = raw.get(name)
+            if value is not None:
+                if isinstance(value, bool):
+                    raise ValueError(f"{name} must be a positive finite quantity")
+                value = float(value)
+                if not math.isfinite(value) or value <= 0:
+                    raise ValueError(f"{name} must be a positive finite quantity")
+            facts[name] = value
+        minimum, maximum = facts["min_quantity"], facts["max_quantity"]
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ValueError("min_quantity exceeds max_quantity")
+        currency = raw.get("settlement_currency")
+        if currency is not None and (not isinstance(currency, str) or not currency.strip()):
+            raise ValueError("settlement_currency must be a nonempty currency code")
+        facts["settlement_currency"] = currency
+        facts["multiplier"] = self._mult
+        return MappingProxyType(facts)
 
     def _rust_symbol(self, data: Any = None) -> str:
         if data is None or len(self._active_datas) <= 1:
