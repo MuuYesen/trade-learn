@@ -405,6 +405,89 @@ impl RustBacktestEngine {
             .configure_order_expiry_clock(order_id, target_clock);
     }
 
+    fn configure_spreads(&mut self, profiles: Vec<(String, Vec<i64>, Vec<f64>)>) -> PyResult<()> {
+        self.inner.configure_spreads(profiles).map_err(PyValueError::new_err)
+    }
+
+    #[pyo3(signature=(initial, maintenance, leverage, fixed, fixed_commission=None, stopout=None, swap_long=None, swap_short=None, nanos=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn configure_margin(
+        &mut self,
+        initial: f64,
+        maintenance: f64,
+        leverage: f64,
+        fixed: bool,
+        fixed_commission: Option<f64>,
+        stopout: Option<f64>,
+        swap_long: Option<f64>,
+        swap_short: Option<f64>,
+        nanos: bool,
+    ) -> PyResult<()> {
+        let swap = match (swap_long, swap_short) {
+            (None, None) => None,
+            (long, short) => Some((long.unwrap_or(0.0), short.unwrap_or(0.0))),
+        };
+        self.inner
+            .configure_margin(
+                MarginModel { initial, maintenance, leverage, fixed },
+                fixed_commission,
+                stopout,
+                swap,
+                nanos,
+            )
+            .map_err(PyValueError::new_err)
+    }
+
+    fn account_margins(&self) -> (f64, f64, f64) {
+        self.inner.account_margins()
+    }
+
+    fn drain_liquidations<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        self.inner
+            .drain_liquidations()
+            .into_iter()
+            .map(|record| {
+                let item = pyo3::types::PyDict::new(py);
+                item.set_item("episode", record.episode)?;
+                item.set_item("phase", record.phase)?;
+                item.set_item("ts", record.ts)?;
+                item.set_item("symbol", record.symbol)?;
+                item.set_item("native_order_ref", record.order_id)?;
+                item.set_item("requested", record.requested)?;
+                item.set_item("signed_size", record.signed_size)?;
+                item.set_item("price", record.price)?;
+                item.set_item("commission", record.commission)?;
+                item.set_item("equity_before", record.before.0)?;
+                item.set_item("maintenance_before", record.before.1)?;
+                item.set_item("equity_after", record.after.0)?;
+                item.set_item("maintenance_after", record.after.1)?;
+                item.set_item("level", record.level)?;
+                item.set_item("detail", record.detail)?;
+                Ok(item)
+            })
+            .collect()
+    }
+
+    fn drain_swap<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        self.inner
+            .drain_swap()
+            .into_iter()
+            .map(|record| {
+                let item = pyo3::types::PyDict::new(py);
+                item.set_item("ts", record.ts)?;
+                item.set_item("first_day", record.first_day)?;
+                item.set_item("days", record.days)?;
+                item.set_item("symbol", record.symbol)?;
+                item.set_item("size", record.size)?;
+                item.set_item("mark", record.mark)?;
+                item.set_item("notional", record.notional)?;
+                item.set_item("rate", record.rate)?;
+                item.set_item("amount", record.amount)?;
+                Ok(item)
+            })
+            .collect()
+    }
+
     fn configure_market_close_reference(&mut self, order_id: u64, price: f64) -> PyResult<()> {
         self.inner.configure_market_close_reference(order_id,price).map_err(pyo3::exceptions::PyValueError::new_err)
     }

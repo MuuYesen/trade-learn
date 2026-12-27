@@ -126,17 +126,17 @@ def fill_batch_len(fills: Any) -> int:
 
 
 def iter_rust_fills(fills: Any, resolve_ref: Any):
-    """Yield ``(public_ref, signed_size, price, commission, pnl)`` tuples."""
+    """Yield ``(public_ref, signed_size, price, commission, pnl, slippage)`` tuples."""
     if is_compact_fill_batch(fills):
-        order_ids, sizes, prices, comms, _slippages, pnls = fills
+        order_ids, sizes, prices, comms, slippages, pnls = fills
         return (
-            (resolve_ref(ref), size, price, comm, pnl)
-            for ref, size, price, comm, pnl in zip(
-                order_ids, sizes, prices, comms, pnls, strict=True
+            (resolve_ref(ref), size, price, comm, pnl, slip)
+            for ref, size, price, comm, pnl, slip in zip(
+                order_ids, sizes, prices, comms, pnls, slippages, strict=True
             )
         )
     return (
-        (resolve_ref(fill[0]), fill[2], fill[3], fill[4], fill[6])
+        (resolve_ref(fill[0]), fill[2], fill[3], fill[4], fill[6], fill[5])
         for fill in fills
     )
 

@@ -177,7 +177,7 @@ _STUB_ARGS = {
 }
 
 _SETCOMMISSION_UNSUPPORTED = {
-    "margin": {"margin": 10.0}, "mult": {"mult": 5.0}, "commtype": {"commtype": 1}, "interest": {"interest": 0.05},
+    "mult": {"mult": 5.0}, "interest": {"interest": 0.05},
     # interest_long only matters together with a non-zero interest rate
     "interest_long": {"interest": 0.05, "interest_long": True}, "leverage": {"leverage": 2.0},
     "automargin": {"automargin": 1}, "name": {"name": "A"},
@@ -318,6 +318,9 @@ def _build() -> dict[str, Entry]:
         "test_broker_commission_parameters_and_percent_normalization_are_executed", "scenario:broker_account_values"))
     put("BackBroker.setcommission(percabs)", parity("test_broker_commission_parameters_and_percent_normalization_are_executed"))
     put("BackBroker.setcommission(stocklike)", parity("test_broker_commission_parameters_and_percent_normalization_are_executed"))
+    for name in ("margin", "commtype"):
+        put(f"BackBroker.setcommission({name})", parity(
+            "test_backtrader_fixed_margin_keeps_fixed_per_contract_commission"))
     for name, value in _SETCOMMISSION_UNSUPPORTED.items():
         put(f"BackBroker.setcommission({name})", raises(
             broker_call(lambda broker, kw=value: broker.setcommission(**kw)),

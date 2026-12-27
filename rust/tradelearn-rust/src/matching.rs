@@ -483,6 +483,7 @@ pub(crate) fn calculate_commission(
 ) -> f64 {
     match commission {
         CommissionModel::Fixed(model) => model.amount,
+        CommissionModel::FixedPerUnit(model) => model.amount * size.abs(),
         CommissionModel::Percent(model) => price * size.abs() * model.ratio * mult,
         CommissionModel::CNAStock(model) => {
             let notional = price * size.abs() * mult;
