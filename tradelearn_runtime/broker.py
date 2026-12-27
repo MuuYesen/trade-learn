@@ -13,6 +13,9 @@ import uuid
 from tradelearn.backtest.models import Order
 from tradelearn.backtest.order_observation import current_submission, signal_fields
 from tradelearn.core.broker_contracts import OrderRequest
+from tradelearn.core.execution_algo import (
+    EXECUTION_CONTROL_KEYS, TWAP_ALGORITHM_ID, ExecutionBroker, resolve_order_execution,
+)
 from tradelearn.core.local_risk import (
     RiskLimits, _RiskBroker, decimal_fact, order_exposures, quote_metrics, record_risk,
 )
@@ -54,12 +57,12 @@ class _ClosedGateway:
         raise RuntimeError('native execution host has closed')
 
 
-class NautilusBroker(_RiskBroker):
+class NautilusBroker(_RiskBroker, ExecutionBroker):
     _order_control_keys = frozenset({
         'client_oid', 'tif', 'valid', 'reduce_only', 'position_id', 'pricelimit',
         'trailamount', 'trailpercent', 'parent', 'oco', 'transmit', 'info', 'post_only',
         'display_qty', 'trigger_type', 'emulation_trigger', 'exec_algorithm_id',
-        'exec_algorithm_params',
+        'exec_algorithm_params', *EXECUTION_CONTROL_KEYS,
     })
 
     def __init__(self, gateway):
@@ -188,6 +191,11 @@ class NautilusBroker(_RiskBroker):
         if grouped:
             self.gateway.validate_group([])  # reject known unsupported sources before staging
         exectype = Order.Market if exectype is None else exectype
+        execution = resolve_order_execution(
+            self._execution_default, kwargs, standalone_market=exectype == Order.Market and not grouped)
+        if execution is not None:
+            kwargs['exec_algorithm_id'] = TWAP_ALGORITHM_ID
+            kwargs['exec_algorithm_params'] = execution.native_params()
         if exectype not in (Order.Market, Order.Limit, Order.Stop, Order.StopLimit, Order.StopTrail, Order.StopTrailLimit):
             raise ValueError('unsupported live order type')
         if side not in (Order.Buy,Order.Sell) or not math.isfinite(float(size)) or float(size)<=0:

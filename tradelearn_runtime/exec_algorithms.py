@@ -14,11 +14,9 @@ from typing import Any, Protocol
 from nautilus_trader.model import ClientOrderId, ExecAlgorithmId, OrderType, Quantity
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 
-from tradelearn.core.execution_algo import QuantitySpec, TwapPlanError, parse_twap_params, plan_twap
+from tradelearn.core.execution_algo import TWAP_ALGORITHM_ID, QuantitySpec, TwapPlanError, parse_twap_params, plan_twap
 
 __all__ = ["TWAP_ALGORITHM_ID", "ChildIntentSink", "TlTwapAlgorithm", "create_twap_algorithm"]
-
-TWAP_ALGORITHM_ID = "TWAP"
 
 
 class ChildIntentSink(Protocol):

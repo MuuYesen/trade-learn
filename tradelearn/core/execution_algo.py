@@ -17,6 +17,7 @@ from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
 from typing import Mapping
 
 __all__ = [
+    "TWAP_ALGORITHM_ID",
     "MAX_TWAP_SLICES",
     "QuantitySpec",
     "TwapPlan",
@@ -27,6 +28,8 @@ __all__ = [
     "plan_twap",
 ]
 
+#: Fixed Nautilus execution-algorithm id TL registers (and the oracle uses) for TWAP.
+TWAP_ALGORITHM_ID = "TWAP"
 #: Native TWAP would allocate ``floor(H/I)`` slices without a bound; the plan refuses absurd counts.
 MAX_TWAP_SLICES = 100_000
 _U64_MAX = 2**64 - 1
