@@ -420,7 +420,10 @@ class NautilusStore:
             name, self.config, data_factories=self.data_factories, exec_factories=self.exec_factories,
         )
         limits = self._broker._risk_limits
-        instruments = {data.bar_type.instrument_id for data in self._engine.datas}
+        instruments = (
+            {data.bar_type.instrument_id for data in self._engine.datas}
+            if self._engine is not None else set(self._instruments.values())
+        )
         updates = limits.native_options(instruments)
         if not updates:
             return builder
