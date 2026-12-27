@@ -36,9 +36,9 @@ def test_declared_id_wins_and_declares_intervals(tmp_path, monkeypatch):
 
 def test_a_second_live_run_of_one_class_without_an_id_is_refused(tmp_path, monkeypatch):
     import fcntl
-    import tempfile
+    import os
     from pathlib import Path
-    directory = Path(tempfile.gettempdir()) / "tradelearn-strategy-ids"
+    directory = Path(os.environ["TRADELEARN_STRATEGY_ID_LOCK_DIR"])  # the suite's per-test lock directory
     directory.mkdir(exist_ok=True)
     with open(directory / "Twin.lock", "w") as held:  # another process running class Twin
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -55,3 +55,37 @@ def test_explicit_strategy_config_is_untouched(tmp_path, monkeypatch):
     start = _run_start(_run(tmp_path, monkeypatch, strategy_name="Anything",
                             store_kwargs={"strategy_config": StrategyConfig(strategy_id=StrategyId("MT5ICSECOND-001"))}))
     assert start["strategy_id"] == start["framework_strategy_id"] == "MT5ICSECOND-001"
+
+
+def _claimant(name):
+    from tradelearn_runtime.store import NautilusStore
+    store = NautilusStore.__new__(NautilusStore)
+    store._default_strategy_id = name
+    return store
+
+
+def test_the_lock_is_machine_wide_by_default_and_same_name_still_refuses(tmp_path, monkeypatch):
+    """Unset, the lock directory is the one machine-wide location; the suite's per-test override must not change that
+    semantic: a second claim of one name refuses, a different name does not, and release frees the name."""
+    import tempfile
+
+    monkeypatch.delenv("TRADELEARN_STRATEGY_ID_LOCK_DIR")
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    first, second, other = _claimant("Dup"), _claimant("Dup"), _claimant("Other")
+    first._claim_default_strategy_id()
+    assert (tmp_path / "tradelearn-strategy-ids" / "Dup.lock").exists()
+    with pytest.raises(ValueError, match="already running here"):
+        second._claim_default_strategy_id()
+    other._claim_default_strategy_id()
+    first._strategy_id_lock.close()
+    second._claim_default_strategy_id()
+    for store in (second, other):
+        store._strategy_id_lock.close()
+
+
+def test_the_lock_directory_can_be_moved_for_isolation(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADELEARN_STRATEGY_ID_LOCK_DIR", str(tmp_path / "private"))
+    store = _claimant("Moved")
+    store._claim_default_strategy_id()
+    assert (tmp_path / "private" / "Moved.lock").exists()
+    store._strategy_id_lock.close()

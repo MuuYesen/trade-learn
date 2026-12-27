@@ -214,8 +214,12 @@ class NautilusStore:
             import fcntl
         except ImportError:  # no advisory locks on this platform; the platform's registration still rejects a duplicate
             return
+        import os
         import tempfile
-        directory = Path(tempfile.gettempdir()) / 'tradelearn-strategy-ids'  # per machine, outside every state dir
+        # Per machine, outside every state dir. TRADELEARN_STRATEGY_ID_LOCK_DIR moves it (tests isolate it per test);
+        # leaving it unset keeps the one machine-wide directory, so same-name starts on a machine still refuse.
+        directory = Path(os.environ.get('TRADELEARN_STRATEGY_ID_LOCK_DIR')
+                         or Path(tempfile.gettempdir()) / 'tradelearn-strategy-ids')
         directory.mkdir(parents=True, exist_ok=True)
         handle = open(directory / f'{self._default_strategy_id}.lock', 'w')
         try:
