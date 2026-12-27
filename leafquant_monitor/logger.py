@@ -6,6 +6,7 @@ from collections.abc import MutableMapping
 import marshal
 import zlib
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 import json
 import hashlib
 import logging
@@ -20,6 +21,7 @@ from ._diagnostics import LogDiagnostics
 
 from .snapshots import public_fields, public_value
 from .log.emit import bar_payload, order_event_payload, order_intent_payload, without_nulls
+from .log.render import ConsoleLogEmitter
 from .log.writer import LogWriter
 
 
@@ -136,7 +138,7 @@ BUDGET_CHECK_EVERY = 256
 
 
 class TradeLogger:
-    def __init__(self, settings, *, recorder=None, sender_factory=None):
+    def __init__(self, settings, *, recorder=None, sender_factory=None, console=True):
         if sender_factory is not None and (not callable(sender_factory) or settings.sender_config is None):
             raise ValueError('trusted sender factory requires explicit sender configuration')
         if settings.sender_config is not None and sender_factory is None:
@@ -176,7 +178,9 @@ class TradeLogger:
         self._budget_warned = False
         self._pending_tl_entry = None  # TradeLearn decision entry of the order being submitted (set by TL observer)
         self._instruments = {}
-        self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted)
+        self._console = None if console is False else ConsoleLogEmitter(stream=None if console is True else console)
+        self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted,
+                                on_record=None if self._console is None else self._emit_console)
         self._restore_fill_revisions()
         self.sender = None
         if settings.sender_config is not None:
@@ -299,6 +303,22 @@ class TradeLogger:
                     trade_learn=tradelearn.__version__, nautilus=nautilus, clock_domain=CLOCK_DOMAIN,
                     framework_strategy_id=settings.framework_strategy_id,
                     framework_account_id=settings.framework_account_id, volume_available=True)
+
+    def _emit_console(self, record):
+        if self._console is None:
+            return
+        try:
+            self._console.emit(record)
+        except Exception:
+            self._diagnostics.report('console_write_failed')
+
+    def _flush_console(self):
+        if self._console is None:
+            return
+        try:
+            self._console.flush()
+        except Exception:
+            self._diagnostics.report('console_write_failed')
 
     def _append_counted(self, line):
         """Every accepted line (run_start rewrites included) advances the acceptance ordinal the history spill
@@ -598,12 +618,67 @@ class TradeLogger:
                 self._fills.popitem(last=False)
         return fact
 
+    _PRICE_SIGNAL_EXACT = frozenset({
+        'mid_price', 'price', 'bid_price', 'ask_price', 'bid', 'ask', 'last_price', 'mark_price',
+        'limit_price', 'stop_price', 'open', 'high', 'low', 'close', 'fast', 'slow', 'ma', 'ema', 'sma', 'vwap',
+    })
+    _PRICE_SIGNAL_SUFFIXES = ('_price', '_px', '_bid', '_ask', '_mid', '_ma', '_ema', '_sma', '_vwap')
+
+    @classmethod
+    def _is_price_signal_field(cls, name):
+        return isinstance(name, str) and (name in cls._PRICE_SIGNAL_EXACT or name.endswith(cls._PRICE_SIGNAL_SUFFIXES))
+
+    def _instrument_price_precision(self, instrument_id):
+        if not instrument_id:
+            return None
+        meta = self._instruments.get(str(instrument_id))
+        if not isinstance(meta, dict):
+            return None
+        prec = meta.get('price_precision')
+        if type(prec) is int and prec >= 0:
+            return prec
+        inc = meta.get('price_increment')
+        if inc is not None:
+            try:
+                dec = Decimal(str(inc))
+                if dec.is_finite() and dec > 0:
+                    exp = dec.as_tuple().exponent
+                    return max(0, -exp) if isinstance(exp, int) else None
+            except (InvalidOperation, ValueError):
+                return None
+        return None
+
+    def _format_signal_fields(self, fields):
+        prec = self._instrument_price_precision(fields.get('instrument_id'))
+        if prec is None:
+            return dict(fields)
+        quant = Decimal(10) ** -prec
+        out = {}
+        for key, value in fields.items():
+            if value is None or isinstance(value, bool) or not self._is_price_signal_field(key):
+                out[key] = value
+                continue
+            if isinstance(value, (Decimal, int, float, str)):
+                try:
+                    dec = value if isinstance(value, Decimal) else Decimal(str(value))
+                except (InvalidOperation, ValueError):
+                    out[key] = value
+                    continue
+                if not dec.is_finite():
+                    out[key] = value  # let public_value fail on non-finite numbers
+                    continue
+                out[key] = format(dec.quantize(quant, rounding=ROUND_HALF_EVEN), 'f')
+            else:
+                out[key] = value
+        return out
+
     def signal(self, fields):
         trace = f'{self.run_id}:trace:{uuid.uuid4().hex}'
-        fields=dict(fields,trace_id=trace)
+        formatted = self._format_signal_fields(fields)
+        formatted['trace_id'] = trace
         if self._active_calculation is not None:
-            fields['calculation_id']=self._active_calculation['calculation_id']
-        self.record('signal',fields)
+            formatted['calculation_id'] = self._active_calculation['calculation_id']
+        self.record('signal', formatted)
         if self._active_calculation is not None:
             self._active_calculation['trace_ids'].append(trace)
         return trace
@@ -796,6 +871,7 @@ class TradeLogger:
         return durable
 
     def flush(self):
+        self._flush_console()
         result = json.loads(self.recorder.flush())
         if result.get('error'):
             self._error = result['error']
@@ -807,6 +883,7 @@ class TradeLogger:
         return result
 
     def close(self):
+        self._flush_console()
         # Seal local raw data. Network sending stops asynchronously; no network
         # wait is added to the framework lifecycle callback.
         for name in ('_order_references', '_fill_events'):

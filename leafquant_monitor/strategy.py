@@ -406,6 +406,8 @@ class TradeLogStrategy(Strategy):
         key = str(item.instrument_id)
         if key not in self._monitor_market and len(self._monitor_market) >= self.logger.settings.capacity:
             raise ValueError('market observation capacity exhausted')
+        if self._monitor_cache is not None and key not in getattr(self.logger, '_instruments', {}):
+            self.logger.register_instrument(self._instrument_metadata(item))
         observed, monotonic = self._wall_ns(), self._event_monotonic_ns()
         prices = {}
         if kind == 'quote':

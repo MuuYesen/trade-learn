@@ -1,6 +1,50 @@
 """Trading log format: the one format file, decoder and renderer. See 通用交易日志规范#log-format-20261219."""
 from .decode import Decoder, InvalidRecord, RetiredKind, Record, FORMAT, decode_line, run_start_of
+from .execution import format_slippage_bps, markout_bps, side_sign, slippage_bps
 
-__all__ = ["Rendered", "render_record", "should_show", "tokyo", "Decoder", "InvalidRecord", "RetiredKind", "Record", "FORMAT", "decode_line", "run_start_of"]
+__all__ = [
+    "AccountChangeFilter",
+    "ConsoleLogEmitter",
+    "DEFAULT_KINDS",
+    "NAMES",
+    "STAGE_NAMES",
+    "Rendered",
+    "RenderedLine",
+    "format_date_banner",
+    "format_slippage_bps",
+    "markout_bps",
+    "reason_text",
+    "record_need",
+    "render_lines",
+    "render_record",
+    "short_order_id",
+    "should_show",
+    "side_sign",
+    "slippage_bps",
+    "tokyo",
+    "Decoder",
+    "InvalidRecord",
+    "RetiredKind",
+    "Record",
+    "FORMAT",
+    "decode_line",
+    "run_start_of",
+]
 
-from .render import Rendered, render_record, should_show, tokyo  # noqa: E402
+from .render import (  # noqa: E402
+    AccountChangeFilter,
+    ConsoleLogEmitter,
+    DEFAULT_KINDS,
+    NAMES,
+    STAGE_NAMES,
+    Rendered,
+    RenderedLine,
+    format_date_banner,
+    reason_text,
+    record_need,
+    render_lines,
+    render_record,
+    short_order_id,
+    should_show,
+    tokyo,
+)

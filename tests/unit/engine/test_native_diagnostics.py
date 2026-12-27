@@ -12,12 +12,12 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(LoggerConfig is None, 'optional Nautilus dependency is not installed')
 class NativeDiagnosticsTests(unittest.TestCase):
-    def test_default_is_inert_info_and_bounded(self):
+    def test_default_is_inert_warning_console_and_info_file(self):
         from tradelearn_runtime.diagnostics import diagnostic_config
         with tempfile.TemporaryDirectory() as root:
             directory = Path(root) / 'not-created'
             cfg = diagnostic_config(directory=str(directory))
-            self.assertEqual(cfg.stdout_level, LogLevel.INFO)
+            self.assertEqual(cfg.stdout_level, LogLevel.WARNING)
             self.assertEqual(cfg.fileout_level, LogLevel.INFO)
             self.assertEqual(cfg.file_config.directory, str(directory))
             self.assertEqual(cfg.file_config.file_rotate, (10485760, 5))
@@ -28,7 +28,7 @@ class NativeDiagnosticsTests(unittest.TestCase):
         explicit = LoggerConfig(stdout_level=LogLevel.DEBUG, bypass_logging=True)
         self.assertIs(diagnostic_config(explicit), explicit)
         self.assertIs(diagnostic_config(native=explicit), explicit)
-        self.assertEqual(diagnostic_config(False).stdout_level, LogLevel.INFO)
+        self.assertEqual(diagnostic_config(False).stdout_level, LogLevel.WARNING)
         self.assertIsNone(diagnostic_config(False).file_config)
 
     def test_public_debug_and_rotation_validation(self):

@@ -184,7 +184,8 @@ def _assemble(strategy):
     owned = config.settings is not None
     if owned:
         _binding(context, config.settings)  # Validate before acquiring a writer.
-        logger = TradeLogger(config.settings, recorder=config.recorder)
+        logger = TradeLogger(config.settings, recorder=config.recorder,
+                             console=False if context['environment'] == 'backtest' else True)
     elif config.logger_provider is not None:
         _sync_callable(config.logger_provider, 'logger_provider')
         logger = config.logger_provider(strategy)

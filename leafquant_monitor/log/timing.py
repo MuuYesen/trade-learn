@@ -14,10 +14,12 @@ different, end before start, missing evidence). ``legacy_unspecified`` runs (con
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from .decode import Record
+from .execution import slippage_bps
 
 UNDECLARED_DOMAIN = 'legacy_unspecified'
 TIMING_ORIGINS = ('tl_callback_entry', 'sdk_submit_call')
@@ -32,6 +34,9 @@ class OrderTiming:
     origin: str
     market_mono: int | None = None
     domain: str | None = None
+    side: str | None = None
+    instrument_id: str | None = None
+    reference_price: str | None = None
     responses: list = field(default_factory=list)        # [(event_id, mono)]
     fills: dict = field(default_factory=dict)            # trade_id -> (qty Decimal|None, mono)
     receipts: list = field(default_factory=list)         # [(mono, trade_ids, cumulative Decimal|None)]
@@ -88,13 +93,32 @@ class OrderTiming:
             return None, '成交早于提交起点'
         return self._ms(endpoint, self.start_mono), None
 
+    def slippage(self, fill_payload: dict):
+        if self.reference_price is None:
+            return None, '无参考价'
+        if (self.instrument_id and fill_payload.get('instrument_id') != self.instrument_id) or (
+                self.side and fill_payload.get('order_side') != self.side):
+            return None, '标的或方向不一致'
+        try:
+            fill_px = Decimal(str(fill_payload['last_px']))
+            ref_px = Decimal(str(self.reference_price))
+        except (InvalidOperation, KeyError, TypeError, ValueError):
+            return None, '成交价或参考价无效'
+        value = slippage_bps(self.side or fill_payload.get('order_side'), fill_px, ref_px)
+        if value is None:
+            return None, '成交价或参考价无效'
+        return value, None
+
 
 class TimingIndex:
     """Feed decoded records of a stream (any order within a run); ask per order or per fill."""
 
-    def __init__(self):
-        self._orders: dict = {}
-        self._pending: dict = {}   # (run, cid) -> events seen before their order_intent
+    def __init__(self, *, max_orders: int | None = None):
+        if max_orders is not None and (type(max_orders) is not int or max_orders < 1):
+            raise ValueError('positive integer max_orders required')
+        self._max_orders = max_orders
+        self._orders: OrderedDict = OrderedDict()
+        self._pending: OrderedDict = OrderedDict()   # (run, cid) -> events seen before their order_intent
         self._domain: dict = {}
 
     def feed(self, record: Record):
@@ -107,19 +131,37 @@ class TimingIndex:
             return
         key = (run, cid)
         if record.kind == 'order_intent':
+            quote = p.get('quote') if isinstance(p.get('quote'), dict) else {}
             order = OrderTiming(run, cid, p['decision_mono_ns'], p['timing_origin'],
                                 market_mono=(p.get('causal_market') or {}).get('observed_mono_ns'),
-                                domain=record.identity.get('clock_domain', self._domain.get(run)))
+                                domain=record.identity.get('clock_domain', self._domain.get(run)),
+                                side=p.get('side'), instrument_id=p.get('instrument_id'),
+                                reference_price=quote.get('price'))
             self._orders[key] = order
+            self._orders.move_to_end(key)
             for late in self._pending.pop(key, []):
                 self._apply(order, late)
+            if self._max_orders is not None:
+                while len(self._orders) > self._max_orders:
+                    self._orders.popitem(last=False)
             return
         order = self._orders.get(key)
         if order is None:
             if record.kind in RESPONSE_KINDS + ('order_filled', 'order_notify') and record.mono is not None:
                 self._pending.setdefault(key, []).append(record)
+                self._pending.move_to_end(key)
+                if self._max_orders is not None:
+                    while len(self._pending) > self._max_orders:
+                        self._pending.popitem(last=False)
             return
+        self._orders.move_to_end(key)
         self._apply(order, record)
+
+    def release(self, run: str, client_order_id: str) -> None:
+        """Drop per-order state once an order finishes so streaming memory stays bounded."""
+        key = (run, client_order_id)
+        self._orders.pop(key, None)
+        self._pending.pop(key, None)
 
     @staticmethod
     def _apply(order, record):
@@ -146,14 +188,16 @@ class TimingIndex:
         return self._orders.get((run, client_order_id))
 
     def for_fill(self, record: Record):
-        """The ``timing`` dict ``render_record`` takes for one ``order_filled``: values in ms (None = not computable)
-        and ``why`` with the reason of each missing value."""
+        """The ``timing`` dict ``render_record`` takes for one ``order_filled``: values (ms / bps, None = not
+        computable) and ``why`` with the reason of each missing value."""
         order = self.order(record.run, record.payload.get('client_order_id'))
         if order is None:
-            return {'why': {'decision_ms': '无下单意图', 'response_ms': '无下单意图', 'reported_ms': '无下单意图'}}
+            return {'why': {'decision_ms': '无下单意图', 'response_ms': '无下单意图',
+                            'reported_ms': '无下单意图', 'slippage_bps': '无下单意图'}}
         out, why = {}, {}
         for name, (value, reason) in (('decision_ms', order.decision()), ('response_ms', order.response()),
-                                      ('reported_ms', order.fill(record.payload.get('trade_id')))):
+                                      ('reported_ms', order.fill(record.payload.get('trade_id'))),
+                                      ('slippage_bps', order.slippage(record.payload))):
             out[name] = value
             if reason:
                 why[name] = reason
