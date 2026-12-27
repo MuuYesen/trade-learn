@@ -405,6 +405,88 @@ impl RustBacktestEngine {
             .configure_order_expiry_clock(order_id, target_clock);
     }
 
+    fn configure_spreads(&mut self, profiles: Vec<(String, Vec<i64>, Vec<f64>)>) -> PyResult<()> {
+        self.inner.configure_spreads(profiles).map_err(PyValueError::new_err)
+    }
+
+    #[pyo3(signature=(initial, maintenance, leverage, fixed, fixed_commission=None, stopout=None))]
+    fn configure_margin(
+        &mut self,
+        initial: f64,
+        maintenance: f64,
+        leverage: f64,
+        fixed: bool,
+        fixed_commission: Option<f64>,
+        stopout: Option<f64>,
+    ) -> PyResult<()> {
+        self.inner
+            .configure_margin(MarginModel { initial, maintenance, leverage, fixed }, fixed_commission, stopout)
+            .map_err(PyValueError::new_err)
+    }
+
+    fn configure_swap(&mut self, long: f64, short: f64, on_average_price: bool, nanos: bool) -> PyResult<()> {
+        self.inner.configure_swap((long, short), on_average_price, nanos).map_err(PyValueError::new_err)
+    }
+
+    fn configure_filler(&mut self, perc: f64, steps: std::collections::HashMap<String, f64>) -> PyResult<()> {
+        self.inner.configure_filler(perc, steps).map_err(PyValueError::new_err)
+    }
+
+    fn configure_short_cash(&mut self, proceeds_are_cash: bool) {
+        self.inner.configure_short_cash(proceeds_are_cash);
+    }
+
+    fn account_margins(&self) -> (f64, f64, f64) {
+        self.inner.account_margins()
+    }
+
+    fn drain_liquidations<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        self.inner
+            .drain_liquidations()
+            .into_iter()
+            .map(|record| {
+                let item = pyo3::types::PyDict::new(py);
+                item.set_item("episode", record.episode)?;
+                item.set_item("phase", record.phase)?;
+                item.set_item("ts", record.ts)?;
+                item.set_item("symbol", record.symbol)?;
+                item.set_item("native_order_ref", record.order_id)?;
+                item.set_item("requested", record.requested)?;
+                item.set_item("signed_size", record.signed_size)?;
+                item.set_item("price", record.price)?;
+                item.set_item("commission", record.commission)?;
+                item.set_item("equity_before", record.before.0)?;
+                item.set_item("maintenance_before", record.before.1)?;
+                item.set_item("equity_after", record.after.0)?;
+                item.set_item("maintenance_after", record.after.1)?;
+                item.set_item("level", record.level)?;
+                item.set_item("detail", record.detail)?;
+                Ok(item)
+            })
+            .collect()
+    }
+
+    fn drain_swap<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        self.inner
+            .drain_swap()
+            .into_iter()
+            .map(|record| {
+                let item = pyo3::types::PyDict::new(py);
+                item.set_item("ts", record.ts)?;
+                item.set_item("first_day", record.first_day)?;
+                item.set_item("days", record.days)?;
+                item.set_item("symbol", record.symbol)?;
+                item.set_item("size", record.size)?;
+                item.set_item("mark", record.mark)?;
+                item.set_item("basis", record.basis)?;
+                item.set_item("notional", record.notional)?;
+                item.set_item("rate", record.rate)?;
+                item.set_item("amount", record.amount)?;
+                Ok(item)
+            })
+            .collect()
+    }
+
     fn configure_market_close_reference(&mut self, order_id: u64, price: f64) -> PyResult<()> {
         self.inner.configure_market_close_reference(order_id,price).map_err(pyo3::exceptions::PyValueError::new_err)
     }
@@ -428,6 +510,16 @@ impl RustBacktestEngine {
 
     fn configure_market_eligibility(&mut self, order_id: u64, after: i64) {
         self.inner.configure_market_eligibility(order_id, after);
+    }
+
+    /// Hold a pending Market slice until a bar strictly later than `after` (also under trade_on_close).
+    fn configure_slice_gate(&mut self, order_id: u64, after: i64) -> bool {
+        self.inner.configure_slice_gate(order_id, after)
+    }
+
+    /// Resize a still-pending Market slice; false when it is filled, removed or not Market.
+    fn resize_pending(&mut self, order_id: u64, size: f64) -> bool {
+        self.inner.resize_pending(order_id, size)
     }
 
     #[pyo3(signature = (order_ref, deadline=None, oco_peer=None))]
@@ -696,6 +788,8 @@ type FastControlBatch = (
     Vec<(u64, Option<i64>, Option<u64>)>,
     Vec<u64>,
     Vec<(u64, i64)>,
+    Vec<(u64, i64)>,
+    Vec<(u64, f64)>,
 );
 
 // Every runner consumes the same broker command boundary, including empty callbacks.
@@ -713,7 +807,7 @@ impl RustBacktestEngine {
         if raw.is_none(py) {
             return Ok(());
         }
-        let (commands, checks, cancels, updates, expiry_updates, market_updates): FastControlBatch =
+        let (commands, checks, cancels, updates, expiry_updates, market_updates, slice_gates, resizes): FastControlBatch =
             raw.extract(py)?;
         if !commands.is_empty() {
             self.inner
@@ -737,6 +831,12 @@ impl RustBacktestEngine {
         }
         for (order_id, after) in market_updates {
             self.inner.configure_market_eligibility(order_id, after);
+        }
+        for (order_id, after) in slice_gates {
+            self.inner.configure_slice_gate(order_id, after);
+        }
+        for (order_id, size) in resizes {
+            self.inner.resize_pending(order_id, size);
         }
         Ok(())
     }
@@ -782,6 +882,18 @@ impl RustBacktestEngine {
                 .extract(py)?;
             for (order_id, after) in updates {
                 self.inner.configure_market_eligibility(order_id, after);
+            }
+        }
+        if broker.bind(py).hasattr("drain_slice_gates")? {
+            let updates: Vec<(u64, i64)> = broker.call_method0(py, "drain_slice_gates")?.extract(py)?;
+            for (order_id, after) in updates {
+                self.inner.configure_slice_gate(order_id, after);
+            }
+        }
+        if broker.bind(py).hasattr("drain_slice_resizes")? {
+            let updates: Vec<(u64, f64)> = broker.call_method0(py, "drain_slice_resizes")?.extract(py)?;
+            for (order_id, size) in updates {
+                self.inner.resize_pending(order_id, size);
             }
         }
         Ok(())

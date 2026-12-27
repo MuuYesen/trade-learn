@@ -25,6 +25,7 @@ dependencies = [
     "numpy>=1.26",
     "pandas>=2.1",
     "tqdm",
+    "pyyaml",
     "TA-Lib==0.8.3",
 ]
 
@@ -41,7 +42,6 @@ research = [
     "urllib3>=2.8.0,<3",
     "idna>=3.15,<4",
     "requests>=2.31",
-    "pyyaml",
     "opentdx; python_version >= '3.12'",
     "websocket-client>=1.8",
     "pandas-market-calendars==5.6.0",

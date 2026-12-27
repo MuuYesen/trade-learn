@@ -131,3 +131,15 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 | `completed` / `aborted` | 终态 | **必须**带 `outcome_id` 与 `status`（`succeeded`/`partial`/`failed`）；`aborted` 的原因写 `reason` |
 
 `aborted` 就是失败终态（不写 `status=succeeded`）。终态之后同一 `batch_id` 不再写阶段，一致性检查会标出。读方映射：`started`→调仓开始，`selling`→`sell`、`buying`→`buy` 阶段，`completed`/`aborted`→终态（`outcome_id`、`status`）。
+
+### 自动信号与逐单风控
+
+TradeLearn 对实际送出的订单自动写 `signal`，包括方向、标的、目标持仓和已知的双边报价中间价。目标方法达到现有目标时不发单，也不产生信号。原文用 `trace_id` 和订单 ID 关联随后的下单意图与执行事实，同一计算回调可以产生多个信号。
+
+每笔有效订单请求有一条本地 `risk_check`。通过时记录所检查各项的实际值和阈值；拦截时记录规则、实际值和阈值，并停在风控检查，无下单意图。Nautilus 原生拒单显示「订单拒绝(本地)」和原生原因。日内亏损及总回撤触线、恢复及 `broker.reset_drawdown()` 人工重置写 `lifecycle`（`phase=risk_state`）。控制台信号与风控行省略关联 ID，原文保留以供核对。
+
+信号落盘时，`target_position` 按品种的 `size_precision` 量化，`mid_price` 按 `price_precision` 量化。实盘精度来自 Nautilus 品种元数据。回测可通过输入 DataFrame 的 `attrs["instrument_metadata"]` 提供精度，例如 `{"price_precision": 2, "size_precision": 3}`。缺少品种精度时保留字段原值。只有可证实的双边报价才写入中间价。
+
+### TWAP 执行算法子单意图
+
+实盘启用 `execution="twap"` 时，父单按上述规则记一次 `signal`、`risk_check` 与 `order_intent`。定时器或首片释放的中间子单在进入 Nautilus 风控前经 `child_intent_sink` 各自写一条 `order_intent`：通过 `bind_order` 继承父单 `trace_id`，以当次提交时刻为时钟起点（不猜测决策入口与市场报价），并在 `details` 写入 `exec_spawn_id`（父单 `client_order_id`）、`exec_algorithm_id`（`"TWAP"`）、`spawn_seq`（切片序号）和 `planned_offset_ns`（相对父单的计划偏移纳秒）。最后一片复用父单本体，不重复写入 `order_intent`。

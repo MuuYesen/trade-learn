@@ -69,13 +69,14 @@ def test_broker_drain_rust_controls_fast_path_idle_and_populated() -> None:
     broker._queue_cash_control("add", 500.0)
     controls = broker.drain_rust_controls()
     assert controls is not None
-    cash, checks, cancels, updates, expiry, market = controls
+    cash, checks, cancels, updates, expiry, market, slice_gates, slice_resizes = controls
     assert len(cash) == 1
     assert checks == []
     assert cancels == []
     assert updates == []
     assert expiry == []
     assert market == []
+    assert slice_gates == [] and slice_resizes == []
 
     # Subsequent call when idle returns None again.
     assert broker.drain_rust_controls() is None

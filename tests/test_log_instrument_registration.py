@@ -51,11 +51,12 @@ def test_the_strategy_registers_the_instrument_of_an_order_before_writing_its_in
     seen = []
     logger = SimpleNamespace(register_instrument=lambda m: seen.append(("register", m)),
                              log_order_intent=lambda *a, **k: seen.append(("intent", None)),
-                             take_tl_entry=lambda: None)
+                             _take_tl_order=lambda client_order_id, **kwargs: (None, None, None, None),
+                             _take_order_reference=lambda client_order_id: None)
     fake = SimpleNamespace(
         logger=logger, _monitor_cache=None, _intent_request=lambda order, anchor: dict(client_order_id="C1"),
         _instrument_metadata=lambda order: dict(id="XAUUSD.TESTVENUE", multiplier="100", is_inverse=False))
-    TradeLogStrategy._write_intent(fake, SimpleNamespace(), (1, 2), (3, 4))
+    TradeLogStrategy._write_intent(fake, SimpleNamespace(client_order_id="C1"), (1, 2), (3, 4))
     assert [step for step, _ in seen] == ["register", "intent"]
     assert seen[0][1]["multiplier"] == "100"
 

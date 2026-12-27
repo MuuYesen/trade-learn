@@ -20,6 +20,7 @@ def host():
         cache=NS(instrument=lambda iid:instrument,order=lambda oid:None),
         order_factory=OrderFactory(TraderId('TEST-001'),StrategyId('TL-001'),Clock.new_test()))
     value._make_order=MethodType(ExecutionHost._make_order,value)
+    value._require_tl_exec_algorithm=MethodType(ExecutionHost._require_tl_exec_algorithm,value)
     return value
 
 

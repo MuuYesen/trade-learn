@@ -37,3 +37,11 @@ def _fixture_venues_without_a_descriptor_name_their_own_source(monkeypatch, requ
 
     monkeypatch.setattr(NautilusStore, '_descriptor_source', source)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _strategy_id_locks_are_private_to_each_test(monkeypatch, tmp_path_factory):
+    """The class-name strategy-ID lock is one machine-wide directory in production (that is what makes a second
+    same-name start refuse). Tests name their strategy classes alike, so under -n auto, or beside another session
+    on the same machine, they would take each other's locks: give every test its own lock directory."""
+    monkeypatch.setenv("TRADELEARN_STRATEGY_ID_LOCK_DIR", str(tmp_path_factory.mktemp("strategy-id-locks")))

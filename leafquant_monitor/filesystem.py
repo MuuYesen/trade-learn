@@ -30,7 +30,10 @@ def _api():
         (security,'GetTokenInformation',[w.HANDLE,c.c_int,pointer,w.DWORD,c.POINTER(w.DWORD)],w.BOOL),
         (security,'GetSecurityInfo',[w.HANDLE,c.c_int,w.DWORD,c.POINTER(pointer),pointer,c.POINTER(pointer),pointer,c.POINTER(pointer)],w.DWORD),
         (security,'GetAce',[pointer,w.DWORD,c.POINTER(pointer)],w.BOOL),
-        (security,'ConvertSidToStringSidW',[pointer,c.POINTER(pointer)],w.BOOL)]
+        (security,'ConvertSidToStringSidW',[pointer,c.POINTER(pointer)],w.BOOL),
+        (security,'ConvertStringSecurityDescriptorToSecurityDescriptorW',
+         [w.LPCWSTR,w.DWORD,c.POINTER(pointer),pointer],w.BOOL),
+        (kernel,'CreateDirectoryW',[w.LPCWSTR,pointer],w.BOOL)]
     for library,name,args,result in signatures:
         function=getattr(library,name);function.argtypes=args;function.restype=result
     return c,w,kernel,security
@@ -130,6 +133,38 @@ def preflight_state_directory(state_dir):
     directory=Path(state_dir).absolute()
     while not directory.exists():directory=directory.parent
     check_private_directory(directory)
+
+
+def private_directory_descriptor(user_sid):
+    """SDDL for a protected (non-inherited) DACL granting full control to the user and SYSTEM only."""
+    return f'D:P(A;OICI;FA;;;{user_sid})(A;OICI;FA;;;SY)'
+
+
+def create_private_directory(path):
+    """Create path (one new directory, parents as usual) readable only by its owner; the one creator for state dirs.
+
+    POSIX: mode 0700. Windows: an explicit protected DACL on every Python version, because os.mkdir only
+    honours the mode on 3.13+.
+    """
+    path=Path(path).absolute()
+    path.parent.mkdir(parents=True,exist_ok=True)
+    if os.name!='nt':
+        path.mkdir(mode=0o700)
+        return
+    c,w,kernel,security=_api()
+    descriptor=c.c_void_p()
+    if not security.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            private_directory_descriptor(_token_sids()[0]),1,c.byref(descriptor),None):
+        raise c.WinError(c.get_last_error())
+    try:
+        class Attributes(c.Structure):
+            _fields_=[('length',w.DWORD),('descriptor',c.c_void_p),('inherit',w.BOOL)]
+        attributes=Attributes(c.sizeof(Attributes),descriptor,False)
+        if not kernel.CreateDirectoryW(str(path),c.byref(attributes)):
+            code=c.get_last_error()
+            if code==183:raise FileExistsError(str(path))
+            raise c.WinError(code)
+    finally:kernel.LocalFree(descriptor)
 
 
 def check_private_directory(directory):

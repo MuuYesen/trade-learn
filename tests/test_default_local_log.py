@@ -34,6 +34,9 @@ def _run(tmp_path, monkeypatch, *, strategy_name='Business', keep=None, store_kw
     engine.addstrategy(Business)
 
     class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
         def add_strategy(self, actor):
             self.actor = actor
             native.add_strategy(actor)

@@ -453,6 +453,7 @@ class Cerebro:
                 signal_kwargs,
             ))
         from tradelearn.backtest.engine import run_backtest
+        self._signal_log_disabled = monitor is False
         results: list[Strategy] = []
         specs = specs or [(Strategy, (), {})]
         LOGGER.info(

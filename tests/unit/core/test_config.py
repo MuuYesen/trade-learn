@@ -62,7 +62,7 @@ assert load_config(include_user=False, env={}).log_level == 'INFO'
 try:
  load_config(include_user=False,config_path=sys.argv[1],env={})
 except Exception as e:
- assert 'trade-learn[research]' in str(e), str(e)
+ assert 'PyYAML' in str(e), str(e)
 else: raise AssertionError('existing YAML needs explicit dependency')
 '''
     completed = subprocess.run([sys.executable,"-c",code,str(config)],capture_output=True,text=True)

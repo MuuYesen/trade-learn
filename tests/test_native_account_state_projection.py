@@ -131,6 +131,9 @@ def test_store_run_declares_identity_calendar_benchmark_and_serves_account_clock
     engine.addstrategy(Business)
 
     class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
         def add_strategy(self, actor):
             self.actor = actor
             native.add_strategy(actor)
@@ -346,6 +349,9 @@ def test_getpositions_reports_a_real_native_long_position(tmp_path, monkeypatch)
     engine.addstrategy(Business)
 
     class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
         def add_strategy(self, actor):
             self.actor = actor
             native.add_strategy(actor)

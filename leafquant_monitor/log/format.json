@@ -391,7 +391,7 @@
         "state": "str",
         "reason": "str"
       },
-      "doc": "phase 取值见 lifecycle_phases：started|resumed|stopped|reset|disposed（策略日志层）、start|stop|closed（TradeLearn 生命周期事件，可带 event/symbol）、startup_flatten（运行时执行启动清仓）、fatal_stop（安全闩；state=engaged|released，reason 可选）；startup_flatten/fatal_stop 写入端随 0.5.3（B1 权益跳变事件需要）"
+      "doc": "phase 取值见 lifecycle_phases：started|resumed|stopped|reset|disposed（策略日志层）、start|stop|closed（TradeLearn 生命周期事件，可带 event/symbol）、startup_flatten（运行时执行启动清仓）、fatal_stop（安全闩；state=engaged|released，reason 可选）、risk_state（本地风控状态；state=engaged|released，reason=只减仓|正常|总回撤熔断|人工重置）；startup_flatten/fatal_stop 写入端随 0.5.3（B1 权益跳变事件需要）"
     },
     "ext": {
       "required": {
@@ -638,7 +638,8 @@
     "stop",
     "closed",
     "startup_flatten",
-    "fatal_stop"
+    "fatal_stop",
+    "risk_state"
   ],
   "margin_interval": {
     "doc": "account_snapshot.ext.margin_interval：上一份快照至本快照区间内的保证金风险。from_ns/to_ns 为区间；margin_used_peak=区间内已用保证金峰值；margin_level_min=区间内最低保证金水平（权益/已用保证金，十进制比值，无持仓不写）；peak_ts_ns/min_ts_ns 为发生时刻。适配器只给快照时本键不写，读方不得推算。写入端随 0.5.3。",
