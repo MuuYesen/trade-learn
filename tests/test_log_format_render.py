@@ -320,13 +320,14 @@ def test_signal_and_risk_check_rendering_and_precision(tmp_path):
 
     sig_line = render_record(_rec("signal", {
         "trace_id": "t1", "side": "BUY", "instrument_id": "BTCUSD.MT5",
-        "target_position": "0.01", "mid_price": "49284.73",
+        "target_position": "0.01", "mid_price": "49284.73", "currency": "USD",
         "fast": "49285.51", "slow": "49284.12", "custom_score": "0.875",
     })).text
     assert "方向 买入" in sig_line
     assert "标的 BTCUSD.MT5" in sig_line
     assert "目标持仓 0.01" in sig_line
-    assert "中间价 49284.73" in sig_line
+    assert "中间价 49284.73 USD" in sig_line
+    assert "currency " not in sig_line
     assert "fast 49285.51" in sig_line and "slow 49284.12" in sig_line and "custom_score 0.875" in sig_line
     assert "t1" not in sig_line
 

@@ -524,8 +524,9 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         if p.get("target_position") is not None:
             fields.append(f"目标持仓 {p['target_position']}")
         if p.get("mid_price") is not None:
-            fields.append(f"中间价 {p['mid_price']}")
-        handled = {"side", "instrument_id", "target_position", "mid_price", "trace_id", "calculation_id"}
+            ccy = f" {p['currency']}" if p.get("currency") else ""
+            fields.append(f"中间价 {p['mid_price']}{ccy}")
+        handled = {"side", "instrument_id", "target_position", "mid_price", "currency", "trace_id", "calculation_id"}
         for k, v in p.items():
             if k not in handled and v is not None and not isinstance(v, (dict, list)):
                 fields.append(f"{k} {v}")
