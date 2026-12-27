@@ -157,3 +157,83 @@ def test_plan_total_always_equals_input():
         spec = BTC if q != D(7) else UNIT
         plan = plan_twap(q, 60, 20, spec)
         assert sum(sizes(plan)) == q
+
+
+from tradelearn.core.execution_algo import (  # noqa: E402
+    ExecutionBroker,
+    ExecutionSpec,
+    make_execution_spec,
+    resolve_order_execution,
+)
+
+DEFAULT = ExecutionSpec("twap", 300.0, 30.0)
+
+
+def test_default_applies_to_standalone_market_only():
+    assert resolve_order_execution(DEFAULT, {}, standalone_market=True) == DEFAULT
+    assert resolve_order_execution(DEFAULT, {}, standalone_market=False) is None
+    assert resolve_order_execution(None, {}, standalone_market=True) is None
+
+
+def test_explicit_none_and_twap_are_distinguishable():
+    assert resolve_order_execution(DEFAULT, {"execution": None}, standalone_market=True) is None
+    assert resolve_order_execution(None, {"execution": "twap", "horizon_secs": 60, "interval_secs": 20},
+                                   standalone_market=True) == ExecutionSpec("twap", 60.0, 20.0)
+    merged = resolve_order_execution(DEFAULT, {"execution": "twap", "horizon_secs": 120}, standalone_market=True)
+    assert merged == ExecutionSpec("twap", 120.0, 30.0)
+
+
+def test_resolution_consumes_its_controls():
+    controls = {"execution": "twap", "horizon_secs": 60, "interval_secs": 20, "tag": "x"}
+    resolve_order_execution(None, controls, standalone_market=True)
+    assert controls == {"tag": "x"}
+
+
+@pytest.mark.parametrize("controls,default,message", [
+    ({"execution": "twap"}, None, "requires both"),
+    ({"execution": "TWAP", "horizon_secs": 1, "interval_secs": 1}, None, "must be 'twap' or None"),
+    ({"execution": "vwap", "horizon_secs": 1, "interval_secs": 1}, None, "must be 'twap' or None"),
+    ({"horizon_secs": 5}, None, "require execution='twap'"),
+    ({"execution": None, "interval_secs": 5}, None, "cannot be combined with execution=None"),
+    ({"execution": "twap", "horizon_secs": 10, "interval_secs": 20}, None, "greater than or equal"),
+    ({"execution": "twap", "horizon_secs": 60, "interval_secs": 20, "exec_algorithm_id": "X"}, None, "cannot be combined"),
+])
+def test_invalid_order_execution_rejected(controls, default, message):
+    with pytest.raises(ValueError, match=message):
+        resolve_order_execution(default, dict(controls), standalone_market=True)
+
+
+@pytest.mark.parametrize("bad", [True, 0, -1, float("nan"), float("inf")])
+def test_seconds_must_be_finite_positive_numbers(bad):
+    with pytest.raises((TypeError, ValueError)):
+        make_execution_spec("twap", bad, 5)
+
+
+def test_twap_on_non_market_rejected():
+    with pytest.raises(ValueError, match="standalone Market"):
+        resolve_order_execution(None, {"execution": "twap", "horizon_secs": 60, "interval_secs": 20},
+                                standalone_market=False)
+
+
+def test_native_choice_outranks_broker_default():
+    assert resolve_order_execution(DEFAULT, {"exec_algorithm_id": "X"}, standalone_market=True) is None
+
+
+def test_setexecution_set_clear_and_started_guard():
+    class Broker(ExecutionBroker):
+        pass
+
+    broker = Broker()
+    broker.setexecution("twap", horizon_secs=300, interval_secs=30)
+    assert broker._execution_default == DEFAULT
+    broker.setexecution(None)
+    assert broker._execution_default is None
+    with pytest.raises(ValueError):
+        broker.setexecution(None, horizon_secs=3)
+    broker._execution_started = True
+    with pytest.raises(RuntimeError, match="before the broker starts"):
+        broker.setexecution("twap", horizon_secs=60, interval_secs=20)
+
+
+def test_native_params_are_round_trip_text():
+    assert ExecutionSpec("twap", 0.3, 0.1).native_params() == {"horizon_secs": "0.3", "interval_secs": "0.1"}

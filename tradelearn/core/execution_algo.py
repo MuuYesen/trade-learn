@@ -208,3 +208,100 @@ def plan_twap(
         return TwapPlan(horizon, interval, interval_ns, (TwapSlice(0, 0, total),), "single_slice")
     slices = tuple(TwapSlice(i, i * interval_ns, qty) for i, qty in enumerate(quantities))
     return TwapPlan(horizon, interval, interval_ns, slices)
+
+
+# --- order-level API shared by the simulated and the native broker --------------------------------------
+
+_ABSENT = object()
+_PARAM_KEYS = ("horizon_secs", "interval_secs")
+EXECUTION_CONTROL_KEYS = frozenset({"execution", *_PARAM_KEYS})
+
+
+@dataclass(frozen=True)
+class ExecutionSpec:
+    """A validated execution algorithm choice for one order."""
+
+    algorithm: str
+    horizon_secs: float
+    interval_secs: float
+
+    def native_params(self) -> dict[str, str]:
+        """``exec_algorithm_params`` as Nautilus expects them (round-trip exact float text)."""
+        return {"horizon_secs": repr(self.horizon_secs), "interval_secs": repr(self.interval_secs)}
+
+
+def _seconds(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise TypeError(f"{name} must be a finite positive number of seconds")
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"{name} must be a finite positive number of seconds")
+    return number
+
+
+def make_execution_spec(algorithm: object, horizon_secs: object, interval_secs: object) -> ExecutionSpec:
+    if algorithm != "twap" or type(algorithm) is not str:
+        raise ValueError("execution must be 'twap' or None")
+    if horizon_secs is None or interval_secs is None:
+        raise ValueError("twap requires both horizon_secs and interval_secs")
+    horizon = _seconds("horizon_secs", horizon_secs)
+    interval = _seconds("interval_secs", interval_secs)
+    if horizon < interval:
+        raise ValueError("horizon_secs must be greater than or equal to interval_secs")
+    return ExecutionSpec("twap", horizon, interval)
+
+
+def resolve_order_execution(
+    default: ExecutionSpec | None, controls: dict, *, standalone_market: bool,
+) -> ExecutionSpec | None:
+    """Consume ``execution``/``horizon_secs``/``interval_secs`` from the order controls.
+
+    * ``execution`` absent: the broker default applies to standalone Market orders only; per-order
+      seconds without ``execution="twap"`` are an error.
+    * ``execution=None``: plain order, seconds are an error.
+    * ``execution="twap"``: per-order seconds override the default's; both must end up known.
+    A TWAP request on anything but a standalone Market order is rejected, never skipped.
+    """
+    choice = controls.pop("execution", _ABSENT)
+    horizon = controls.pop("horizon_secs", None)
+    interval = controls.pop("interval_secs", None)
+    if choice is not _ABSENT and choice is not None and (
+        "exec_algorithm_id" in controls or "exec_algorithm_params" in controls
+    ):
+        raise ValueError("execution= cannot be combined with native exec_algorithm_id/exec_algorithm_params")
+    if choice is _ABSENT:
+        if horizon is not None or interval is not None:
+            raise ValueError("horizon_secs/interval_secs require execution='twap'")
+        if default is None or not standalone_market:
+            return None
+        if "exec_algorithm_id" in controls:  # an explicit native choice outranks the broker default
+            return None
+        return default
+    if choice is None:
+        if horizon is not None or interval is not None:
+            raise ValueError("horizon_secs/interval_secs cannot be combined with execution=None")
+        return None
+    if not standalone_market:
+        raise ValueError("execution='twap' supports standalone Market orders only")
+    base_h = default.horizon_secs if default is not None else None
+    base_i = default.interval_secs if default is not None else None
+    return make_execution_spec(choice, horizon if horizon is not None else base_h,
+                               interval if interval is not None else base_i)
+
+
+class ExecutionBroker:
+    """``setexecution`` for both built-in brokers (one implementation, like ``setrisk``)."""
+
+    _execution_default: ExecutionSpec | None = None
+    _execution_started = False
+
+    def setexecution(self, algorithm: object = None, *, horizon_secs: object = None, interval_secs: object = None):
+        """Set (``"twap"`` with seconds) or clear (``None``) the default for standalone Market orders."""
+        if self._execution_started:
+            raise RuntimeError("setexecution must be called before the broker starts")
+        if algorithm is None:
+            if horizon_secs is not None or interval_secs is not None:
+                raise ValueError("setexecution(None) takes no parameters")
+            self._execution_default = None
+            return
+        self._execution_default = make_execution_spec(algorithm, horizon_secs, interval_secs)
