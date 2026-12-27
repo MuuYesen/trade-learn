@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 from collections import OrderedDict
 from dataclasses import asdict
+from types import MappingProxyType
 
 import sys
 
@@ -344,7 +345,7 @@ class _RuntimeBridge(RiskGateway):
         self.frontend_broker._monitoring = self._monitor_enabled
         self.frontend_broker._validate_risk_gateway()
         limits = self.frontend_broker._risk_limits
-        if limits.max_daily_loss is not None or limits.max_orders_per_day is not None:
+        if limits.observes_equity or limits.max_orders_per_day is not None:
             self.frontend_broker._order_risk().bind(self.intent_journal)
         self.frontend=StrategyRuntime(self._business_cls,feeds=self._feeds,
                                    broker=self.frontend_broker,parameters=self._parameters,
@@ -439,6 +440,34 @@ class _RuntimeBridge(RiskGateway):
         clock=getattr(self,'_callback_clock',None)
         return int((clock if clock is not None else self.clock).timestamp_ns())
 
+    def instrument_facts(self, symbol):
+        """Project the bound native instrument facts used for pre-order sizing."""
+        from nautilus_trader.model import Cfd, CurrencyPair, Equity, FuturesContract
+
+        instrument_id = self._instrument_ids.get(symbol)
+        if instrument_id is None:
+            raise ValueError(f"unbound instrument: {symbol}")
+        instrument = _RuntimeBridge._read_cache(self).instrument(instrument_id)
+        if instrument is None:
+            raise ValueError(f"native instrument unavailable: {symbol}")
+        settlement = getattr(instrument, "settlement_currency", None)
+        if settlement is None and isinstance(instrument, (Cfd, CurrencyPair, Equity, FuturesContract)):
+            # rc7 exposes only quote_currency for these types, whose native
+            # settlement_currency implementations return that same currency.
+            settlement = instrument.quote_currency
+
+        minimum = instrument.min_quantity
+        maximum = instrument.max_quantity
+        return MappingProxyType({
+            "size_increment": instrument.size_increment.as_decimal(),
+            "min_quantity": minimum.as_decimal() if minimum is not None else None,
+            "max_quantity": maximum.as_decimal() if maximum is not None else None,
+            "settlement_currency": str(settlement) if settlement is not None else None,
+            "multiplier": instrument.multiplier.as_decimal(),
+            "is_inverse": instrument.is_inverse,
+            "is_quanto": instrument.is_quanto,
+        })
+
     def native_positions(self,symbol,owned_only=True):
         """Open native positions of the instrument as ``[(position_id, 'LONG'|'SHORT', Decimal quantity)]``.
         ``owned_only`` keeps this strategy's own positions of this account; False lists every account position of
@@ -492,7 +521,7 @@ class _RuntimeBridge(RiskGateway):
         return dict(bid=float(bid),ask=float(ask),mid=float((bid+ask)/2),ts_event=int(tick.ts_event),ts_init=int(tick.ts_init))
 
     def on_strategy_quote(self,quote):
-        if self.frontend is not None and self.frontend_broker is not None and self.frontend_broker._risk_limits.max_daily_loss is not None:
+        if self.frontend is not None and self.frontend_broker is not None and self.frontend_broker._risk_limits.observes_equity:
             self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         symbol=next((s for s,bound in self._instrument_ids.items() if bound==quote.instrument_id),None)
         if symbol is None or self._feeds.get(symbol)!='tick':
@@ -555,7 +584,7 @@ class _RuntimeBridge(RiskGateway):
 
     def _on_bar_check(self,symbol,event):
         if self._stopping or self.frontend.failed:return
-        if self.frontend_broker._risk_limits.max_daily_loss is not None:
+        if self.frontend_broker._risk_limits.observes_equity:
             self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         import pandas as pd
         self._bar_check_timers.pop(symbol,None)
@@ -587,7 +616,7 @@ class _RuntimeBridge(RiskGateway):
 
     def on_strategy_bar(self,bar):
         if self._stopping or self.frontend.failed:return
-        if self.frontend_broker is not None and self.frontend_broker._risk_limits.max_daily_loss is not None:
+        if self.frontend_broker is not None and self.frontend_broker._risk_limits.observes_equity:
             self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         import pandas as pd
         try:

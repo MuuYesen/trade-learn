@@ -311,17 +311,33 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
             raise RuntimeError('live monitoring requires monitor_logger on strategy')
         self._risk_validated = True
 
+    def reset_drawdown(self, owner=None):
+        """Release the max_drawdown breaker and restart the peak from the current equity."""
+        self._check_mutation()
+        owner = owner or getattr(self, 'owner', None)
+        account = self.gateway._risk_account()
+        equity = None if account.get('stale') else decimal_fact(account.get('equity'))
+        now_ns = self.gateway.native_now_ns()
+        state, reason = self._order_risk().reset_drawdown(equity)
+        logger = getattr(owner, 'monitor_logger', None) if self._monitoring else None
+        if logger is not None:
+            logger.log_lifecycle(
+                'risk_state', state=state, reason=reason, observed_ts_ns=now_ns,
+            )
+
     def _observe_risk_day(self, now_ns, account):
         risk = self._order_risk()
-        if risk.limits.max_daily_loss is None:
+        if not risk.limits.observes_equity:
             return
         equity = None if account.get('stale') else decimal_fact(account.get('equity'))
         _, transition = risk.observe(now_ns=now_ns, equity=equity)
         if transition is not None:
             state, reason = transition
-            self.owner.monitor_logger.log_lifecycle(
-                'risk_state', state=state, reason=reason, observed_ts_ns=now_ns,
-            )
+            logger = getattr(getattr(self, 'owner', None), 'monitor_logger', None) if self._monitoring else None
+            if logger is not None:
+                logger.log_lifecycle(
+                    'risk_state', state=state, reason=reason, observed_ts_ns=now_ns,
+                )
 
     def _admit_order(self, owner, order, request, details):
         risk_enabled = self._has_risk_limits()
@@ -667,6 +683,14 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
     def getposition(self, data):
         self._check_thread()
         return self.gateway.position(getattr(data,'_symbol',data._name))
+
+    def getinstrument(self, data):
+        """Read the existing execution host's instrument facts for a bound feed."""
+        self._check_thread()
+        getter = getattr(self.gateway, "instrument_facts", None)
+        if not callable(getter):
+            raise ValueError("native instrument facts are unavailable")
+        return getter(getattr(data, "_symbol", data._name))
 
     def getcommissioninfo(self, data):
         """Return the BT sizing policy; fills retain their native reported fees."""
