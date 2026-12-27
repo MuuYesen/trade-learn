@@ -1,9 +1,12 @@
-"""Helper views, bar-vector packing, and fill-to-trade projections for RustBroker."""
+"""Helper views, bar-vector packing, fill-to-trade projections and TWAP slice release for RustBroker."""
 
 from __future__ import annotations
 
 from copy import copy
+from decimal import Decimal
 from typing import Any
+
+from tradelearn.core.execution_algo import QuantitySpec, plan_twap
 
 from tradelearn.backtest.models import Order, Trade
 
@@ -212,3 +215,237 @@ def project_fill_trade(
         trade.barlen = bar - trade.baropen
         if justopened and notify:
             broker._notify_trade_event(owner, copy(trade))
+
+
+# --- TWAP slice release (the plan is core.execution_algo.plan_twap; this maps it onto the OHLCV kernel) ---
+
+_SLICE_REF_BASE = 1 << 40
+_SHORT_HORIZON_NOTE = "时长短于 K 线周期，未体现拆单"
+_FAILURE_STATUS = {
+    "expired": Order.Expired,
+    "canceled": Order.Canceled,
+    "margin": Order.Margin,
+    "submission_margin": Order.Margin,
+    "rejected": Order.Rejected,
+}
+
+
+def _decimal(value: float) -> Decimal:
+    return Decimal(repr(float(value)))
+
+
+class TwapSliceMixin:
+    """State and helpers for slice release; mixed into ``RustBroker``."""
+
+    def _init_twap_state(self) -> None:
+        self._slice_gate_updates: dict[int, int] = {}
+        self._slice_resize_updates: dict[int, float] = {}
+        self._native_slice_events: list[tuple[Order, str]] = []
+        self._slice_counter = 0
+        self._mapped_slice: Order | None = None
+        self._execution_notes: list[str] = []
+
+    # --- planning -------------------------------------------------------------------------------
+
+    def _quantity_spec(self, data: Any) -> QuantitySpec:
+        facts = self._instrument_facts(data)
+        missing = [name for name in ("size_precision", "size_increment") if facts.get(name) is None]
+        if missing:
+            raise ValueError(
+                "TWAP slicing needs instrument_metadata " + " and ".join(missing)
+                + " (set it in the data frame attrs); no default is guessed"
+            )
+        minimum = facts.get("min_quantity")
+        return QuantitySpec(
+            size_precision=facts["size_precision"],
+            size_increment=_decimal(facts["size_increment"]),
+            min_quantity=None if minimum is None else _decimal(minimum),
+        )
+
+    def _feed_period_ns(self, data: Any) -> int | None:
+        from .clock import native_timestamps
+
+        stamps = native_timestamps(data, "ns")
+        if len(stamps) < 2:
+            return None
+        steps = [int(b) - int(a) for a, b in zip(stamps[:-1], stamps[1:], strict=True) if b > a]
+        return min(steps) if steps else None
+
+    def _twap_plan_for(self, data: Any, size: float, execution: Any):
+        """``(plan, note)``: ``plan`` is ``None`` when the parent degrades to a whole-quantity order."""
+        spec = self._quantity_spec(data)
+        plan = plan_twap(_decimal(abs(size)), execution.horizon_secs, execution.interval_secs, spec)
+        if len(plan.slices) == 1:
+            return None, None
+        period = self._feed_period_ns(data)
+        if period is not None and execution.horizon_secs * 1_000_000_000 < period:
+            self._execution_notes.append(_SHORT_HORIZON_NOTE)
+            return None, _SHORT_HORIZON_NOTE
+        return plan, None
+
+    # --- due-time conversion (one value per clock domain) -------------------------------------------
+
+    def _slice_gate(self, order: Order, offset_ns: int) -> int:
+        """Clock value the kernel compares with each bar: a bar strictly greater may fill the slice.
+
+        BT ordinal dates use the same conversion as the Market eligibility of the parent (``created.dt``
+        advanced by the offset), either the IEEE rank (delivery views) or the upper raw tick. Orders without
+        BT dates use the clock unit of the feed directly. Under ``trade_on_close`` the bar at the due time
+        itself may fill (close of the first bar not earlier than due), so the gate moves one step earlier.
+        """
+        coc = bool(self._trade_on_close)
+        unit = self._clock_unit
+        if getattr(order, "_bt_dates", False) and order.created.dt is not None:
+            from .clock import bt_date_rank, bt_date_upper_tick
+
+            due = float(order.created.dt) + offset_ns / 86_400_000_000_000
+            if getattr(order.data, "_native_delivery_views", False):
+                rank = bt_date_rank(due)
+                return rank - 1 if coc else rank
+            upper = bt_date_upper_tick(due, unit)
+            if not coc:
+                return upper
+            return (upper - 999 if unit == "ns" else upper) - 1
+        created_ns = self._stamp_to_ns(order.created_ts)
+        due_ns = created_ns + offset_ns
+        if unit == "ns":
+            return due_ns - 1 if coc else due_ns
+        seconds, remainder = divmod(due_ns, 1_000_000_000)
+        if coc:
+            return seconds + (1 if remainder else 0) - 1
+        return seconds
+
+    # --- routing --------------------------------------------------------------------------------
+
+    def _route_twap_slices(self, parent: Order, is_buy: bool) -> None:
+        plan = parent._twap_plan
+        owner = self._order_owners.get(id(parent))
+        parent._twap_slices = []
+        parent._twap_filled = 0.0
+        parent._twap_failure = None
+        for seq, planned in enumerate(plan.slices):
+            self._slice_counter += 1
+            ref = _SLICE_REF_BASE + self._slice_counter
+            piece = Order(ref=ref, data=parent.data, ordtype=parent.ordtype, size=float(planned.qty),
+                          exectype=Order.Market, time_in_force=parent.time_in_force)
+            piece.created_ts = parent.created_ts
+            piece._bt_dates = getattr(parent, "_bt_dates", False)
+            piece.created = copy(parent.created)
+            piece.created.size = piece.size
+            piece.executed.remsize = piece.size
+            piece._twap_parent = parent
+            piece._twap_seq = seq
+            piece._twap_offset_ns = planned.offset_ns
+            piece._twap_seen = False
+            piece.status = Order.Accepted
+            parent._twap_slices.append(piece)
+            self._orders_by_ref[ref] = piece
+            if owner is not None:
+                self._order_owners[id(piece)] = owner
+            payload = self._rust_order_payload(piece, "buy" if is_buy else "sell", abs(piece.size), None)
+            if self._buffer_order_submissions:
+                self._trail_params_by_ref[ref] = (None, None)
+                self._order_submit_buffer.append((ref, *payload))
+            else:
+                self._submit_to_rust_engine(piece, *payload, None, None)
+
+    def _bind_slice(self, piece: Order, rust_ref: int) -> None:
+        """Called from ``bind_rust_order_ref``: the first slice follows the ordinary Market path."""
+        if piece._twap_seq > 0:
+            self._slice_gate_updates[rust_ref] = self._slice_gate(piece, piece._twap_offset_ns)
+
+    def drain_slice_gates(self) -> list[tuple[int, int]]:
+        updates, self._slice_gate_updates = self._slice_gate_updates, {}
+        return list(updates.items())
+
+    def drain_slice_resizes(self) -> list[tuple[int, float]]:
+        updates, self._slice_resize_updates = self._slice_resize_updates, {}
+        return list(updates.items())
+
+    # --- native events and fills ----------------------------------------------------------------
+
+    def _slice_of_native(self, native_ref: int) -> Order | None:
+        piece = self._orders_by_native_ref.get(int(native_ref))
+        return piece if piece is not None and hasattr(piece, "_twap_parent") else None
+
+    def _public_order_ref(self, native_ref):
+        order = self._orders_by_native_ref.get(int(native_ref))
+        if order is None:
+            self._mapped_slice = None
+            return int(native_ref)
+        parent = getattr(order, "_twap_parent", None)
+        self._mapped_slice = order if parent is not None else None
+        if parent is not None:
+            order._twap_seen = True
+            return parent.ref
+        return order.ref
+
+    def receive_order_events(self, events: list[tuple[int, str]]) -> None:
+        for ref, status in events:
+            piece = self._slice_of_native(ref)
+            if piece is not None:
+                piece._twap_seen = True
+                self._native_slice_events.append((piece, status))
+            else:
+                self._native_order_events.append((self._public_order_ref(ref), status))
+
+    def _process_slice_events(self, strategy: Any) -> None:
+        events, self._native_slice_events = self._native_slice_events, []
+        for piece, status in events:
+            parent = piece._twap_parent
+            if not parent.alive() or not piece.alive():
+                continue
+            piece.status = _FAILURE_STATUS[status]
+            if parent._twap_failure is None:
+                parent._twap_failure = status
+            self._refill_last_slice(parent, piece)
+            self._settle_parent_without_slices(parent, strategy)
+
+    def _refill_last_slice(self, parent: Order, failed: Order) -> None:
+        """Native rule: unfilled quantity of a failed slice goes to the last slice while it is unreleased."""
+        last = parent._twap_slices[-1]
+        if last is failed or not last.alive() or last._twap_seen or not hasattr(last, "_native_ref"):
+            return
+        remaining = abs(failed.size) - abs(failed.executed.size)
+        if remaining <= 0:
+            return
+        new_size = abs(last.size) + remaining
+        last.size = new_size if last.isbuy() else -new_size
+        self._slice_resize_updates[last._native_ref] = new_size
+
+    def _twap_on_fill(self, parent: Order, piece: Order | None, signed_size: float) -> None:
+        parent._twap_filled += signed_size
+        if piece is None:
+            return
+        piece.executed.size += signed_size
+        if abs(abs(piece.executed.size) - abs(piece.size)) <= 1e-9 * max(1.0, abs(piece.size)):
+            piece.status = Order.Completed
+
+    def _settle_parent_without_slices(self, parent: Order, strategy: Any) -> None:
+        """End the parent when nothing can fill any more but the target quantity was not reached."""
+        if not parent.alive() or any(p.alive() for p in parent._twap_slices):
+            return
+        filled = parent._twap_filled
+        if abs(abs(parent.size) - abs(filled)) <= 1e-9 * max(1.0, abs(parent.size)):
+            return
+        if filled:
+            strategy._pending_size[parent.data] = strategy._pending_size.get(parent.data, 0.0) + filled
+        status = _FAILURE_STATUS.get(parent._twap_failure or "canceled", Order.Canceled)
+        self._finish_order(parent, status, strategy)
+
+    def _cancel_twap_slices(self, parent: Order) -> None:
+        for piece in getattr(parent, "_twap_slices", ()):
+            if not piece.alive():
+                continue
+            piece.status = Order.Canceled
+            if id(piece) in self._bound_orders:
+                self._cancel_buffer.append(piece.ref)
+
+    @staticmethod
+    def _twap_leftover(order: Order, total_size: float) -> float:
+        leftover = float(order.size) - total_size
+        return 0.0 if abs(leftover) <= 1e-9 * max(1.0, abs(float(order.size))) else leftover
+
+    @staticmethod
+    def _is_twap_parent(order: Order) -> bool:
+        return getattr(order, "_twap_plan", None) is not None
