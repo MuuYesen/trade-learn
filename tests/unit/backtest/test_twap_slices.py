@@ -212,3 +212,35 @@ def test_backtest_slice_quantities_equal_the_shared_plan_the_native_oracle_check
     assert sizes == [float(item.qty) for item in plan.slices]
     assert seen["position"] == pytest.approx(quantity)
     assert seen["orders"][0].status == Order.Completed
+
+
+def _lite_frame():
+    data = frame().rename(columns=str.title)
+    data.attrs["instrument_metadata"] = {"size_precision": 3, "size_increment": 0.001}
+    return data
+
+
+def test_lite_refuses_execution_algorithms_instead_of_filling_whole():
+    from tradelearn.lite import Backtest, Strategy
+
+    class Plain(Strategy):
+        def init(self):
+            pass
+
+        def next(self):
+            pass
+
+    backtest = Backtest(_lite_frame(), Plain, cash=1_000_000)
+    with pytest.raises(NotImplementedError, match="Lite does not support execution algorithms"):
+        backtest.broker.setexecution("twap", horizon_secs=300.0, interval_secs=60.0)
+
+    class Sliced(Strategy):
+        def init(self):
+            pass
+
+        def next(self):
+            if len(self.data) == 3:
+                self.buy(size=10, execution="twap", horizon_secs=300.0, interval_secs=60.0)
+
+    with pytest.raises(TypeError, match="execution"):
+        Backtest(_lite_frame(), Sliced, cash=1_000_000).run()

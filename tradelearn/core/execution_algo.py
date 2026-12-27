@@ -313,6 +313,8 @@ class ExecutionBroker:
 
     _execution_default: ExecutionSpec | None = None
     _execution_started = False
+    # Set by a facade that offers no execution algorithms; ``setexecution`` then refuses.
+    execution_unavailable_reason: str | None = None
 
     def setexecution(
         self,
@@ -322,6 +324,8 @@ class ExecutionBroker:
         interval_secs: object = None,
     ):
         """Set (``"twap"`` with seconds) or clear (``None``) the default for Market orders."""
+        if self.execution_unavailable_reason is not None:
+            raise NotImplementedError(self.execution_unavailable_reason)
         if self._execution_started:
             raise RuntimeError("setexecution must be called before the broker starts")
         if algorithm is None:

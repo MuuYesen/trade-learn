@@ -36,3 +36,5 @@ result = tl.Backtest(bars, Cross, cash=100_000).run(period=20)
 
 
 `examples/lite`的七个策略已迁到共同逐Bar Indicator，未恢复`.df`/`I`全历史预计算。示例EMA保留原pandas `adjust=False`从首值递推的初值；MACD仍由该EMA构造，TR仍为简单滚动均值，不以TA-Lib同名默认口径替换。SMA/布林带采用有限窗口（标准差ddof=0）。网格策略等到prepare_days根实际到达后才冻结初始化区间；未来变动不影响已交付前缀。旧脚本不再传未实现的exclusive_orders=True；在途单需按Lite显式orders状态管理，不承诺自动撤单/互斥。
+
+Lite 不提供执行算法（TWAP）：`buy/sell` 没有 `execution=` 参数（传入会报 `TypeError`），`broker.setexecution(...)` 明确报 `NotImplementedError`，需要拆单请用 Engine。
