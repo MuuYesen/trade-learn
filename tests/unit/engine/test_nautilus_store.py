@@ -167,7 +167,7 @@ def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monk
     native = BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
     from nautilus_trader.execution import FixedFeeModel
     currency = Currency.from_str('USDT')
-    native.add_venue(instrument.id.venue, OmsType.NETTING, AccountType.CASH,
+    native.add_venue(instrument.id.venue, OmsType.NETTING, AccountType.MARGIN if risk_sizing else AccountType.CASH,
                      [Money(10000, currency)], base_currency=currency if risk_sizing else None,
                      fee_model=FixedFeeModel(Money(0, currency)))
     native.add_instrument(instrument)

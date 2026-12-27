@@ -1,3 +1,4 @@
+"""Order-sizing contract shared by the Engine, Lite and native runtimes."""
 from __future__ import annotations
 
 import logging
@@ -21,10 +22,12 @@ class Sizer:
         self.broker: Any = None
 
     def _set(self, strategy: Any, broker: Any) -> None:
+        """Bind the owning strategy and broker."""
         self.strategy = strategy
         self.broker = broker
 
     def set(self, strategy, broker):
+        """Bind the owning strategy and broker."""
         self._set(strategy, broker)
 
     def getsizing(self, data: Any, isbuy: bool, **kwargs: Any) -> float:
@@ -40,6 +43,7 @@ class FixedSize(Sizer):
         self.stake = stake
 
     def getsizing(self, data: Any, isbuy: bool, **kwargs: Any) -> float:
+        """Return the fixed stake."""
         return float(self.stake)
 
 
@@ -72,6 +76,7 @@ class RiskSizer(Sizer):
     def _size_order(
         self, data, isbuy, exectype, price, pricelimit, *, protection=_NO_PROTECTION_LEG,
     ):
+        """Size one order, log the decision, and re-raise invalid input with the symbol."""
         symbol = getattr(data, "_name", None)
         facts = {
             "sizer": type(self).__name__,
@@ -93,6 +98,7 @@ class RiskSizer(Sizer):
         return quantity
 
     def _calculate(self, data, isbuy, exectype, price, pricelimit, protection, facts):
+        """Return ``(quantity, reason)`` from validated entry, stop, account and instrument."""
         if data is None or (hasattr(data, "__len__") and len(data) == 0):
             raise ValueError("a delivered bar is required")
         if exectype in (None, Order.Market):
@@ -132,7 +138,9 @@ class RiskSizer(Sizer):
         if instrument.get("is_inverse") or instrument.get("is_quanto"):
             raise ValueError("a linear instrument is required")
         multiplier = _sizing_number(instrument.get("multiplier"), "multiplier", positive=True)
-        increment = _sizing_number(instrument.get("size_increment"), "size_increment", positive=True)
+        increment = _sizing_number(
+            instrument.get("size_increment"), "size_increment", positive=True,
+        )
         minimum = instrument.get("min_quantity")
         maximum = instrument.get("max_quantity")
         if minimum is not None:

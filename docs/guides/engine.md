@@ -38,7 +38,9 @@ TL额外能力从独立模块接入：
 | MLflow | `tradelearn.integrations.mlflow.log(strategies, research_result=...)`，运行后显式记录 |
 | 简单网格 | `tradelearn.integrations.search.grid_search`，不属于BT facade |
 
-Engine根不再导出DataFeed、Params、Runtime、成本类、目标约束、grid_search、日志策略、TV/TDX/PTA或Sizer具体类。Feed使用`bt.feeds.PandasData`，Sizer使用`bt.sizers.FixedSize/FixedSizeTarget/FixedReverser/PercentSizer/PercentSizerInt/AllInSizer/AllInSizerInt`。PTA退出；指标来源通过`tradelearn.indicators`选择，资格以[指标指南](indicators.md)为准。
+Engine根不再导出DataFeed、Params、Runtime、成本类、目标约束、grid_search、日志策略、TV/TDX/PTA或Sizer具体类。Feed使用`bt.feeds.PandasData`，Sizer使用`bt.sizers.FixedSize/FixedSizeTarget/FixedReverser/PercentSizer/PercentSizerInt/AllInSizer/AllInSizerInt/RiskSizer`。PTA退出；指标来源通过`tradelearn.indicators`选择，资格以[指标指南](indicators.md)为准。
+
+`bt.sizers.RiskSizer(risk_per_trade=0.01, stop=...)`按「账户权益×风险比例÷(|入场价−止损价|×乘数)」算数量，再按品种`size_increment`向下取整并受`min_quantity`/`max_quantity`限制；`stop`为绝对价或`stop(strategy, data, isbuy)`。入场参考价：市价取最近已交付bar的close，限价/止损取委托价，StopLimit取执行限价；`buy_bracket`/`sell_bracket`只算一次主单数量，保护腿须为固定Stop且触发价等于`stop`。品种事实来自喂入DataFrame的`attrs["instrument_metadata"]`（回测）和已绑定的Nautilus instrument（实盘），账户权益来自Broker；账户币种须等于结算币种，仅支持线性合约，缺任何事实、权益过期、方向错误或非有限值都直接报错，不静默换值。杠杆与保证金不改变数量，由Broker按该数量准入；实际佣金、滑点和跳空可使亏损超过预算。显式`size`、`close()`与目标仓位不经过它。
 
 策略基类不自动注入研究结果；使用自己的参数与状态显式提供组件/部署bundle，研究组件登记与执行沿[研究指南](research.md)。未实现的多tradeid账本明确拒绝。回测通过不代表NA/券商组合合格；实际支持和拒绝见实时指南。
 
