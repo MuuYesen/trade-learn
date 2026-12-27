@@ -377,6 +377,12 @@ def _build_equity_returns(
         equity=pd.Series(samples,index=index,name='equity',dtype=float)
         returns=equity.pct_change().fillna(0.0);returns.name='returns'
         return equity,returns
+    margin_equity = getattr(strategy.broker, "margin_equity_series", None)
+    margin_series = margin_equity(index) if callable(margin_equity) else None
+    if margin_series is not None:
+        returns = margin_series.pct_change().fillna(0.0)
+        returns.name = "returns"
+        return margin_series, returns
     if fills is not None:
         engine_mod = sys.modules.get('tradelearn.backtest.engine')
         builder = getattr(engine_mod, '_build_equity_from_fills', _build_equity_from_fills)
@@ -433,6 +439,26 @@ def _stats_config(
             "commission": config.commission,
         },
     }
+    broker = getattr(cerebro, "broker", None)
+    sources = getattr(broker, "_spread_sources", {})
+    result["broker"]["spread"] = [
+        {"data": getattr(data, "_name", None), "source": sources.get(id(data)),
+         "status": "计入点差" if sources.get(id(data)) else "未计点差"}
+        for data in cerebro.datas
+    ]
+    points = getattr(broker, "_spread_points", None)
+    if points is not None:
+        result["broker"]["spread_points"] = points
+    margin = getattr(broker, "_margin_config", None)
+    if margin is not None:
+        broker._drain_account_events()
+        result["broker"]["margin"] = {
+            **margin, "stopout_level": broker._stopout_level,
+            "swap_long": (broker._swap_rates or (None, None))[0],
+            "swap_short": (broker._swap_rates or (None, None))[1],
+        }
+        result["broker"]["liquidations"] = list(broker._liquidations)
+        result["broker"]["swap"] = list(broker._swap_records)
     configured_slippage = getattr(getattr(cerebro, "broker", None), "_configured_slippage", None)
     slippage = configured_slippage() if callable(configured_slippage) else None
     if slippage is not None:

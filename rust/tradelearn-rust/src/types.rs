@@ -107,6 +107,7 @@ pub struct Position {
 
 #[derive(Debug)]
 pub struct Portfolio {
+    pub(crate) margin_model: Option<MarginModel>,
     cash: f64,
     positions: BTreeMap<String, Position>,
 }
@@ -167,8 +168,32 @@ pub struct CNAStockCommission {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CommissionModel {
     Fixed(FixedCommission),
+    FixedPerUnit(FixedCommission),
     Percent(PercentCommission),
     CNAStock(CNAStockCommission),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MarginModel {
+    pub initial: f64,
+    pub maintenance: f64,
+    pub leverage: f64,
+    pub fixed: bool,
+}
+
+impl MarginModel {
+    fn basis(&self, quantity: f64, price: f64, mult: f64) -> f64 {
+        let unit_value = if self.fixed { 1.0 } else { (price * mult).abs() };
+        quantity.abs() * unit_value / self.leverage
+    }
+
+    pub(crate) fn initial(&self, quantity: f64, price: f64, mult: f64) -> f64 {
+        self.basis(quantity, price, mult) * self.initial
+    }
+
+    pub(crate) fn maintenance(&self, quantity: f64, price: f64, mult: f64) -> f64 {
+        self.basis(quantity, price, mult) * self.maintenance
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -368,22 +393,56 @@ impl Portfolio {
     pub fn new(cash: f64) -> Self {
         Self {
             cash,
+            margin_model: None,
             positions: BTreeMap::new(),
         }
     }
 
     pub fn apply_fill(&mut self, fill: &FillEvent, mult: f64) {
-        // For non-stocklike (futures), we don't subtract price * size from cash.
-        // Instead, we only subtract commission, and PnL is added later.
-        // But for simplicity and to match the current engine's stock-like behavior by default,
-        // we'll keep the current formula but allow mult to scale it.
-        // Actually, Backtrader's mult affects the value.
-        self.cash -= (fill.price * fill.size * mult) + fill.commission;
         let position = self
             .positions
             .entry(fill.symbol.clone())
             .or_insert_with(|| Position::new(fill.symbol.clone()));
+        let previous_pnl = position.realized_pnl;
         position.apply_fill(fill.size, fill.price, mult);
+        if self.margin_model.is_some() {
+            self.cash += position.realized_pnl - previous_pnl - fill.commission;
+        } else {
+            self.cash -= fill.price * fill.size * mult + fill.commission;
+        }
+    }
+
+    pub(crate) fn maintenance_margin(&self, mult: f64) -> f64 {
+        let Some(model) = self.margin_model else { return 0.0 };
+        self.positions.values()
+            .map(|position| model.maintenance(position.size, position.avg_price, mult))
+            .sum()
+    }
+
+    pub(crate) fn closing_quantity(&self, symbol: &str, size: f64) -> f64 {
+        self.position(symbol).filter(|position| position.size * size < 0.0)
+            .map_or(0.0, |position| position.size.abs().min(size.abs()))
+    }
+
+    pub(crate) fn can_apply_margin_fill(&self, fill: &FillEvent, mult: f64, other_initial: f64) -> bool {
+        let model = self.margin_model.expect("margin fill under a margin model");
+        let closing = self.closing_quantity(&fill.symbol, fill.size);
+        let opening = fill.size.abs() - closing;
+        if opening == 0.0 {
+            return true;
+        }
+        let (released, pnl) = self.position(&fill.symbol).map_or((0.0, 0.0), |position| {
+            let released = model.maintenance(closing, position.avg_price, mult);
+            let pnl = (fill.price - position.avg_price) * closing * position.size.signum() * mult;
+            (released, pnl)
+        });
+        let required = model.initial(opening, fill.price, mult) + fill.commission;
+        let available = self.cash + pnl + released - self.maintenance_margin(mult) - other_initial;
+        required.is_finite() && available.is_finite() && available + 1e-9 >= required
+    }
+
+    pub(crate) fn open_positions(&self) -> impl Iterator<Item = &Position> {
+        self.positions.values().filter(|position| position.size != 0.0)
     }
 
     pub fn mark_to_market(&mut self, bars: &[BarEvent], mult: f64) {
@@ -444,12 +503,21 @@ impl Portfolio {
     }
 
     pub fn equity(&self, mult: f64) -> f64 {
-        self.cash
-            + self
-                .positions
-                .values()
-                .map(|position| position.size * position.mark_price * mult)
-                .sum::<f64>()
+        self.cash + if self.margin_model.is_some() {
+            self.unrealized_pnl()
+        } else {
+            self.position_value(None, mult)
+        }
+    }
+
+    pub(crate) fn at_risk_value(&self, symbols: Option<&[String]>, mult: f64) -> f64 {
+        if self.margin_model.is_none() {
+            return self.position_value(symbols, mult);
+        }
+        self.positions.values()
+            .filter(|position| symbols.is_none_or(|names| names.contains(&position.symbol)))
+            .map(|position| position.unrealized_pnl)
+            .sum()
     }
 
     pub fn margin_used(&self, mult: f64, margin: f64) -> f64 {

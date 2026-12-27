@@ -70,6 +70,8 @@ class PandasData(DataFeed):
         for name in (name for name in line_names(type(self)) if name != "datetime"):
             source = column(params.get(name,-1), name)
             mapped[name] = frame[source].to_numpy() if source is not None else float("nan")
+        if "spread" in frame and "spread" not in mapped:
+            mapped["spread"] = frame["spread"].to_numpy()
         for bound, lower in ((params["fromdate"], True), (params["todate"], False)):
             if bound is not None:
                 if isinstance(bound,dt.date) and not isinstance(bound,dt.datetime):
