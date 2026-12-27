@@ -127,4 +127,5 @@ def test_release_workflow_builds_cross_platform_artifacts_and_publishes_with_oid
     assert "python -m build --sdist" in workflow
     assert "python -m cibuildwheel --output-dir wheelhouse" in workflow
     assert "id-token: write" in workflow
-    assert "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1" in workflow
+    pypi_publish = "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+    assert f"{pypi_publish} # release/v1" in workflow
