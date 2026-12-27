@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def test_legacy_query_package_is_removed() -> None:
-    """The old query facade (query.py, tec/MyTT) is gone; only QueryClient and its restricted views remain."""
+    """The old query facade (query.py, tec/MyTT) is gone; only the client modules remain."""
     repo_root = Path(__file__).resolve().parents[3]
     package = repo_root / "tradelearn" / "query"
 
