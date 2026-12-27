@@ -101,7 +101,10 @@ class SharadarProvider:
         loaded = self._loaded.get(route)
         if loaded and loaded[0] <= start and end <= loaded[1] and ticker in loaded[2]:
             frame = loaded[3]
-            return frame[frame["ticker"].eq(ticker)] if not frame.empty else frame
+            if frame.empty:
+                return frame
+            dates = pd.to_datetime(frame["date"], format="%Y-%m-%d")
+            return frame[frame["ticker"].eq(ticker) & (dates >= start) & (dates <= end)]
         frame = self._transport(
             route,
             {

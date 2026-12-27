@@ -159,3 +159,21 @@ def test_prefetch_serves_many_tickers_in_batched_requests():
         p.daily_basic(name, "2024-01-01", "2024-01-31")
         assert p.security_industry(name, "2024-01-31")["l1_name"] == "Technology"
     assert len(calls) == before  # nothing re-requested
+
+
+def test_prefetch_serves_a_narrower_window_than_it_loaded():
+    def wide(route, params):
+        if route == "stocks":
+            return pd.DataFrame(
+                [["AAPL", d, "10", "11", "9", "10", "100", "5"] for d in ("2024-01-02", "2024-01-30", "2024-01-31")],
+                columns="ticker,date,open,high,low,close,volume,closeadj".split(","))
+        if route == "daily":
+            return pd.DataFrame([["AAPL", d, "300", "9"] for d in ("2024-01-02", "2024-01-30", "2024-01-31")],
+                                columns=["ticker", "date", "marketcap", "pb"])
+        return pd.DataFrame([["stocks", "AAPL", "Technology"]], columns=["table", "ticker", "sector"])
+
+    p = data.reference_data_provider("US", transport=wide)
+    p.prefetch(["AAPL"], "2024-01-01", "2024-01-31")
+    bars = p.security_daily("AAPL", "2024-01-30", "2024-01-31")
+    assert len(bars) == 2
+    assert len(p.daily_basic("AAPL", "2024-01-30", "2024-01-31")) == 2
