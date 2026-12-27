@@ -105,3 +105,5 @@ uv run python benchmarks/runners/benchmark_target_weight_parity.py --symbols 100
 # 复现全量示例策略审计
 uv run python benchmarks/runners/benchmark_bt.py smart --repeat 1 --include-portfolio
 ```
+
+默认测试门禁不跑整段 `benchmark_bt.py`（超过 10 分钟）；需要时设 `TL_RUN_FULL_BENCHMARK=1` 运行 `tests/unit/backtest/test_benchmark_runner_scripts.py`。
