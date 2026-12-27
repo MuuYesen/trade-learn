@@ -95,6 +95,10 @@ jobs:
     name: ${{ matrix.os }} py${{ matrix.python-version }}
     needs: [bootstrap, changes]
     if: ${{ !cancelled() && needs.bootstrap.result == 'success' && needs.changes.outputs.docs-only != 'true' }}
+    # GitHub can cancel a hosted macOS arm64 job before allocating a runner.
+    # If the job has no steps and GitHub reports that no runner acquired it,
+    # rerun that cell with gh run rerun <run-id> --job <job-database-id>.
+    # Find the ID with gh run view <run-id> --json jobs.
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
