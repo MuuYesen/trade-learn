@@ -456,6 +456,17 @@ class NautilusStore:
         values.update(updates)
         return builder.with_risk_engine_config(LiveRiskEngineConfig(**values))
 
+    def register_exec_algorithms(self, node):
+        """Register TL's execution algorithms on an Idle official node, before its strategy and run.
+
+        Nautilus keeps only a weak reference to the Python instance, so the Store holds it.
+        """
+        from .exec_algorithms import create_twap_algorithm
+        algorithm = create_twap_algorithm(intent_sink=getattr(self._host, 'child_intent_sink', None))
+        node.add_exec_algorithm(algorithm)
+        self._host.bind_exec_algorithm(algorithm)
+        self._exec_algorithms = (algorithm,)
+
     def _build_node(self):
         return self._node_builder('TradeLearn').with_logging(
             self.get_logging_config(directory=str(self.state_path / 'diagnostics')),
@@ -646,6 +657,7 @@ class NautilusStore:
         self._broker._load_risk_limits(Path.cwd())
         self._broker._monitoring = remote is not False
         self._broker._risk_started = True
+        self._broker._execution_started = True
         if remote is False:
             from tradelearn.core.local_risk import RiskLimits
 
@@ -733,6 +745,7 @@ class NautilusStore:
             self._host = self._make_host(engine)
             node = self._build_node()
             self._handle = node.handle()  # rc7 moves the wrapper during run_async.
+            self.register_exec_algorithms(node)
             node.add_strategy(self._host)
             prepare = getattr(self._host, 'prepare_monitor', None)
             if prepare is not None:
@@ -784,6 +797,7 @@ class NautilusStore:
             if self._host is not None:
                 self._host._release_runtime_owner()
                 self._host = _ClosedHost(self._host.frontend, getattr(self._host, 'logger', None))
+            self._exec_algorithms = ()
             from .execution import _release_exception_native_owners
             if primary is not None:
                 _release_exception_native_owners(primary)

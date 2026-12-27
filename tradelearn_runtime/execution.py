@@ -418,6 +418,11 @@ class _RuntimeBridge(RiskGateway):
         broker = getattr(self, 'frontend_broker', None)
         if broker is not None:
             broker._release_gateway(self)
+        algorithms = self.__dict__.pop('_tl_exec_algorithms', None)
+        if algorithms:
+            for algorithm in algorithms.values():
+                if hasattr(algorithm, 'set_intent_sink'):
+                    algorithm.set_intent_sink(None)
         logger = getattr(self, 'logger', None)
         if logger is not None and getattr(logger._monotonic_ns, '__self__', None) is self:
             # The SDK method delegates to this exact shared clock. A retained
@@ -663,6 +668,29 @@ class _RuntimeBridge(RiskGateway):
         finally:
             if self.frontend.failed:self._stopping=True
 
+    def bind_exec_algorithm(self,algorithm):
+        """Remember the TL-owned execution algorithm the Store registered on this node (strong reference)."""
+        algorithms=self.__dict__.setdefault('_tl_exec_algorithms',{})
+        algorithm_id=str(algorithm.exec_algorithm_id)
+        if algorithm_id in algorithms:
+            raise ValueError(f'execution algorithm {algorithm_id} is already bound')
+        algorithms[algorithm_id]=algorithm
+
+    def _require_tl_exec_algorithm(self,request,algorithm_id):
+        """A TL-reserved algorithm must be registered and Running: a not-running Nautilus algorithm drops commands silently."""
+        if algorithm_id is None:return
+        from tradelearn.core.execution_algo import TWAP_ALGORITHM_ID
+        algorithm_id=str(algorithm_id)
+        algorithm=self.__dict__.get('_tl_exec_algorithms',{}).get(algorithm_id)
+        if algorithm is None:
+            if algorithm_id==TWAP_ALGORITHM_ID:
+                raise ValueError('TWAP execution algorithm is not registered on this node')
+            return
+        if request.order_type!='market':
+            raise ValueError(f'{algorithm_id} execution supports standalone Market orders only')
+        if not algorithm.is_running():
+            raise ValueError(f'{algorithm_id} execution algorithm is not running; orders cannot be routed yet')
+
     def _make_order(self,request,controls):
         self._assert_account_binding()
         from .native_controls import CONTROL_NAMES,factory_control_kwargs
@@ -682,6 +710,7 @@ class _RuntimeBridge(RiskGateway):
                     quantity=quantity,time_in_force={'day':TimeInForce.DAY,'gtc':TimeInForce.GTC,'ioc':TimeInForce.IOC,'fok':TimeInForce.FOK,'gtd':TimeInForce.GTD}[request.tif],
                     client_order_id=ClientOrderId(request.client_oid))
         kwargs.update(factory_control_kwargs(request,controls,instrument))
+        self._require_tl_exec_algorithm(request,kwargs.get('exec_algorithm_id'))
         expiry = getattr(request, 'expire_time_ns', None)
         if request.tif == 'gtd':
             if request.order_type == 'market' or type(expiry) is not int or not 0 < expiry <= 2**64-1:

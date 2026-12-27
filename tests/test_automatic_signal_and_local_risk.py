@@ -395,6 +395,9 @@ def test_nautilus_live_replay_parity_risk_check_order_denied_and_reducing(tmp_pa
     engine.addstrategy(LiveParityStrategy)
 
     class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
         def add_strategy(self, actor):
             self.actor = actor
             native.add_strategy(actor)
@@ -498,6 +501,9 @@ def test_backtest_and_nautilus_daily_loss_reducing_and_tokyo_reset_parity(tmp_pa
     na_engine.addstrategy(DailyLossStrategy)
 
     class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
         def add_strategy(self, actor):
             self.actor = actor
             native.add_strategy(actor)

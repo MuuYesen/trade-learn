@@ -1,7 +1,7 @@
 """BT original price/plimit offset compiled to the real fixed NA order factory."""
 from dataclasses import replace
 from decimal import Decimal
-from types import SimpleNamespace as NS
+from types import MethodType, SimpleNamespace as NS
 
 import pytest
 
@@ -98,6 +98,7 @@ def test_real_native_matching_updates_preserve_bt_original_limit_delta(side,basi
             self.host=NS(_assert_account_binding=lambda:None,_account_id=None,
                 strategy_id=self.strategy_id,_instrument_ids={str(instrument.id):instrument.id},
                 cache=self.cache,order_factory=self.order_factory)
+            self.host._require_tl_exec_algorithm=MethodType(ExecutionHost._require_tl_exec_algorithm,self.host)
             self.order=ExecutionHost._make_order(self.host,request,{})[0]
             self.submit_order(self.order)
     business=Business(StrategyConfig(strategy_id=StrategyId('TL-001')))
