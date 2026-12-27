@@ -57,7 +57,8 @@ class SharadarProvider:
             raise ValueError("Invalid Sharadar date")
         return (date.tz_convert("UTC").tz_localize(None) if date.tzinfo else date).normalize()
 
-    BATCH_TICKERS = 60
+    BATCH_TICKERS = 30
+    BATCH_CHARS = 190
 
     def prefetch(self, symbols, start, end):
         """Load daily prices, valuations and sectors of many tickers in a few batched requests.
@@ -67,7 +68,17 @@ class SharadarProvider:
         """
         start, end = self._date(start), self._date(end)
         tickers = sorted({self._ticker(symbol) for symbol in symbols})
-        batches = [tickers[i : i + self.BATCH_TICKERS] for i in range(0, len(tickers), self.BATCH_TICKERS)]
+        batches, current = [], []
+        for ticker in tickers:  # API limit: at most 30 tickers and 200 characters per request
+            if current and (
+                len(current) >= self.BATCH_TICKERS
+                or len(",".join([*current, ticker])) > self.BATCH_CHARS
+            ):
+                batches.append(current)
+                current = []
+            current.append(ticker)
+        if current:
+            batches.append(current)
         for route in ("stocks", "daily"):
             frames = []
             for batch in batches:

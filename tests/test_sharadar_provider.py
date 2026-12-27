@@ -152,7 +152,8 @@ def test_prefetch_serves_many_tickers_in_batched_requests():
     names = [f"T{i}" for i in range(130)]
     p.prefetch(names, "2024-01-01", "2024-01-31")
     before = len(calls)
-    assert before == 9  # 3 batches x (stocks, daily, tickers)
+    assert before == 15  # 5 batches of at most 30 tickers x (stocks, daily, tickers)
+    assert max(count for _, count in calls) <= 30
     for name in names:
         p.security_daily(name, "2024-01-01", "2024-01-31", adjust="post")
         p.daily_basic(name, "2024-01-01", "2024-01-31")
