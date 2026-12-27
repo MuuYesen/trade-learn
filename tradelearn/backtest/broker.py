@@ -508,13 +508,11 @@ class RustBroker(_RiskBroker):
     @observer_mutation_guard
     def set_filler(self, filler):
         """Cap each bar's executable volume (Backtrader ``fillers.FixedBarPerc``); ``None`` fills whole."""
-        from .fillers import FixedBarPerc
-
         if self._engine is not None:
             raise ValueError("set_filler must be configured before the backtest")
         if filler is None:
             self._filler_perc = None
-        elif type(filler) is FixedBarPerc:
+        elif getattr(type(filler), "_tl_filler", None) == "FixedBarPerc":
             self._filler_perc = filler.p.perc
         else:
             raise NotImplementedError("set_filler supports only None or fillers.FixedBarPerc")
