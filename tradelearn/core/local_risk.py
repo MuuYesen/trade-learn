@@ -213,7 +213,7 @@ class OrderRisk:
             )
 
     def add_cash_flow(self, amount):
-        """Adjust external cash flows (deposits/withdrawals) for daily loss and the drawdown peak."""
+        """Adjust external cash flows (deposits/withdrawals) for daily loss and drawdown peak."""
         self.cash_flow += amount
         if self.peak is not None:
             self.peak = max(Decimal(0), self.peak + amount)
@@ -269,7 +269,7 @@ class OrderRisk:
                 self.dd_engaged = True
                 transition = ('engaged', '总回撤熔断')
         changed = prior != (self.day, self.baseline, self.reducing, self.dd_engaged)
-        # New peaks are frequent; persist them at most once a second. A crash loses at most that second.
+        # New peaks are frequent; persist at most once a second. A crash loses at most 1s.
         if changed or (peak_moved and (
                 self._persisted_ns is None or now_ns - self._persisted_ns >= 1_000_000_000)):
             self._persist()

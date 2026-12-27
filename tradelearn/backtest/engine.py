@@ -247,6 +247,7 @@ def run_backtest(cerebro: Any) -> list[Any]:
     finally:
         if isinstance(broker, RustBroker):
             broker._risk_started = False
+            broker.owner = None
             logger = broker._backtest_signal_log
             broker._backtest_signal_log = None
             if logger is not None:
@@ -264,6 +265,8 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
     if cerebro.datas:
         strategy.data = cerebro.datas[0]
     strategy.broker = cerebro.broker
+    if callable(getattr(cerebro.broker, "bind", None)):
+        cerebro.broker.bind(strategy)
 
     # ... (Rust Engine Initialization omitted for brevity but preserved in real file) ...
     # ---------------------------------------------------------

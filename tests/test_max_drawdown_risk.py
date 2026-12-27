@@ -1,4 +1,4 @@
-"""Account total-drawdown circuit breaker (`max_drawdown`) shares OrderRisk with the daily-loss rule."""
+"""Total-drawdown circuit breaker (`max_drawdown`) shares OrderRisk with daily loss."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -46,9 +46,10 @@ def test_max_drawdown_must_be_a_fraction_between_zero_and_one(value):
 
 def test_max_drawdown_loads_from_project_config_and_setrisk(tmp_path):
     (tmp_path / ".tradelearn").mkdir()
-    (tmp_path / ".tradelearn" / "config.yaml").write_text("risk:\n  max_drawdown: 0.1\n", encoding="utf-8")
+    cfg = tmp_path / ".tradelearn" / "config.yaml"
+    cfg.write_text("risk:\n  max_drawdown: 0.1\n", encoding="utf-8")
     assert load_config(project_dir=tmp_path, include_user=False).risk.max_drawdown == D("0.1")
-    (tmp_path / ".tradelearn" / "config.yaml").write_text("risk:\n  max_drawdown: 2\n", encoding="utf-8")
+    cfg.write_text("risk:\n  max_drawdown: 2\n", encoding="utf-8")
     with pytest.raises(ConfigurationError, match="Invalid risk"):
         load_config(project_dir=tmp_path, include_user=False)
     from tradelearn.backtest.broker import RustBroker
@@ -164,25 +165,27 @@ def _ohlcv(closes, start="2026-12-26T01:00:00Z"):
                          "volume": [10.0] * len(closes)}, index=idx)
 
 
-def test_backtest_drawdown_breaker_blocks_openings_allows_reduction_logs_state_and_resets(tmp_path, monkeypatch):
+def test_backtest_drawdown_breaker_blocks_openings_allows_reduction_and_resets(
+    tmp_path, monkeypatch,
+):
     from pathlib import Path
-    from tradelearn import engine as bt
+
     from tests.test_automatic_signal_and_local_risk import _read_backtest_records
+    from tradelearn import engine as bt
 
     monkeypatch.chdir(tmp_path)
     prices = [100.0, 100.0, 80.0, 80.0, 80.0, 80.0]
-    seen = {}
 
     class S(bt.Strategy):
         def next(self):
             i = len(self)
             if i == 1:
-                self.buy(size=2.0)           # open: peak ~1000
+                self.buy(size=3.0)           # open 3 @ 100: peak 1000
             elif i == 3:
-                self.buy(size=1.0)           # price 80 -> ~6% below peak, 5% limit: blocked
+                self.buy(size=1.0)           # price 80 -> equity 940, 6% below peak >= 5%: blocked
                 self.sell(size=1.0)          # reduction allowed
             elif i == 4:
-                self.broker.reset_drawdown(self)
+                self.broker.reset_drawdown()
                 self.buy(size=1.0)           # allowed again after the explicit reset
 
     engine = bt.Cerebro()
@@ -202,3 +205,223 @@ def test_backtest_drawdown_breaker_blocks_openings_allows_reduction_logs_state_a
     states = [(r.payload.get("state"), r.payload.get("reason")) for r in records
               if r.kind == "lifecycle" and r.payload.get("phase") == "risk_state"]
     assert states == [("engaged", "总回撤熔断"), ("released", "人工重置")]
+
+
+def _run_nautilus_drawdown_replay(
+    tmp_path, prices, strategy_cls, *, strategy_id, max_drawdown=0.05,
+):
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
+    from nautilus_trader.execution import FixedFeeModel
+    from nautilus_trader.model import (
+        AccountType,
+        Bar,
+        BarType,
+        Currency,
+        Money,
+        OmsType,
+        QuoteTick,
+    )
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+
+    from tests.test_automatic_signal_and_local_risk import _read_backtest_records
+    from tests.unit.engine.test_nautilus_store import store
+    from tradelearn import engine as bt
+
+    instrument = TestInstrumentProvider.btcusdt_binance()
+    bar_type = BarType.from_str("BTCUSDT.BINANCE-1-MINUTE-LAST-EXTERNAL")
+    native = BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
+    native.add_venue(
+        instrument.id.venue, OmsType.NETTING, AccountType.MARGIN,
+        [Money(1000, Currency.from_str("USDT"))],
+        base_currency=Currency.from_str("USDT"),
+        fee_model=FixedFeeModel(Money(0, Currency.from_str("USDT"))),
+        use_market_order_acks=True,
+    )
+    native.add_instrument(instrument)
+    steps = [
+        [
+            QuoteTick(instrument.id, instrument.make_price(px), instrument.make_price(px + 0.02),
+                      instrument.make_qty(10), instrument.make_qty(10), ts, ts),
+            Bar(bar_type, *[instrument.make_price(px)] * 4, instrument.make_qty(10), ts, ts),
+        ]
+        for ts, px in prices
+    ]
+
+    s = store(tmp_path, account_provider="native")
+    na_engine = bt.Cerebro(stdstats=False)
+    na_engine.setbroker(s.getbroker())
+    na_engine.broker.setrisk(max_drawdown=max_drawdown)
+    na_engine.adddata(s.getdata(bar_type))
+    na_engine.addstrategy(strategy_cls)
+
+    class ReplayNode:
+        def add_strategy(self, actor):
+            self.actor = actor
+            native.add_strategy(actor)
+
+        def handle(self):
+            return NS(stop=lambda: None)
+
+        async def run_async(self):
+            for chunk in steps:
+                native.clear_data()
+                native.add_data(chunk)
+                native.run(streaming=True)
+                while self.actor._tasks:
+                    await asyncio.gather(*tuple(self.actor._tasks))
+            native.end()
+
+        def dispose(self):
+            nonlocal native
+            self.actor = None
+            native.dispose()
+            native = None
+
+    s._build_node = ReplayNode
+    na_engine.run(monitor={"strategy_id": strategy_id})
+    return s, _read_backtest_records(s.state_path / "logs")
+
+
+def test_backtest_and_nautilus_drawdown_breaker_parity(tmp_path):
+    pytest.importorskip("nautilus_trader")
+    pytest.importorskip("tradelearn._rust")
+    import os
+    from pathlib import Path
+
+    import pandas as pd
+
+    from tests.test_automatic_signal_and_local_risk import _read_backtest_records
+    from tradelearn import engine as bt
+
+    prices = [
+        (_ns("2026-12-26T14:57:00Z"), 100.0),          # 23:57 JST day 1: buy 4 @ 100
+        (_ns("2026-12-26T14:58:00Z"), 80.0),           # 23:58 JST day 1: sell 3 -> loss 6%
+        (_ns("2026-12-26T14:59:00Z"), 80.0),           # 23:59 JST day 1: buy blocked, close ok
+        (_ns("2026-12-27T00:01:00+09:00"), 80.0),      # 00:01 JST day 2: stays engaged
+        (_ns("2026-12-27T00:02:00+09:00"), 80.0),      # tail bar so bar 4 is not terminal
+    ]
+
+    class DrawdownParityStrategy(bt.Strategy):
+        def next(self):
+            i = len(self)
+            if i == 1:
+                self.buy(size=4.0)
+            elif i == 2:
+                self.sell(size=3.0)
+            elif i == 3:
+                self.buy(size=1.0)
+                self.close()
+            elif i == 4:
+                self.buy(size=1.0)
+
+    _, na_records = _run_nautilus_drawdown_replay(
+        tmp_path / "na", prices, DrawdownParityStrategy, strategy_id="DrawdownParity-1",
+    )
+
+    sim_dir = tmp_path / "sim"
+    sim_dir.mkdir()
+    df = pd.DataFrame(
+        {
+            "open": [px for _, px in prices],
+            "high": [px for _, px in prices],
+            "low": [px for _, px in prices],
+            "close": [px for _, px in prices],
+            "volume": [10.0] * len(prices),
+        },
+        index=pd.to_datetime([ts for ts, _ in prices], unit="ns", utc=True),
+    )
+    sim_engine = bt.Cerebro()
+    sim_engine.broker.setcash(1000.0)
+    sim_engine.broker.set_coc(True)
+    sim_engine.broker.setrisk(max_drawdown=0.05)
+    sim_engine.adddata(bt.feeds.PandasData(dataname=df, name="BTCUSDT.BINANCE"))
+    sim_engine.addstrategy(DrawdownParityStrategy)
+    orig_cwd = Path.cwd()
+    os.chdir(sim_dir)
+    try:
+        sim_engine.run()
+    finally:
+        os.chdir(orig_cwd)
+    sim_records = _read_backtest_records(sim_dir / ".tradelearn" / "logs" / "backtest")
+
+    for recs in (na_records, sim_records):
+        checks = [r for r in recs if r.kind == "risk_check"]
+        assert [c.payload["passed"] for c in checks] == [True, True, False, True, False]
+        risk_lc = [
+            r for r in recs
+            if r.kind == "lifecycle" and r.payload.get("phase") == "risk_state"
+        ]
+        assert [(r.payload.get("state"), r.payload.get("reason")) for r in risk_lc] == [
+            ("engaged", "总回撤熔断"),
+        ]
+
+
+def test_nautilus_drawdown_reset_and_persisted_restart(tmp_path):
+    pytest.importorskip("nautilus_trader")
+    pytest.importorskip("tradelearn._rust")
+    from tradelearn import engine as bt
+
+    prices = [
+        (_ns("2026-12-26T14:57:00Z"), 100.0),
+        (_ns("2026-12-26T14:58:00Z"), 80.0),
+        (_ns("2026-12-26T14:59:00Z"), 80.0),
+        (_ns("2026-12-27T00:01:00+09:00"), 80.0),
+        (_ns("2026-12-27T00:02:00+09:00"), 80.0),
+    ]
+
+    class ResetStrategy(bt.Strategy):
+        def next(self):
+            i = len(self)
+            if i == 1:
+                self.buy(size=4.0)
+            elif i == 2:
+                self.sell(size=3.0)
+            elif i == 3:
+                self.buy(size=1.0)
+                self.broker.reset_drawdown()
+                self.buy(size=1.0)
+
+    s, records = _run_nautilus_drawdown_replay(
+        tmp_path / "reset", prices, ResetStrategy, strategy_id="DrawdownReset-1",
+    )
+    checks = [r for r in records if r.kind == "risk_check"]
+    assert [c.payload["passed"] for c in checks] == [True, True, False, True]
+    risk_lc = [
+        r for r in records
+        if r.kind == "lifecycle" and r.payload.get("phase") == "risk_state"
+    ]
+    assert [(r.payload.get("state"), r.payload.get("reason")) for r in risk_lc] == [
+        ("engaged", "总回撤熔断"),
+        ("released", "人工重置"),
+    ]
+
+    # Verify durable state persisted in IntentJournal across restart before reset.
+    class EngagedOnlyStrategy(bt.Strategy):
+        def next(self):
+            i = len(self)
+            if i == 1:
+                self.buy(size=4.0)
+            elif i == 2:
+                self.sell(size=3.0)
+            elif i == 3:
+                self.buy(size=1.0)
+
+    s_persisted, _ = _run_nautilus_drawdown_replay(
+        tmp_path / "persisted", prices, EngagedOnlyStrategy, strategy_id="DrawdownPersist-1",
+    )
+    from tradelearn.core.local_risk import OrderRisk, RiskLimits
+    from tradelearn_runtime.intents import IntentJournal
+
+    journal = IntentJournal(
+        s_persisted.state_path / "intents.sqlite",
+        identity=s_persisted.intent_identity,
+    )
+    try:
+        restored = OrderRisk(RiskLimits(max_drawdown=D("0.05")))
+        restored.bind(journal)
+        assert restored.peak == D("1000.0") and restored.dd_engaged is True
+    finally:
+        journal.close()

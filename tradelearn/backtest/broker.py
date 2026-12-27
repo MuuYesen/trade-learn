@@ -1234,11 +1234,19 @@ class RustBroker(_RiskBroker):
             )
         return logger
 
-    def reset_drawdown(self, owner):
+    def bind(self, owner):
+        """Bind the running strategy owner to this broker."""
+        self.owner = owner
+
+    def reset_drawdown(self, owner=None):
         """Release the max_drawdown breaker and restart the peak from the current equity.
 
-        Call from the strategy with itself as owner: ``self.broker.reset_drawdown(self)``.
+        Call from the strategy as ``self.broker.reset_drawdown()`` or
+        ``self.broker.reset_drawdown(self)``.
         """
+        owner = owner or getattr(self, 'owner', None)
+        if owner is None:
+            raise ValueError('reset_drawdown requires a bound strategy owner')
         now_ns = self._stamp_to_ns(self._submission_datetime(owner, None))
         state, reason = self._order_risk().reset_drawdown(decimal_fact(self.getvalue()))
         logger = self._backtest_order_log(owner)
