@@ -86,10 +86,96 @@ ATTENTION_KINDS = frozenset({
     "order_denied",
     "order_modify_rejected",
     "order_cancel_rejected",
-    "order_canceled",
     "order_expired",
     "exception",
-    "lifecycle",
+})
+
+# Single category table shared by Rendered/RenderedLine and Ledger row coloring.
+# Rows matching ``is_attention(record)`` (which uses ``ATTENTION_KINDS`` + abnormal lifecycle) override to "danger".
+CATEGORIES = {
+    "run_start": "other",
+    "order_intent": "trade",
+    "market_quote": "trade",
+    "order_initialized": "trade",
+    "order_submitted": "trade",
+    "order_accepted": "trade",
+    "order_notify": "trade",
+    "order_filled": "trade",
+    "fill_detail": "trade",
+    "order_fill_voided": "trade",
+    "order_rejected": "danger",
+    "order_denied": "danger",
+    "order_canceled": "trade",
+    "order_expired": "danger",
+    "order_updated": "trade",
+    "order_pending_update": "trade",
+    "order_pending_cancel": "trade",
+    "order_modify_rejected": "danger",
+    "order_cancel_rejected": "danger",
+    "order_triggered": "trade",
+    "order_emulated": "trade",
+    "order_released": "trade",
+    "account_snapshot": "account",
+    "session_close": "account",
+    "bar": "market",
+    "heartbeat": "other",
+    "market_health": "market",
+    "risk_check": "signal_risk",
+    "signal": "signal_risk",
+    "calculation": "signal_risk",
+    "exception": "danger",
+    "lifecycle": "other",
+    "rebalance_batch": "trade",
+    "instrument_status": "market",
+    "ext": "other",
+}
+
+_ABNORMAL_LIFECYCLE_PHASES = frozenset({
+    "fatal_stop",
+    "reduce_only",
+    "trading_disabled",
+    "halt",
+    "halted",
+    "error",
+    "abnormal_exit",
+    "crashed",
+    "failed",
+})
+_ABNORMAL_LIFECYCLE_KEYWORDS = (
+    "fatal",
+    "halt",
+    "reduce_only",
+    "trading_disabled",
+    "disable_trading",
+    "stop_trading",
+    "error",
+    "exception",
+    "fail",
+    "crash",
+    "reject",
+    "denied",
+    "abort",
+    "熔断",
+    "只减仓",
+    "停止交易",
+    "异常",
+)
+_NORMAL_LIFECYCLE_REASONS = frozenset({
+    "",
+    "completed",
+    "normal",
+    "shutdown",
+    "user",
+    "manual",
+    "started",
+    "resumed",
+    "stopped",
+    "start",
+    "stop",
+    "reset",
+    "disposed",
+    "released",
+    "startup_flatten",
 })
 
 # Single translation table for all protocol/adapter enums, purposes, statuses, and phases.
@@ -165,6 +251,10 @@ class Rendered:
     hidden_by_default: bool
     timestamp: str
     date: str
+    time: str = ""
+    body: str = ""
+    category: str = "other"
+    attention: bool = False
 
 
 @dataclass(frozen=True)
@@ -176,6 +266,10 @@ class RenderedLine:
     hidden_by_default: bool
     timestamp: str
     date: str
+    time: str = ""
+    body: str = ""
+    category: str = "other"
+    attention: bool = False
     need: str | None = None
     run: str | None = None
     strategy_id: str | None = None
@@ -275,12 +369,56 @@ def _tokyo_parts(ns: int) -> tuple[str, str, str]:
     return date_str, time_ms, full
 
 
-def _display_width(text: str) -> int:
-    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+def display_width(text: str) -> int:
+    """Terminal display column width (CJK W/F = 2, combining = 0, ASCII & EAW Ambiguous 'A' like '…'/'—' = 1)."""
+    width = 0
+    for ch in text:
+        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return width
+
+
+_display_width = display_width
+_STAGE_COL_WIDTH = max(display_width(name) for name in NAMES.values())
 
 
 def _pad_stage(stage: str) -> str:
-    return stage + " " * max(2, 12 - _display_width(stage))
+    return stage + " " * max(2, _STAGE_COL_WIDTH + 2 - display_width(stage))
+
+
+def _is_abnormal_lifecycle(p: dict) -> bool:
+    state = str(p.get("state") or "").strip().lower()
+    if state == "released":
+        return False
+    phase = str(p.get("phase") or "").strip().lower()
+    event = str(p.get("event") or "").strip().lower()
+    reason = str(p.get("reason") or "").strip()
+    reason_lower = reason.lower()
+    if phase in _ABNORMAL_LIFECYCLE_PHASES or event in _ABNORMAL_LIFECYCLE_PHASES:
+        return True
+    if state and state not in ("engaged", "normal", "ok") and any(k in state for k in _ABNORMAL_LIFECYCLE_KEYWORDS):
+        return True
+    if reason and reason_lower not in _NORMAL_LIFECYCLE_REASONS:
+        if phase in ("stopped", "stop", "closed") or any(k in reason_lower for k in _ABNORMAL_LIFECYCLE_KEYWORDS):
+            return True
+    return False
+
+
+def is_attention(record: Record) -> bool:
+    """Single source of truth for attention/danger rows (shared by ATTENTION_KINDS, category='danger', Rendered.attention)."""
+    if record.kind in ATTENTION_KINDS:
+        return True
+    if record.kind == "lifecycle":
+        return _is_abnormal_lifecycle(record.payload)
+    return False
+
+
+def record_category(record: Record) -> str:
+    """Single lookup for row category: danger (via is_attention) -> CATEGORIES table -> 'other'."""
+    if is_attention(record):
+        return "danger"
+    return CATEGORIES.get(record.kind, "other")
 
 
 def _val(value) -> str:
@@ -304,7 +442,84 @@ def _clean_qty(value) -> str:
     return text
 
 
-def _net_fee(realized: dict) -> str | None:
+_CURRENCY_DECIMALS = {
+    "USD": 2, "USDT": 2, "USDC": 2, "EUR": 2, "GBP": 2, "AUD": 2, "CAD": 2,
+    "CHF": 2, "NZD": 2, "HKD": 2, "CNY": 2, "CNH": 2, "SGD": 2, "JPY": 0,
+}
+
+
+def _instrument_meta(record: Record, instrument_id: str | None) -> dict | None:
+    if not instrument_id:
+        return None
+    instruments = record.identity.get("instruments")
+    if not isinstance(instruments, list):
+        instruments = record.payload.get("instruments")
+    if not isinstance(instruments, list):
+        return None
+    for item in instruments:
+        if isinstance(item, dict) and item.get("id") == instrument_id:
+            return item
+    return None
+
+
+def _price_precision(record: Record, instrument_id: str | None) -> int | None:
+    meta = _instrument_meta(record, instrument_id)
+    if meta is None:
+        return None
+    prec = meta.get("price_precision")
+    if type(prec) is int and prec >= 0:
+        return prec
+    inc = meta.get("price_increment")
+    if inc is not None:
+        try:
+            dec = Decimal(str(inc))
+            if dec.is_finite() and dec > 0:
+                exp = dec.as_tuple().exponent
+                return max(0, -exp) if isinstance(exp, int) else None
+        except (InvalidOperation, ValueError):
+            return None
+    return None
+
+
+def _currency_precision(record: Record, instrument_id: str | None, currency: str | None) -> int | None:
+    if isinstance(currency, str) and currency in _CURRENCY_DECIMALS:
+        return _CURRENCY_DECIMALS[currency]
+    meta = _instrument_meta(record, instrument_id)
+    if meta is not None and currency in (None, meta.get("quote_currency"), meta.get("settlement_currency")):
+        return _price_precision(record, instrument_id)
+    return None
+
+
+def _fmt_decimal(value, prec: int | None) -> str | None:
+    if value is None:
+        return None
+    text = str(value)
+    try:
+        dec = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return text
+    if not dec.is_finite():
+        return text
+    if prec is None:
+        if dec == 0:
+            return text.lstrip("-") or "0"
+        return text
+    quant = Decimal(10) ** -prec
+    rounded = dec.quantize(quant, rounding=ROUND_HALF_EVEN)
+    if rounded == 0:
+        return format(Decimal(0).quantize(quant), "f")
+    return format(rounded, "f")
+
+
+def _decimal_places(value) -> int:
+    try:
+        exp = Decimal(str(value)).as_tuple().exponent
+        return max(0, -exp) if isinstance(exp, int) else 0
+    except (InvalidOperation, ValueError):
+        return 0
+
+
+def _net_fee(realized: dict, prec: int | None = None) -> str | None:
     paid = realized.get("fee_gross_paid")
     rebate = realized.get("fee_gross_rebate")
     if paid is None and rebate is None:
@@ -313,11 +528,21 @@ def _net_fee(realized: dict) -> str | None:
         paid_dec = Decimal(str(paid or "0"))
         rebate_dec = Decimal(str(rebate or "0"))
         net = paid_dec - rebate_dec
-        if net == 0 and paid is not None and "." in str(paid):
-            return str(paid).lstrip("-")
-        return format(net, "f")
+        target_prec = prec
+        if target_prec is None:
+            places = max(_decimal_places(paid) if paid is not None else 0,
+                         _decimal_places(rebate) if rebate is not None else 0)
+            target_prec = places if places > 0 else None
+        return _fmt_decimal(net, target_prec)
     except (InvalidOperation, ValueError):
         return str(paid or rebate)
+
+
+def _format_commission(commission: str, record: Record, instrument_id: str | None) -> str:
+    amount, sep, ccy = str(commission).partition(" ")
+    prec = _currency_precision(record, instrument_id, ccy or None)
+    formatted = _fmt_decimal(amount, prec) or amount
+    return f"{formatted} {ccy}" if sep and ccy else formatted
 
 
 def _ms_num(value) -> str | None:
@@ -336,24 +561,47 @@ def _ms_num(value) -> str | None:
     return None
 
 
+def _merge_na_label(labels: list[str]) -> str:
+    if labels == ["滑点", "决策", "应答", "成交"]:
+        return "滑点/延迟"
+    if labels == ["决策", "应答", "成交"]:
+        return "延迟"
+    return "/".join(labels)
+
+
 def _format_timing(timing: dict) -> str:
     why = timing.get("why", {}) if isinstance(timing, dict) else {}
+    entries: list[tuple[str, bool, str]] = []  # (label_or_rendered, is_na, reason)
     slip = format_slippage_bps(timing.get("slippage_bps") if isinstance(timing, dict) else None)
     if slip == "NA":
-        slip_str = f"滑点 NA（{why['slippage_bps']}）" if why.get("slippage_bps") else "滑点 NA"
+        entries.append(("滑点", True, str(why.get("slippage_bps") or "")))
     else:
-        slip_str = f"滑点 {slip} bps"
-    delay_parts, has_ms = [], False
+        entries.append((f"滑点 {slip} bps", False, ""))
+    has_ms = False
     for label, key in (("决策", "decision_ms"), ("应答", "response_ms"), ("成交", "reported_ms")):
         num = _ms_num(timing.get(key) if isinstance(timing, dict) else None)
         if num is not None:
             has_ms = True
-            delay_parts.append(f"{label} {num}")
+            entries.append((f"{label} {num}", False, ""))
         else:
-            reason = why.get(key)
-            delay_parts.append(f"{label} NA（{reason}）" if reason else f"{label} NA")
-    delays_str = " / ".join(delay_parts) + (" ms" if has_ms else "")
-    return f"{slip_str} / {delays_str}"
+            entries.append((label, True, str(why.get(key) or "")))
+
+    parts: list[str] = []
+    idx = 0
+    while idx < len(entries):
+        text_or_label, is_na, reason = entries[idx]
+        if not is_na:
+            parts.append(text_or_label)
+            idx += 1
+            continue
+        labels = [text_or_label]
+        idx += 1
+        while idx < len(entries) and entries[idx][1] and entries[idx][2] == reason:
+            labels.append(entries[idx][0])
+            idx += 1
+        merged = _merge_na_label(labels)
+        parts.append(f"{merged} NA（{reason}）" if reason else f"{merged} NA")
+    return " / ".join(parts) + (" ms" if has_ms else "")
 
 
 def reason_text(reason: str) -> str:
@@ -401,12 +649,15 @@ def should_show(record: Record, *, account: bool = False, market: bool = False, 
     return market and record.kind in {"bar", "market_health"}
 
 
-def _render_order_event(kind: str, p: dict, timing: dict | None) -> list[str]:
+def _render_order_event(record: Record, timing: dict | None) -> list[str]:
+    kind, p = record.kind, record.payload
     fields: list[str] = []
     side = _val(p["order_side"]) if p.get("order_side") else None
     qty = p.get("last_qty") or p.get("quantity")
     sym = p.get("instrument_id")
-    px = p.get("last_px") or p.get("price")
+    px_raw = p.get("last_px") or p.get("price")
+    px_prec = _price_precision(record, sym)
+    px = _fmt_decimal(px_raw, px_prec) if px_raw is not None else None
     head = " ".join(part for part in (side, str(qty) if qty is not None else None, sym) if part)
     if px is not None:
         head = f"{head} @{px}" if head else f"@{px}"
@@ -416,7 +667,7 @@ def _render_order_event(kind: str, p: dict, timing: dict | None) -> list[str]:
         fields.append(f"类型 {_val(p['order_type'])}")
     if kind == "order_filled":
         if p.get("commission"):
-            fields.append(f"费用 {p['commission']}")
+            fields.append(f"费用 {_format_commission(p['commission'], record, sym)}")
         if p.get("liquidity_side") and p["liquidity_side"] != "NO_LIQUIDITY_SIDE":
             fields.append(f"流动性 {_val(p['liquidity_side'])}")
     elif kind == "order_fill_voided" and p.get("trade_id"):
@@ -437,17 +688,21 @@ def _render_order_event(kind: str, p: dict, timing: dict | None) -> list[str]:
 def _render_fields(record: Record, timing: dict | None) -> list[str]:
     kind, p = record.kind, record.payload
     if kind.startswith("order_") and kind not in ("order_intent", "order_notify"):
-        return _render_order_event(kind, p, timing)
+        return _render_order_event(record, timing)
     if kind == "order_intent":
         fields = []
-        head = " ".join(part for part in (_val(p["side"]) if p.get("side") else None, p.get("quantity"), p.get("instrument_id")) if part)
+        sym = p.get("instrument_id")
+        px_prec = _price_precision(record, sym)
+        head = " ".join(part for part in (_val(p["side"]) if p.get("side") else None, p.get("quantity"), sym) if part)
         if p.get("price") is not None:
-            head = f"{head} @{p['price']}" if head else f"@{p['price']}"
+            px_txt = _fmt_decimal(p["price"], px_prec)
+            head = f"{head} @{px_txt}" if head else f"@{px_txt}"
         if head:
             fields.append(head)
         if "quote" in p and isinstance(p["quote"], dict):
             q = p["quote"]
-            ref = f"{q.get('price', 'NA')} {q.get('price_currency', '')}".rstrip()
+            q_px = _fmt_decimal(q.get("price"), px_prec) if q.get("price") is not None else "NA"
+            ref = f"{q_px} {q.get('price_currency', '')}".rstrip()
             fields.append(f"参考价 {ref}")
         if "pre_position" in p and isinstance(p["pre_position"], dict):
             pre = p["pre_position"]
@@ -461,25 +716,33 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         return fields
     if kind == "market_quote":
         fields = []
-        if p.get("instrument_id"):
-            fields.append(p["instrument_id"])
-        fields.append(f"买一 {p['bid_price']} / 卖一 {p['ask_price']}")
+        sym = p.get("instrument_id")
+        px_prec = _price_precision(record, sym)
+        if sym:
+            fields.append(sym)
+        bid_txt = _fmt_decimal(p["bid_price"], px_prec)
+        ask_txt = _fmt_decimal(p["ask_price"], px_prec)
+        fields.append(f"买一 {bid_txt} / 卖一 {ask_txt}")
         if p.get("client_order_id"):
             fields.append(f"订单 {short_order_id(p['client_order_id'])}")
         return fields
     if kind == "fill_detail":
         realized = p["realized"]
+        sym = p.get("instrument_id")
+        ccy = realized.get("ccy")
+        amt_prec = _currency_precision(record, sym, ccy)
         fields = []
-        if p.get("instrument_id"):
-            fields.append(p["instrument_id"])
+        if sym:
+            fields.append(sym)
         if realized.get("amount") is not None:
-            pnl = f"{realized['amount']} {realized.get('ccy', '')}".rstrip()
+            amt_txt = _fmt_decimal(realized["amount"], amt_prec)
+            pnl = f"{amt_txt} {ccy or ''}".rstrip()
         else:
             pnl = _val(realized.get("status", "unknown"))
         fields.append(f"已实现盈亏 {pnl}")
         if realized.get("gross_realized_pnl") is not None:
-            fields.append(f"毛盈亏 {realized['gross_realized_pnl']}")
-        fee = _net_fee(realized)
+            fields.append(f"毛盈亏 {_fmt_decimal(realized['gross_realized_pnl'], amt_prec)}")
+        fee = _net_fee(realized, amt_prec)
         if fee is not None:
             fields.append(f"费用 {fee}")
         if p.get("client_order_id"):
@@ -498,25 +761,38 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         return fields
     if kind == "account_snapshot":
         account = record.ext.get("account", {})
+        state = p.get("state", {})
+        balances = state.get("balances") if isinstance(state, dict) else None
+        bal_ccy = balances[0].get("currency") if isinstance(balances, list) and balances and isinstance(balances[0], dict) else None
+        acct_ccy = state.get("base_currency") if isinstance(state, dict) else None
+        exposure = record.ext.get("gross_exposure")
+        exp_ccy = exposure.get("ccy") if isinstance(exposure, dict) else None
+        scalar_prec = _currency_precision(record, None, acct_ccy or bal_ccy or exp_ccy)
         fields = []
         for label, key in (("权益", "equity"), ("余额", "balance"), ("可用", "available_margin"), ("已用", "margin_used")):
             if key in account:
-                fields.append(f"{label} {account[key]}")
-        exposure = record.ext.get("gross_exposure")
+                fields.append(f"{label} {_fmt_decimal(account[key], scalar_prec)}")
         if exposure:
-            fields.append(f"总敞口 {exposure.get('value')} {exposure.get('ccy', '')}".rstrip())
+            exp_prec = _currency_precision(record, None, exp_ccy or acct_ccy or bal_ccy)
+            exp_txt = _fmt_decimal(exposure.get("value"), exp_prec)
+            fields.append(f"总敞口 {exp_txt} {exp_ccy or ''}".rstrip())
         positions = p["positions"]
         fields.append(f"持仓 {len(positions['reports'])}个" + ("" if positions["complete"] else "（不完整）"))
         return fields
     if kind == "session_close":
         fields = [str(p[k]) for k in ("calendar", "trade_date") if p.get(k)]
         if "account" in p:
-            fields.append(f"权益 {p['account'].get('equity', 'NA')} {p['account'].get('ccy', '')}".rstrip())
+            ccy = p["account"].get("ccy", "")
+            eq_prec = _currency_precision(record, None, ccy or None)
+            eq_txt = _fmt_decimal(p["account"].get("equity"), eq_prec) or "NA"
+            fields.append(f"权益 {eq_txt} {ccy}".rstrip())
         if p.get("late_sample"):
             fields.append("补采")
         return fields
     if kind == "bar":
-        return [f"{p['i']} 开{p['o']} 高{p['h']} 低{p['l']} 收{p['c']} 量{p.get('v', '0')}"]
+        px_prec = _price_precision(record, p.get("i"))
+        o, h, l, c = (_fmt_decimal(p[k], px_prec) for k in ("o", "h", "l", "c"))
+        return [f"{p['i']} 开{o} 高{h} 低{l} 收{c} 量{p.get('v', '0')}"]
     if kind == "market_health":
         fields = [p["instrument_id"]] if p.get("instrument_id") else []
         if "session_active" in p:
@@ -528,15 +804,18 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         return [_val(p["state"])] if p.get("state") else ["存活"]
     if kind == "signal":
         fields = []
+        sym = p.get("instrument_id")
+        px_prec = _price_precision(record, sym)
         if p.get("side") is not None:
             fields.append(f"方向 {_val(p['side'])}")
-        if p.get("instrument_id") is not None:
-            fields.append(f"标的 {p['instrument_id']}")
+        if sym is not None:
+            fields.append(f"标的 {sym}")
         if p.get("target_position") is not None:
             fields.append(f"目标持仓 {p['target_position']}")
         if p.get("mid_price") is not None:
+            mid_txt = _fmt_decimal(p["mid_price"], px_prec)
             ccy = f" {p['currency']}" if p.get("currency") else ""
-            fields.append(f"中间价 {p['mid_price']}{ccy}")
+            fields.append(f"中间价 {mid_txt}{ccy}")
         handled = {"side", "instrument_id", "target_position", "mid_price", "currency", "trace_id", "calculation_id"}
         for k, v in p.items():
             if k not in handled and v is not None and not isinstance(v, (dict, list)):
@@ -603,6 +882,7 @@ def render_record(record: Record, *, timing: dict | None = None) -> Rendered:
     date_str, time_ms, full_ts = _tokyo_parts(clock)
     body = "  ".join(part for part in _render_fields(record, timing) if part)
     text = f"{time_ms}  {_pad_stage(stage)}{body}".rstrip()
+    category = record_category(record)
     return Rendered(
         text=text,
         kind=record.kind,
@@ -610,6 +890,10 @@ def render_record(record: Record, *, timing: dict | None = None) -> Rendered:
         hidden_by_default=not should_show(record),
         timestamp=full_ts,
         date=date_str,
+        time=time_ms,
+        body=body,
+        category=category,
+        attention=(category == "danger"),
     )
 
 
@@ -746,8 +1030,9 @@ def render_lines(lines, *, known=None, account: bool = False, market: bool = Fal
                 continue
             rows.append(RenderedLine(
                 raw=line, text=f"[不合规] {error}", kind="invalid", stage="异常",
-                hidden_by_default=False, timestamp="", date="", need=None, run=r_id,
-                invalid=True, missing_run_start=bool(r_id and r_id not in starts),
+                hidden_by_default=False, timestamp="", date="",
+                time="", body=f"[不合规] {error}", category="danger", attention=True,
+                need=None, run=r_id, invalid=True, missing_run_start=bool(r_id and r_id not in starts),
             ))
             continue
         if run is not None and record.run != run:
@@ -764,7 +1049,8 @@ def render_lines(lines, *, known=None, account: bool = False, market: bool = Fal
         rows.append(RenderedLine(
             raw=line, text=rendered.text, kind=rendered.kind, stage=rendered.stage,
             hidden_by_default=hidden, timestamp=rendered.timestamp,
-            date=rendered.date, need=need, run=record.run,
+            date=rendered.date, time=rendered.time, body=rendered.body,
+            category=rendered.category, attention=rendered.attention, need=need, run=record.run,
             strategy_id=ident.get("strategy_id"), account_id=ident.get("account_id"),
             clock_ns=clock,
         ))

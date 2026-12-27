@@ -148,7 +148,17 @@ def test_translations_and_fill_timing_formatting():
     assert "订单成交" in plain and ("买入" in plain or "卖出" in plain) and "决策" not in plain and "滑点" not in plain
     assert "NO_LIQUIDITY_SIDE" not in plain and "持仓" not in plain and (fill.payload.get("trade_id") or "T1") not in plain
     unknown = render_record(fill, timing={}).text
-    assert "滑点 NA / 决策 NA / 应答 NA / 成交 NA" in unknown
+    assert "滑点/延迟 NA" in unknown
+    same_reason_na = render_record(fill, timing={
+        "slippage_bps": None, "decision_ms": None, "response_ms": None, "reported_ms": None,
+        "why": {k: "无下单意图" for k in ("slippage_bps", "decision_ms", "response_ms", "reported_ms")},
+    }).text
+    assert same_reason_na.endswith("滑点/延迟 NA（无下单意图）")
+    delays_na = render_record(fill, timing={
+        "slippage_bps": "-0.1582", "decision_ms": None, "response_ms": None, "reported_ms": None,
+        "why": {k: "无单调时钟" for k in ("decision_ms", "response_ms", "reported_ms")},
+    }).text
+    assert delays_na.endswith("滑点 0.158 bps / 延迟 NA（无单调时钟）")
     partial_na = render_record(fill, timing={
         "slippage_bps": None, "decision_ms": None, "response_ms": 30, "reported_ms": None,
         "why": {"slippage_bps": "无参考价", "decision_ms": "无行情入口时钟", "reported_ms": "无该成交"},
@@ -162,8 +172,9 @@ def test_default_filter_rules():
     from leafquant_monitor.log import ATTENTION_KINDS
     assert ATTENTION_KINDS == frozenset({
         "order_rejected", "order_denied", "order_modify_rejected", "order_cancel_rejected",
-        "order_canceled", "order_expired", "exception", "lifecycle",
+        "order_expired", "exception",
     })
+    assert "order_canceled" not in ATTENTION_KINDS and "lifecycle" not in ATTENTION_KINDS
     assert render_mod.ATTENTION_KINDS is ATTENTION_KINDS and ATTENTION_KINDS <= DEFAULT_KINDS
     for kind in ("run_start", "order_intent", "market_quote", "order_filled", "fill_detail", "order_rejected",
                  "order_denied", "order_canceled", "order_expired", "exception", "lifecycle",
@@ -312,9 +323,9 @@ def test_golden_mt5_roundtrip_console_equals_cli_and_matches_reference():
     assert rendered_lines[0] == "── 2026-12-27（东京）  MT5ICSECOND-001 / 账户 MT5-53177800 ──"
     assert "运行开始" in rendered_lines[1] and "来源 IC-MT5-DEMO" in rendered_lines[1] and "TradeLearn 0.5.9" in rendered_lines[1]
     fill1 = next(l for l in rendered_lines if "订单成交" in l and "M…4819" in l)
-    assert fill1 == "01:44:14.353  订单成交    买入 0.01 BTCUSD.MT5 @49286.45  费用 0.00 USD  订单 M…4819  滑点 0.158 bps / 决策 0.9 / 应答 457.5 / 成交 464.7 ms"
+    assert fill1 == "01:44:14.353  订单成交        买入 0.01 BTCUSD.MT5 @49286.45  费用 0.00 USD  订单 M…4819  滑点 0.158 bps / 决策 0.9 / 应答 457.5 / 成交 464.7 ms"
     fill2 = next(l for l in rendered_lines if "订单成交" in l and "M…0820" in l)
-    assert fill2 == "01:44:15.367  订单成交    卖出 0.01 BTCUSD.MT5 @49269.02  费用 0.00 USD  订单 M…0820  滑点 -0.832 bps / 决策 1.8 / 应答 452.9 / 成交 459.4 ms"
+    assert fill2 == "01:44:15.367  订单成交        卖出 0.01 BTCUSD.MT5 @49269.02  费用 0.00 USD  订单 M…0820  滑点 -0.832 bps / 决策 1.8 / 应答 452.9 / 成交 459.4 ms"
     assert any("成交明细" in l and "—（开仓）" in l and "M…4819" in l and "1767212063" not in l for l in rendered_lines)
     assert any("成交明细" in l and "-0.17 USD" in l and "毛盈亏 -0.17" in l and "M…0820" in l and "1767212079" not in l for l in rendered_lines)
     for forbidden in (">>> [", "|-- [", "MARKET_HEALTH", "not_applicable", "NO_LIQUIDITY_SIDE", "-0.0 ", "【", "持仓 2196279264"):
@@ -339,8 +350,8 @@ def test_signal_and_risk_check_rendering_and_precision(tmp_path):
 
     pass_line = render_record(_rec("risk_check", {"risk_check_id": "r1", "passed": True, "reason": "报价 120 ms 内、点差 1 跳"})).text
     fail_line = render_record(_rec("risk_check", {"risk_check_id": "r2", "passed": False, "reason": "点差 3 跳 > 上限 2 跳"})).text
-    assert "风控检查    通过  报价 120 ms 内、点差 1 跳" in pass_line
-    assert "风控检查    不通过  点差 3 跳 > 上限 2 跳" in fail_line
+    assert "风控检查        通过  报价 120 ms 内、点差 1 跳" in pass_line
+    assert "风控检查        不通过  点差 3 跳 > 上限 2 跳" in fail_line
 
     class _MemRecorder:
         def __init__(self):
@@ -376,3 +387,82 @@ def test_signal_and_risk_check_rendering_and_precision(tmp_path):
     assert p["slow"] == "49284.12"
     assert p["custom_ratio"] == "0.1234567"
     assert p["custom_note"] == "raw-tag"
+
+
+def test_alignment_precision_rendered_columns_and_narrowed_attention():
+    import unicodedata
+    from leafquant_monitor.log import display_width, is_attention, record_category, render_lines
+
+    # 1. Unified stage column display width (16 cols after time+2 spaces = body starts at col 30) & ambiguous width handling
+    assert display_width("…") == 1 and display_width("—") == 1 and display_width("─") == 1
+    for name in NAMES.values():
+        assert all(unicodedata.east_asian_width(ch) != "A" for ch in name)
+        r = render_record(_rec(next(k for k, v in NAMES.items() if v == name), {
+            "source": "S", "strategy_id": "S1", "account_id": "A1", "trade_learn": "0.5.9",
+            "instrument_id": "BTCUSD.MT5", "bid_price": "1", "ask_price": "2",
+            "realized": {"status": "not_applicable"}, "positions": {"complete": True, "reports": []},
+            "i": "BTCUSD.MT5", "o": "1", "h": "1", "l": "1", "c": "1",
+            "batch_id": "B", "phase": "started", "calculation_id": "C", "name": "ext", "fields": {},
+            "action": "TRADING",
+        }))
+        prefix = r.text[: len(r.text) - len(r.body)] if r.body else r.text + "  "
+        if r.body:
+            assert display_width(prefix) == 12 + 2 + render_mod._STAGE_COL_WIDTH + 2 == 30
+        assert r.time and r.text == f"{r.time}  {render_mod._pad_stage(r.stage)}{r.body}".rstrip()
+
+    # 2. Price & fee unified precision formatting from run_start.instruments + currency
+    ident = {
+        "source": "MT5", "strategy_id": "S1", "account_id": "A1",
+        "instruments": [{"id": "BTCUSD.MT5", "price_precision": 2, "quote_currency": "USD"}],
+    }
+    def _rec_id(kind, payload, ext=None):
+        return Record(kind=kind, run="r", seq=1, obs=T0, ts=T0, mono=None, payload=payload, ext=ext or {}, identity=ident)
+
+    fill = render_record(_rec_id("order_filled", {
+        "type": "OrderFilled", "instrument_id": "BTCUSD.MT5", "client_order_id": "M12345678",
+        "order_side": "BUY", "last_qty": "0.01", "last_px": "49286.4", "commission": "0 USD",
+    }))
+    assert "@49286.40" in fill.body and "费用 0.00 USD" in fill.body
+    assert fill.category == "trade" and fill.attention is False
+
+    detail = render_record(_rec_id("fill_detail", {
+        "trade_id": "T1", "client_order_id": "M12345678", "instrument_id": "BTCUSD.MT5",
+        "realized": {"status": "complete", "position_effect": "CLOSE", "amount": "-0.2", "ccy": "USD",
+                     "gross_realized_pnl": "-0.2", "fee_gross_paid": "0.50", "fee_gross_rebate": "0.50"},
+    }))
+    assert "已实现盈亏 -0.20 USD" in detail.body and "毛盈亏 -0.20" in detail.body and "费用 0.00" in detail.body
+
+    snap = render_record(_rec_id("account_snapshot", {
+        "state": {"base_currency": "USD", "balances": [{"currency": "USD"}]},
+        "positions": {"complete": True, "reports": []},
+    }, ext={"account": {"equity": "10", "balance": "10", "margin_used": "0"}, "gross_exposure": {"value": "0", "ccy": "USD"}}))
+    assert "权益 10.00  余额 10.00  已用 0.00  总敞口 0.00 USD" in snap.body
+    assert snap.category == "account" and snap.attention is False
+
+    # 3. Narrowed ATTENTION_KINDS & abnormal lifecycle + Rendered/RenderedLine category parity
+    normal_stop = _rec("lifecycle", {"phase": "stopped"})
+    normal_start = _rec("lifecycle", {"phase": "started"})
+    active_cancel = _rec("order_canceled", {"instrument_id": "BTCUSD.MT5", "client_order_id": "M12345678"})
+    fatal = _rec("lifecycle", {"phase": "fatal_stop", "state": "engaged", "reason": "order rejected"})
+    fatal_rel = _rec("lifecycle", {"phase": "fatal_stop", "state": "released"})
+    reduce_only = _rec("lifecycle", {"phase": "stop", "reason": "只减仓"})
+    cancel_rej = _rec("order_cancel_rejected", {"instrument_id": "BTCUSD.MT5", "client_order_id": "M12345678", "reason": "filled"})
+    rc_rec = _rec("risk_check", {"risk_check_id": "r1", "passed": True, "reason": "ok"})
+
+    assert is_attention(normal_stop) is False and record_category(normal_stop) == "other"
+    assert is_attention(normal_start) is False and record_category(normal_start) == "other"
+    assert is_attention(active_cancel) is False and record_category(active_cancel) == "trade"
+    assert is_attention(fatal_rel) is False and record_category(fatal_rel) == "other"
+    assert is_attention(fatal) is True and record_category(fatal) == "danger"
+    assert is_attention(reduce_only) is True and record_category(reduce_only) == "danger"
+    assert is_attention(cancel_rej) is True and record_category(cancel_rej) == "danger"
+    assert record_category(rc_rec) == "signal_risk"
+
+    rows = render_lines([
+        json.dumps({"run": "r", "seq": 1, "kind": "lifecycle", "obs": T0, "p": {"phase": "fatal_stop", "state": "engaged", "reason": "order rejected"}}),
+        json.dumps({"run": "r", "seq": 2, "kind": "lifecycle", "obs": T0, "p": {"phase": "stopped"}}),
+        "{bad json",
+    ], known={"r": ident})
+    assert rows[0].category == "danger" and rows[0].attention is True and rows[0].time == "17:49:14.344" and rows[0].stage == "运行状态"
+    assert rows[1].category == "other" and rows[1].attention is False
+    assert rows[2].invalid is True and rows[2].category == "danger" and rows[2].attention is True
