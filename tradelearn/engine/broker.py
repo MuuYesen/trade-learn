@@ -14,7 +14,6 @@ UNIMPLEMENTED_BROKER_METHODS = {
     "set_slippage_perc": "use broker.configure_matching(slippage=PercentSlippage(...))",
     "set_filler": "orders fill in full against OHLCV bars",
     "set_coo": "broker-level cheat-on-open is not qualified",
-    "set_shortcash": "short-cash accounting is not configurable",
     "set_checksubmit": "submission margin checks are not configurable",
     "set_eosbar": "end-of-session bar handling is not configurable",
     "seteosbar": "end-of-session bar handling is not configurable",

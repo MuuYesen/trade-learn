@@ -43,6 +43,8 @@ _BROKER_CONFIG = (
     "_margin_config",
     "_stopout_level",
     "_swap_rates",
+    "_swap_source",
+    "_shortcash",
     "_comminfo",
     "_comminfo_factory",
     "_fundmode",

@@ -186,11 +186,14 @@ def test_invalid_rate_margin_configuration_is_rejected(kwargs, message):
         run(bars(), BuyOne, lambda broker: broker.setcommission(**kwargs))
 
 
-def test_stopout_and_swap_without_a_margin_model_are_rejected_at_start():
+def test_stopout_without_a_margin_model_is_rejected_at_start():
     with pytest.raises(ValueError, match="require"):
         run(bars(), BuyOne, lambda broker: broker.setstopout(level=0.5))
-    with pytest.raises(ValueError, match="require"):
-        run(bars(), BuyOne, lambda broker: broker.setcommission(swap_long=-0.01))
+
+
+def test_swap_runs_on_a_cash_account_without_margin():
+    strategy = run(bars((100, 100, 100)), BuyOne, lambda broker: broker.setcommission(swap_long=-0.01))
+    assert [record["amount"] for record in strategy.broker._swap_records] == pytest.approx([-1.0])
 
 
 def test_stopout_level_must_be_positive_and_finite():

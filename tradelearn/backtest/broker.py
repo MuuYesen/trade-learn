@@ -112,6 +112,8 @@ class RustBroker(_RiskBroker):
         self._margin_config: dict[str, Any] | None = None
         self._stopout_level: float | None = None
         self._swap_rates: tuple[float | None, float | None] | None = None
+        self._swap_source: str | None = None
+        self._shortcash = True
         self._liquidations: list[dict[str, Any]] = []
         self._swap_records: list[dict[str, Any]] = []
         self._instruments = {}
@@ -399,6 +401,8 @@ class RustBroker(_RiskBroker):
         daily rates of notional (negative debits) and need one of the margin models.
         """
         factory = self._comminfo_factory
+        interest_rates = self._interest_swap_rates(interest, interest_long, swap_long, swap_short)
+        interest = interest_long = False
         if margin_init is not None or margin_maint is not None:
             self._configure_rate_margin(
                 factory, commission=commission, margin=margin, mult=mult, commtype=commtype,
@@ -419,8 +423,31 @@ class RustBroker(_RiskBroker):
                     or interest or interest_long or leverage != 1 or automargin or name is not None):
                 raise NotImplementedError("commission economics require a qualified broker profile")
             self._configure_commission(commission=commission, mult=mult)
-        if swap_long is not None or swap_short is not None:
+        if interest_rates is not None:
+            self._configure_swap(*interest_rates, source="interest")
+        elif swap_long is not None or swap_short is not None:
             self._configure_swap(swap_long, swap_short)
+
+    def _interest_swap_rates(self, interest, interest_long, swap_long, swap_short):
+        """Backtrader's ``interest`` is the same daily financing ledger as ``swap_*``."""
+        if not isinstance(interest_long, bool):
+            raise ValueError("interest_long must be a bool")
+        rate = self._economic_number("interest", interest, low=0)
+        if not rate:
+            return None
+        if swap_long is not None or swap_short is not None:
+            raise ValueError("interest and swap_long/swap_short describe the same cost; configure one")
+        daily = -rate / 365
+        return (daily if interest_long else 0.0, daily)
+
+    @observer_mutation_guard
+    def set_shortcash(self, shortcash):
+        """Backtrader ``shortcash``: whether short-sale proceeds are credited to cash (default)."""
+        if self._engine is not None:
+            raise ValueError("set_shortcash must be configured before the backtest")
+        if not isinstance(shortcash, bool):
+            raise ValueError("shortcash must be a bool")
+        self._shortcash = shortcash
 
     @staticmethod
     def _economic_number(name, value, *, low=None, high=None, strict_low=False):
@@ -477,12 +504,13 @@ class RustBroker(_RiskBroker):
         return {"mode": "fixed", "initial": margin, "maintenance": margin, "leverage": levered,
                 "mult": multiplier, "commission": fixed_commission}
 
-    def _configure_swap(self, swap_long, swap_short):
+    def _configure_swap(self, swap_long, swap_short, source="swap"):
         if self._engine is not None:
             raise NotImplementedError("swap changes after native initialization are not implemented")
         rates = tuple(None if rate is None else self._economic_number(name, rate)
                       for name, rate in (("swap_long", swap_long), ("swap_short", swap_short)))
         self._swap_rates = rates
+        self._swap_source = source
 
     @observer_mutation_guard
     def setstopout(self, *, level=0.5):
@@ -493,17 +521,30 @@ class RustBroker(_RiskBroker):
 
     def _configure_margin_account(self, engine):
         config = self._margin_config
+        if self._swap_rates is not None:
+            configure_swap = getattr(engine, "configure_swap", None)
+            if not callable(configure_swap):
+                raise RuntimeError("swap and interest require the matching TradeLearn native kernel")
+            long, short = self._swap_rates
+            configure_swap(long or 0.0, short or 0.0, self._swap_source == "interest",
+                           self._clock_unit == "ns")
         if config is None:
-            if self._stopout_level is not None or self._swap_rates is not None:
-                raise ValueError("setstopout and swap rates require margin_init or margin")
+            if self._stopout_level is not None:
+                raise ValueError("setstopout requires margin_init or margin")
+            if not self._shortcash:
+                configure_short_cash = getattr(engine, "configure_short_cash", None)
+                if not callable(configure_short_cash):
+                    raise RuntimeError("set_shortcash requires the matching TradeLearn native kernel")
+                configure_short_cash(False)
             return
+        if not self._shortcash:
+            raise ValueError("shortcash=False conflicts with a margin account: margin accounts "
+                             "do not credit short proceeds to cash")
         configure = getattr(engine, "configure_margin", None)
         if not callable(configure):
             raise RuntimeError("margin accounts require the matching TradeLearn native kernel")
-        swap = self._swap_rates or (None, None)
         configure(config["initial"], config["maintenance"], config["leverage"],
-                  config["mode"] == "fixed", config["commission"], self._stopout_level,
-                  swap[0], swap[1], self._clock_unit == "ns")
+                  config["mode"] == "fixed", config["commission"], self._stopout_level)
 
     def _configure_commission(self, commission=0.0, margin=0.0, mult=1.0):
         """Internal legacy Rust economics; not a BT broker configuration facade."""
@@ -599,8 +640,9 @@ class RustBroker(_RiskBroker):
 
         override=self._setcash_value_override
         if override is not None and override[0]==self._curr_idx:return override[1]
-        if self._engine is not None and self._margin_config is not None:
-            # Margin equity is balance plus unrealized PnL; never cash plus notional.
+        if self._engine is not None and (self._margin_config is not None or not self._shortcash):
+            # Margin equity is balance plus unrealized PnL; held short collateral is part of
+            # equity too. Never recompute either as cash plus signed notional.
             return float(self._engine.get_equity())
         if self._engine is not None:
             if (
@@ -1993,13 +2035,16 @@ class RustBroker(_RiskBroker):
 
     def _drain_account_events(self) -> None:
         """Move native liquidation and swap facts into the one Python result record."""
-        if self._engine is None or self._margin_config is None:
+        if self._engine is None:
             return
-        for record in self._engine.drain_liquidations():
-            record.update(source="simulation", reason="maintenance_margin_stopout",
-                          liquidation_id=record.pop("episode"))
-            self._liquidations.append(record)
-        self._swap_records.extend(self._engine.drain_swap())
+        if self._margin_config is not None:
+            for record in self._engine.drain_liquidations():
+                record.update(source="simulation", reason="maintenance_margin_stopout",
+                              liquidation_id=record.pop("episode"))
+                self._liquidations.append(record)
+        if self._swap_rates is not None:
+            self._swap_records.extend(
+                {**record, "source": self._swap_source} for record in self._engine.drain_swap())
 
     def _adopt_liquidations(self, strategy: Strategy) -> None:
         """Project native stop-out orders as ordinary completed orders before their fills."""

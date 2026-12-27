@@ -454,11 +454,16 @@ def _stats_config(
         broker._drain_account_events()
         result["broker"]["margin"] = {
             **margin, "stopout_level": broker._stopout_level,
-            "swap_long": (broker._swap_rates or (None, None))[0],
-            "swap_short": (broker._swap_rates or (None, None))[1],
         }
         result["broker"]["liquidations"] = list(broker._liquidations)
+    swap_rates = getattr(broker, "_swap_rates", None)
+    if swap_rates is not None:
+        broker._drain_account_events()
+        result["broker"]["swap_config"] = {
+            "source": broker._swap_source, "swap_long": swap_rates[0], "swap_short": swap_rates[1]}
         result["broker"]["swap"] = list(broker._swap_records)
+    if getattr(broker, "_shortcash", True) is False:
+        result["broker"]["shortcash"] = False
     configured_slippage = getattr(getattr(cerebro, "broker", None), "_configured_slippage", None)
     slippage = configured_slippage() if callable(configured_slippage) else None
     if slippage is not None:

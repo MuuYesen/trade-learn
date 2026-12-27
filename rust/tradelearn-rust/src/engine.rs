@@ -51,6 +51,7 @@ pub(crate) struct SwapRecord {
     pub symbol: String,
     pub size: f64,
     pub mark: f64,
+    pub basis: &'static str,
     pub notional: f64,
     pub rate: f64,
     pub amount: f64,
@@ -110,6 +111,7 @@ pub struct BacktestEngine {
     liquidating: bool,
     liquidations: Vec<LiquidationRecord>,
     swap_rates: Option<(f64, f64)>,
+    swap_on_average_price: bool,
     swap_day: Option<i64>,
     swap_records: Vec<SwapRecord>,
     day_ticks: i64,
@@ -205,6 +207,7 @@ impl BacktestEngine {
             liquidating: false,
             liquidations: Vec::new(),
             swap_rates: None,
+            swap_on_average_price: false,
             swap_day: None,
             swap_records: Vec::new(),
             day_ticks: 86_400,
@@ -274,15 +277,12 @@ impl BacktestEngine {
         model: MarginModel,
         fixed_commission: Option<f64>,
         stopout: Option<f64>,
-        swap_rates: Option<(f64, f64)>,
-        nanos: bool,
     ) -> Result<(), String> {
         if !model.initial.is_finite() || !model.maintenance.is_finite()
             || model.initial <= 0.0 || model.maintenance <= 0.0
             || model.maintenance > model.initial || (!model.fixed && model.initial > 1.0)
             || !model.leverage.is_finite() || model.leverage < 1.0
             || stopout.is_some_and(|value| !value.is_finite() || value <= 0.0)
-            || swap_rates.is_some_and(|(long, short)| !long.is_finite() || !short.is_finite())
             || fixed_commission.is_some_and(|value| !value.is_finite() || value < 0.0)
         {
             return Err("invalid historical margin configuration".into());
@@ -292,9 +292,25 @@ impl BacktestEngine {
             self.options.commission = CommissionModel::FixedPerUnit(FixedCommission { amount });
         }
         self.stopout = stopout;
-        self.swap_rates = swap_rates;
+        Ok(())
+    }
+
+    /// Daily financing on open positions, for margin and cash accounts alike.
+    pub(crate) fn configure_swap(
+        &mut self, rates: (f64, f64), on_average_price: bool, nanos: bool,
+    ) -> Result<(), String> {
+        if !rates.0.is_finite() || !rates.1.is_finite() {
+            return Err("invalid swap rates".into());
+        }
+        self.swap_rates = Some(rates);
+        self.swap_on_average_price = on_average_price;
         self.day_ticks = if nanos { 86_400_000_000_000 } else { 86_400 };
         Ok(())
+    }
+
+    /// Backtrader `shortcash=False` for cash accounts.
+    pub(crate) fn configure_short_cash(&mut self, proceeds_are_cash: bool) {
+        self.portfolio.hold_short_collateral = !proceeds_are_cash;
     }
 
     pub(crate) fn account_margins(&self) -> (f64, f64, f64) {
@@ -325,12 +341,18 @@ impl BacktestEngine {
         let mut records = Vec::new();
         for position in self.portfolio.open_positions() {
             let rate = if position.size > 0.0 { long } else { short };
-            let notional = position.size.abs() * position.mark_price * self.options.mult;
+            // Backtrader's interest is `days * price * abs(size) * rate` on the average entry price.
+            let (basis, price, mult) = if self.swap_on_average_price {
+                ("avg_price", position.avg_price, 1.0)
+            } else {
+                ("mark", position.mark_price, self.options.mult)
+            };
+            let notional = position.size.abs() * price * mult;
             let amount = notional * rate * days as f64;
             change += amount;
             records.push(SwapRecord {
                 ts, first_day: previous + 1, days, symbol: position.symbol.clone(),
-                size: position.size, mark: position.mark_price, notional, rate, amount,
+                size: position.size, mark: position.mark_price, basis, notional, rate, amount,
             });
         }
         let balance = self.portfolio.cash() + change;
@@ -1111,6 +1133,7 @@ impl BacktestEngine {
         // BT's stock-like admission is a temporary budget, not a second
         // portfolio or a fill. The real portfolio changes only on real matches.
         let mut budget = self.portfolio.cash();
+        let mut overlay: HashMap<String, Position> = HashMap::new();
         let mut canceled = HashSet::new();
         let mut admitted = Vec::with_capacity(self.pending.len());
         for order in std::mem::take(&mut self.pending) {
@@ -1120,8 +1143,17 @@ impl BacktestEngine {
             }
             if let Some(price) = self.submission_checks.remove(&order.order_id) {
                 let signed = if order.side == OrderSide::Buy { order.size } else { -order.size };
-                budget -= signed * price * self.options.mult
-                    + calculate_commission(price, signed, order.side, self.options.commission, self.options.mult);
+                let commission =
+                    calculate_commission(price, signed, order.side, self.options.commission, self.options.mult);
+                if self.portfolio.hold_short_collateral {
+                    let base = overlay.get(&order.symbol).or_else(|| self.portfolio.position(&order.symbol));
+                    let (delta, position) = self.portfolio.project_cash_fill(
+                        base, &order.symbol, signed, price, commission, self.options.mult);
+                    budget += delta;
+                    overlay.insert(order.symbol.clone(), position);
+                } else {
+                    budget -= signed * price * self.options.mult + commission;
+                }
                 if budget < 0.0 {
                     self.terminal_events.push((order.order_id, "submission_margin".into()));
                     canceled.extend(self.cancel_oco(order.order_id));
