@@ -1216,10 +1216,14 @@ class RustBroker(_RiskBroker):
             from uuid import uuid4
             from leafquant_monitor.logger import MonitorSettings, TradeLogger
 
+            state_dir = Path('.tradelearn/logs/backtest') / uuid4().hex
+            # Create the run directory owner-only first: on Windows the recorder requires its nearest existing
+            # directory to be private, and the surrounding project directory usually is not.
+            state_dir.parent.mkdir(parents=True, exist_ok=True)
+            state_dir.mkdir(mode=0o700)
             settings = MonitorSettings(
                 source='tradelearn-backtest', strategy_id=type(owner).__name__,
-                account_id='simulation',
-                state_dir=str(Path('.tradelearn/logs/backtest') / uuid4().hex),
+                account_id='simulation', state_dir=str(state_dir),
             )
             self._backtest_signal_log = TradeLogger(settings, console=False)
             for feed in self._active_datas:
