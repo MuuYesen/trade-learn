@@ -6,7 +6,10 @@
 
 登录 Sentinel 首页 → 打开右上角「接入指南」→ 第 5 节「用程序读取数据」→ 点击「生成查询密钥」（已有密钥时为「轮换查询密钥」）。密钥只显示一次，请立即保存为 JSON（`{"access_key_id": "...", "secret_access_key": "..."}`）。该密钥只用于程序化只读查询，不能用于日志发送，也不能写入代码仓库。
 
-## 最小示例
+## 写脚本：SQL
+
+人写代码时用 SQL：自己写语句，按 `day` 取数、翻页，灵活但要遵守下面的准入规则。
+
 
 ```python
 from tradelearn.sentinel import QueryClient
@@ -44,9 +47,9 @@ files = client.files(binding_id, "20261218")
 
 请求失败抛 `QueryError`（含 `status` 与 `code`）。只能读取自己的策略，没有任何写入能力。
 
-## 受限结构化查询：`RestrictedQuery`
+## 给智能体：结构化查询
 
-不手写 SQL 时，用结构化参数查询已登记的有界视图。绑定、代次和日期区间由构造参数强制追加，不能在查询里改写；`binding_id`、`generation`、`tenant_id` 不可选、不可筛；只允许 `= <> < > <= >=` 条件（AND 连接）与 `count/sum/avg/min/max` 聚合；每次最多 200 行、30000 字符，超出截断并标记 `truncated`。
+智能体或工具调用用结构化查询（`RestrictedQuery`）：不接受自由 SQL，范围锁死——只能查已登记的有界视图，绑定、代次与日期区间由构造参数强制追加。绑定、代次和日期区间由构造参数强制追加，不能在查询里改写；`binding_id`、`generation`、`tenant_id` 不可选、不可筛；只允许 `= <> < > <= >=` 条件（AND 连接）与 `count/sum/avg/min/max` 聚合；每次最多 200 行、30000 字符，超出截断并标记 `truncated`。
 
 ```python
 from tradelearn.sentinel import QueryClient, RestrictedQuery
