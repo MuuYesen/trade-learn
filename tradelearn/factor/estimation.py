@@ -155,7 +155,9 @@ def estimate_style_exposures(
 ) -> pd.DataFrame:
     """Estimate six cross-sectional standardized exposures at the as-of close.
 
-    daily_basic must be indexed by symbol at as_of, with total_mv and pb.
+    daily_basic must be indexed by symbol at as_of, with total_mv (market capitalization in any one
+    consistent currency unit; only its standardized log is used) and pb (price to book). The contract is
+    market-neutral: Tushare and Sharadar provider outputs both satisfy it unchanged.
     turnover is a date-by-symbol panel of daily turnover rates. Missing prices,
     valuations and liquidity remain missing for the affected security.
     """

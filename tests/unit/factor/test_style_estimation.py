@@ -81,3 +81,22 @@ def test_estimated_market_model_parity_uses_only_history():
     assert model["exposures"]["stock"]["market"] == pytest.approx(1.5)
     assert model["metadata"]["alphas"]["stock"] == pytest.approx(0.001)
     assert model["metadata"]["observations"] == 6
+
+
+def test_style_exposures_do_not_depend_on_market_value_currency_unit():
+    """total_mv is any single consistent currency unit (CNY 10k, USD, ...): only log size, standardized, is used."""
+    rng = np.random.default_rng(7)
+    dates = pd.date_range("2024-01-01", periods=22)
+    assets = [f"s{i}" for i in range(10)]
+    benchmark = pd.Series(100 * np.cumprod(1 + rng.normal(0, 0.02, len(dates))), index=dates)
+    closes = pd.DataFrame(
+        100 * np.cumprod(1 + rng.normal(0, 0.02, (22, 10)), axis=0), index=dates, columns=assets
+    )
+    basic = pd.DataFrame(
+        {"total_mv": np.exp(rng.normal(size=10)), "pb": np.exp(rng.normal(size=10))}, index=assets
+    )
+    turnover = pd.DataFrame(rng.uniform(size=(22, 10)), index=dates, columns=assets)
+    args = dict(as_of=dates[-1], lookback=20)
+    base = estimate_style_exposures(closes, benchmark, basic, turnover, **args)
+    scaled = basic.assign(total_mv=basic["total_mv"] * 1e6)
+    pd.testing.assert_frame_equal(base, estimate_style_exposures(closes, benchmark, scaled, turnover, **args))
