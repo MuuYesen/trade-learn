@@ -302,7 +302,7 @@ def test_broker_commission_parameters_and_percent_normalization_are_executed():
     assert s.stats.summary['final_value']==pytest.approx(9999.8)
 
 
-@pytest.mark.parametrize('options',[{'mult':5},{'leverage':2},{'interest':.05},{'name':'A'}])
+@pytest.mark.parametrize('options',[{'mult':5},{'leverage':2},{'name':'A'}])
 def test_unqualified_broker_economics_reject_before_mutation(options):
     from tradelearn.engine import Cerebro
     broker=Cerebro().broker;initial=broker.getcommissioninfo(None)

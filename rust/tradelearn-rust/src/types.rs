@@ -108,6 +108,9 @@ pub struct Position {
 #[derive(Debug)]
 pub struct Portfolio {
     pub(crate) margin_model: Option<MarginModel>,
+    /// Backtrader `shortcash=False`: short proceeds are not cash; entry-cost collateral is
+    /// debited instead. Equity is unchanged; only the cash/position split differs.
+    pub(crate) hold_short_collateral: bool,
     cash: f64,
     positions: BTreeMap<String, Position>,
 }
@@ -394,6 +397,7 @@ impl Portfolio {
         Self {
             cash,
             margin_model: None,
+            hold_short_collateral: false,
             positions: BTreeMap::new(),
         }
     }
@@ -404,12 +408,26 @@ impl Portfolio {
             .entry(fill.symbol.clone())
             .or_insert_with(|| Position::new(fill.symbol.clone()));
         let previous_pnl = position.realized_pnl;
+        let collateral_before = short_collateral(self.hold_short_collateral, position, mult);
         position.apply_fill(fill.size, fill.price, mult);
         if self.margin_model.is_some() {
             self.cash += position.realized_pnl - previous_pnl - fill.commission;
         } else {
-            self.cash -= fill.price * fill.size * mult + fill.commission;
+            let collateral_after = short_collateral(self.hold_short_collateral, position, mult);
+            self.cash -= fill.price * fill.size * mult + fill.commission
+                + (collateral_after - collateral_before);
         }
+    }
+
+    /// Cash change and resulting position of one fill on a cash account, without applying it.
+    pub(crate) fn project_cash_fill(
+        &self, base: Option<&Position>, symbol: &str, size: f64, price: f64, commission: f64, mult: f64,
+    ) -> (f64, Position) {
+        let mut position = base.cloned().unwrap_or_else(|| Position::new(symbol.to_string()));
+        let before = short_collateral(self.hold_short_collateral, &position, mult);
+        position.apply_fill(size, price, mult);
+        let after = short_collateral(self.hold_short_collateral, &position, mult);
+        (-(price * size * mult + commission) - (after - before), position)
     }
 
     pub(crate) fn maintenance_margin(&self, mult: f64) -> f64 {
@@ -465,6 +483,12 @@ impl Portfolio {
     /// Keep short proceeds and equal entry-cost collateral unavailable to new
     /// exposure. Book cash remains unchanged; only fill admission uses this reserve.
     pub(crate) fn can_apply_fill(&self, fill: &FillEvent, mult: f64) -> bool {
+        if self.hold_short_collateral {
+            let (delta, _) = self.project_cash_fill(
+                self.positions.get(&fill.symbol), &fill.symbol, fill.size, fill.price, fill.commission, mult);
+            let cash_after = self.cash + delta;
+            return cash_after.is_finite() && cash_after >= -1e-9;
+        }
         let cash_after = self.cash - fill.price * fill.size * mult - fill.commission;
         if !cash_after.is_finite() || cash_after < -1e-9 {
             return false;
@@ -495,10 +519,13 @@ impl Portfolio {
     }
 
     pub fn position_value(&self, symbols: Option<&[String]>, mult: f64) -> f64 {
+        let value = |position: &Position| {
+            position.size * position.mark_price * mult
+                + short_collateral(self.hold_short_collateral, position, mult)
+        };
         match symbols {
-            Some(names)=>names.iter().filter_map(|name|self.positions.get(name))
-                .map(|position|position.size*position.mark_price*mult).sum(),
-            None=>self.positions.values().map(|position|position.size*position.mark_price*mult).sum(),
+            Some(names)=>names.iter().filter_map(|name|self.positions.get(name)).map(value).sum(),
+            None=>self.positions.values().map(value).sum(),
         }
     }
 
@@ -585,6 +612,16 @@ impl Position {
     fn mark(&mut self, price: f64, mult: f64) {
         self.mark_price = price;
         self.unrealized_pnl = (price - self.avg_price) * self.size * mult;
+    }
+}
+
+/// Entry-cost collateral held against a short when ``shortcash`` is off (twice the entry
+/// notional: the sale proceeds Backtrader does not credit, plus the cost it debits).
+fn short_collateral(enabled: bool, position: &Position, mult: f64) -> f64 {
+    if enabled && position.size < 0.0 {
+        2.0 * position.size.abs() * position.avg_price * mult
+    } else {
+        0.0
     }
 }
 

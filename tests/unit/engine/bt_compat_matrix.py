@@ -170,16 +170,14 @@ _CEREBRO_UNSUPPORTED = {
 }
 
 _STUB_ARGS = {
-    "set_slippage_fixed": (1.0,), "set_slippage_perc": (0.01,), "set_filler": (object(),), "set_coo": (True,),
-    "set_shortcash": (False,), "set_checksubmit": (False,), "set_eosbar": (True,), "seteosbar": (True,),
+    "set_slippage_fixed": (1.0,), "set_slippage_perc": (0.01,), "set_coo": (True,),
+    "set_checksubmit": (False,), "set_eosbar": (True,), "seteosbar": (True,),
     "set_int2pnl": (False,), "set_fund_history": ([],), "add_order_history": ([],),
     "get_leverage": (), "get_value_lever": (),
 }
 
 _SETCOMMISSION_UNSUPPORTED = {
-    "mult": {"mult": 5.0}, "interest": {"interest": 0.05},
-    # interest_long only matters together with a non-zero interest rate
-    "interest_long": {"interest": 0.05, "interest_long": True}, "leverage": {"leverage": 2.0},
+    "mult": {"mult": 5.0}, "leverage": {"leverage": 2.0},
     "automargin": {"automargin": 1}, "name": {"name": "A"},
 }
 
@@ -321,6 +319,10 @@ def _build() -> dict[str, Entry]:
     for name in ("margin", "commtype"):
         put(f"BackBroker.setcommission({name})", parity(
             "test_backtrader_fixed_margin_keeps_fixed_per_contract_commission"))
+    for name in ("interest", "interest_long"):
+        put(f"BackBroker.setcommission({name})", parity("test_interest_matches_official_backtrader"))
+    put("BackBroker.set_filler", parity("test_single_order_matches_official_backtrader"))
+    put("BackBroker.set_shortcash", parity("test_shortcash_matches_official_backtrader"))
     for name, value in _SETCOMMISSION_UNSUPPORTED.items():
         put(f"BackBroker.setcommission({name})", raises(
             broker_call(lambda broker, kw=value: broker.setcommission(**kw)),

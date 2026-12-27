@@ -685,6 +685,10 @@ class NautilusBroker(_RiskBroker):
         """Stop-out is a historical account model; a live venue liquidates by its own rules."""
         raise NotImplementedError("setstopout is available only for historical backtests")
 
+    def set_shortcash(self, shortcash):
+        """Short-sale cash accounting is a historical model; the live venue decides it."""
+        raise NotImplementedError("set_shortcash is available only for historical backtests")
+
     def set_filler(self, filler):
         """Bar-volume limits are a historical matching model; live fills are native."""
         raise NotImplementedError("set_filler is available only for historical backtests")
@@ -694,15 +698,15 @@ class NautilusBroker(_RiskBroker):
                       interest_long=False, leverage=1.0, automargin=False, name=None,
                       margin_init=None, margin_maint=None, swap_long=None, swap_short=None):
         """Configure the ordinary BT sizing estimate, never overwrite venue fees."""
-        if any(value is not None for value in (margin_init, margin_maint, swap_long, swap_short)):
+        if (interest or interest_long
+                or any(value is not None for value in (margin_init, margin_maint, swap_long, swap_short))):
             raise NotImplementedError(
-                "margin_init, margin_maint, swap_long and swap_short are available only "
+                "interest, margin_init, margin_maint, swap_long and swap_short are available only "
                 "for historical backtests; the live venue owns margin and financing")
         from tradelearn.engine.comminfo import CommInfoBase
         self.addcommissioninfo(CommInfoBase(commission=commission, margin=margin,
             mult=mult, commtype=commtype, percabs=percabs, stocklike=stocklike,
-            interest=interest, interest_long=interest_long, leverage=leverage,
-            automargin=automargin), name)
+            leverage=leverage, automargin=automargin), name)
 
     @contextmanager
     def _account_observation_scope(self):

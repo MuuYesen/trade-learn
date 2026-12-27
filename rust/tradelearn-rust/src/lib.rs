@@ -409,8 +409,7 @@ impl RustBacktestEngine {
         self.inner.configure_spreads(profiles).map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature=(initial, maintenance, leverage, fixed, fixed_commission=None, stopout=None, swap_long=None, swap_short=None, nanos=false))]
-    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(initial, maintenance, leverage, fixed, fixed_commission=None, stopout=None))]
     fn configure_margin(
         &mut self,
         initial: f64,
@@ -419,23 +418,22 @@ impl RustBacktestEngine {
         fixed: bool,
         fixed_commission: Option<f64>,
         stopout: Option<f64>,
-        swap_long: Option<f64>,
-        swap_short: Option<f64>,
-        nanos: bool,
     ) -> PyResult<()> {
-        let swap = match (swap_long, swap_short) {
-            (None, None) => None,
-            (long, short) => Some((long.unwrap_or(0.0), short.unwrap_or(0.0))),
-        };
         self.inner
-            .configure_margin(
-                MarginModel { initial, maintenance, leverage, fixed },
-                fixed_commission,
-                stopout,
-                swap,
-                nanos,
-            )
+            .configure_margin(MarginModel { initial, maintenance, leverage, fixed }, fixed_commission, stopout)
             .map_err(PyValueError::new_err)
+    }
+
+    fn configure_swap(&mut self, long: f64, short: f64, on_average_price: bool, nanos: bool) -> PyResult<()> {
+        self.inner.configure_swap((long, short), on_average_price, nanos).map_err(PyValueError::new_err)
+    }
+
+    fn configure_filler(&mut self, perc: f64, steps: std::collections::HashMap<String, f64>) -> PyResult<()> {
+        self.inner.configure_filler(perc, steps).map_err(PyValueError::new_err)
+    }
+
+    fn configure_short_cash(&mut self, proceeds_are_cash: bool) {
+        self.inner.configure_short_cash(proceeds_are_cash);
     }
 
     fn account_margins(&self) -> (f64, f64, f64) {
@@ -480,6 +478,7 @@ impl RustBacktestEngine {
                 item.set_item("symbol", record.symbol)?;
                 item.set_item("size", record.size)?;
                 item.set_item("mark", record.mark)?;
+                item.set_item("basis", record.basis)?;
                 item.set_item("notional", record.notional)?;
                 item.set_item("rate", record.rate)?;
                 item.set_item("amount", record.amount)?;
