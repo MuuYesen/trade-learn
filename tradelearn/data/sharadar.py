@@ -26,6 +26,9 @@ class SharadarProvider:
         self._key = api_key
         self._transport = transport or self._request
         self._cache = cache
+        self._loaded = {}  # route -> (start, end, tickers, frame) from prefetch()
+        self._sectors = None
+        self._sp500 = None
 
     def _request(self, route, params):
         if not self._key:
@@ -54,11 +57,40 @@ class SharadarProvider:
             raise ValueError("Invalid Sharadar date")
         return (date.tz_convert("UTC").tz_localize(None) if date.tzinfo else date).normalize()
 
-    def _prices(self, route, symbol, start, end):
+    BATCH_TICKERS = 60
+
+    def prefetch(self, symbols, start, end):
+        """Load daily prices, valuations and sectors of many tickers in a few batched requests.
+
+        Later per-ticker reads inside [start, end] are served from memory; a batch that reaches the row limit
+        raises instead of silently truncating.
+        """
         start, end = self._date(start), self._date(end)
-        if start > end:
-            raise ValueError("Sharadar range must be ordered")
-        ticker = str(symbol).strip().upper()
+        tickers = sorted({self._ticker(symbol) for symbol in symbols})
+        batches = [tickers[i : i + self.BATCH_TICKERS] for i in range(0, len(tickers), self.BATCH_TICKERS)]
+        for route in ("stocks", "daily"):
+            frames = []
+            for batch in batches:
+                params = {
+                    "ticker": ",".join(batch),
+                    "date.gte": start.strftime("%Y-%m-%d"),
+                    "date.lte": end.strftime("%Y-%m-%d"),
+                }
+                frame = self._transport(route, params)
+                if len(frame) >= self.ROW_LIMIT:
+                    raise ValueError("Sharadar batch may be truncated; use a smaller batch or range")
+                frames.append(frame)
+            frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+            self._loaded[route] = (start, end, frozenset(tickers), frame)
+        sectors = [self._transport("tickers", {"ticker": ",".join(batch)}) for batch in batches]
+        self._sectors = pd.concat(sectors, ignore_index=True) if sectors else pd.DataFrame()
+
+    def _rows(self, route, ticker, start, end):
+        """Raw rows of one ticker: from prefetch() when it covers the request, else one request."""
+        loaded = self._loaded.get(route)
+        if loaded and loaded[0] <= start and end <= loaded[1] and ticker in loaded[2]:
+            frame = loaded[3]
+            return frame[frame["ticker"].eq(ticker)] if not frame.empty else frame
         frame = self._transport(
             route,
             {
@@ -69,6 +101,14 @@ class SharadarProvider:
         )
         if len(frame) >= self.ROW_LIMIT:
             raise ValueError("Sharadar result may be truncated; request a shorter range")
+        return frame
+
+    def _prices(self, route, symbol, start, end):
+        start, end = self._date(start), self._date(end)
+        if start > end:
+            raise ValueError("Sharadar range must be ordered")
+        ticker = str(symbol).strip().upper()
+        frame = self._rows(route, ticker, start, end)
         if frame.empty:
             raise ValueError(f"Sharadar returned no rows for {ticker}")
         if not frame["ticker"].eq(ticker).all():
@@ -102,6 +142,7 @@ class SharadarProvider:
                 "low": numbers["low"] * ratio,
                 "close": numbers["closeadj"] if adjust == "post" else numbers["close"],
                 "volume": numbers["volume"],
+                "amount": numbers["volume"] * numbers["close"],
             }
         )
         bars = normalize_bars(
@@ -113,7 +154,11 @@ class SharadarProvider:
     def security_industry(self, symbol, as_of):
         """Sharadar sector (current reference snapshot, not point-in-time), or None when absent."""
         ticker = str(symbol).strip().upper()
-        frame = self._transport("tickers", {"ticker": ticker})
+        frame = (
+            self._sectors
+            if self._sectors is not None and ticker in self._loaded.get("stocks", (0, 0, ()))[2]
+            else self._transport("tickers", {"ticker": ticker})
+        )
         rows = (
             frame[frame["ticker"].eq(ticker) & frame["table"].eq("stocks")]
             if not frame.empty
@@ -130,7 +175,9 @@ class SharadarProvider:
 
     def _membership(self):
         """(current set, [(date, ticker, +1 added / -1 removed)] newest first) from the SP500 table."""
-        frame = self._transport("sp500", {})
+        if self._sp500 is None:
+            self._sp500 = self._transport("sp500", {})
+        frame = self._sp500
         if frame.empty:
             raise ValueError("Sharadar SP500 table is empty")
         action = frame["action"].str.strip().str.lower()
@@ -203,16 +250,7 @@ class SharadarProvider:
         """``pb``, ``total_mv`` (USD) and ``turnover_rate`` (% of shares; shares = marketcap / close) by date."""
         start, end = self._date(start), self._date(end)
         ticker = self._ticker(symbol)
-        frame = self._transport(
-            "daily",
-            {
-                "ticker": ticker,
-                "date.gte": start.strftime("%Y-%m-%d"),
-                "date.lte": end.strftime("%Y-%m-%d"),
-            },
-        )
-        if len(frame) >= self.ROW_LIMIT:
-            raise ValueError("Sharadar result may be truncated; request a shorter range")
+        frame = self._rows("daily", ticker, start, end)
         if frame.empty:
             raise ValueError(f"Sharadar returned no daily values for {ticker}")
         dates = pd.DatetimeIndex(pd.to_datetime(frame["date"], format="%Y-%m-%d"), name="date")

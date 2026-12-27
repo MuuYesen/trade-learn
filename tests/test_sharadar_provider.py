@@ -85,7 +85,7 @@ def test_security_daily_none_and_post_adjust():
     assert (
         post.iloc[0]["close"] == 5 and post.iloc[0]["open"] == 5 and post.iloc[0]["volume"] == 100
     )
-    assert post.attrs["market"] == "US"
+    assert post.attrs["market"] == "US" and post.iloc[0]["amount"] == 100 * 10  # volume x unadjusted close
     with pytest.raises(ValueError):
         p.security_daily("AAPL", "2024-01-01", "2024-01-31", adjust="pre")
 
@@ -127,3 +127,34 @@ def test_truncated_or_duplicate_rows_rejected():
         data.reference_data_provider("US", transport=bad).security_daily(
             "AAPL", "2024-01-01", "2024-01-31"
         )
+
+
+def test_prefetch_serves_many_tickers_in_batched_requests():
+    calls = []
+
+    def counting(route, params):
+        calls.append((route, params.get("ticker", "").count(",") + 1))
+        if route == "stocks" and "," in params.get("ticker", ""):
+            return pd.DataFrame(
+                [[t, d, "10", "11", "9", "10", "100", "5"] for t in params["ticker"].split(",")
+                 for d in ("2024-01-30", "2024-01-31")],
+                columns="ticker,date,open,high,low,close,volume,closeadj".split(","))
+        if route == "daily" and "," in params.get("ticker", ""):
+            return pd.DataFrame(
+                [[t, d, "300", "9"] for t in params["ticker"].split(",") for d in ("2024-01-30", "2024-01-31")],
+                columns=["ticker", "date", "marketcap", "pb"])
+        if route == "tickers":
+            return pd.DataFrame([["stocks", t, "Technology"] for t in params["ticker"].split(",")],
+                                columns=["table", "ticker", "sector"])
+        raise AssertionError((route, params))
+
+    p = data.reference_data_provider("US", transport=counting)
+    names = [f"T{i}" for i in range(130)]
+    p.prefetch(names, "2024-01-01", "2024-01-31")
+    before = len(calls)
+    assert before == 9  # 3 batches x (stocks, daily, tickers)
+    for name in names:
+        p.security_daily(name, "2024-01-01", "2024-01-31", adjust="post")
+        p.daily_basic(name, "2024-01-01", "2024-01-31")
+        assert p.security_industry(name, "2024-01-31")["l1_name"] == "Technology"
+    assert len(calls) == before  # nothing re-requested
