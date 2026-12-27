@@ -190,3 +190,6 @@ Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取�
 范围端点均包含。指数须有来源后缀，例如 `000300.SH`。标的日线可用 `reference_data_provider("CN", cache=BarsCache(...))` 复用 Parquet 缓存，缓存键涵盖日期范围和复权方式。其余参考快照按请求读取。消费端核验月度快照覆盖后，可用合格价格将上一快照权重漂移到下一快照之前的日期。没有参考数据的历史区间按缺失处理。
 
 [Tushare 指数权重](https://tushare.pro/document/2?doc_id=96) · [申万历史成分](https://tushare.pro/document/2?doc_id=335) · [每日指标](https://tushare.pro/document/2?doc_id=32)
+
+`SharadarProvider.fetch_all(years=5, benchmark="SPY")` 返回研究所需的原始 SEP、SFP、TICKERS、SP500 和 ACTIONS 表。批量导出按 SP500 历史成员裁剪，SFP 仅保留基准。
+`fetch_daily(day, window_start=..., years=5, benchmark="SPY")` 返回当日 SP500、成员 TICKERS、基准 SFP 及整窗 SEP。整窗重新读取会纳入供应商对 `closeadj` 的回溯修订。未发布日返回空的成员表。
