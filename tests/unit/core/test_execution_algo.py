@@ -93,7 +93,7 @@ def test_remainder_rounding_to_zero_denied():
 
 def test_sum_mismatch_denied_when_increment_precision_below_size_precision():
     spec = QuantitySpec(size_precision=3, size_increment=D("0.01"), min_quantity=None)
-    with pytest.raises(TwapPlanError, match="scheduled quantity 1.01 does not equal order quantity 1.009"):
+    with pytest.raises(TwapPlanError, match="scheduled quantity 1.010 does not equal order quantity 1.009"):
         plan_twap(D("1.009"), 100, 10, spec)
 
 
