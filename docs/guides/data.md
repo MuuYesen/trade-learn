@@ -177,7 +177,7 @@ Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取�
 
 ## 市场参考数据
 
-`from tradelearn.data import reference_data_provider` 使用现有 Tushare Provider 提供中国市场参考数据。`reference_data_provider("CN")` 从调用方的 `token=` 参数或 `TUSHARE_TOKEN` 环境变量获得凭据。默认 HTTP 传输使用 `[research]`，也可显式传入测试或自定义 `transport`。`US`、`JP` 返回 `UnsupportedReferenceMarketError`，包含 `market` 属性。
+`from tradelearn.data import reference_data_provider` 使用现有 Tushare Provider 提供中国市场参考数据。`reference_data_provider("CN")` 从调用方的 `token=` 参数或 `TUSHARE_TOKEN` 环境变量获得凭据。默认 HTTP 传输使用 `[research]`，也可显式传入测试或自定义 `transport`。`reference_data_provider("US", token=<api_key>)` 使用 `SharadarProvider`（Sharadar Prices 订阅）：`index_daily_close` 为基金（如 SPY）`closeadj`（含分红再投资）；`security_daily` 的 `adjust="none"` 为 Sharadar 拆股调整价，`"post"` 为按 `closeadj/close` 缩放 OHLC；`security_industry` 为 Sharadar `sector`（当前快照，非逐日历史）。订阅不含的输入（`index_weights`、`daily_basic`）抛 `ReferenceDataUnavailableError`，不返回近似值。`JP` 返回 `UnsupportedReferenceMarketError`，包含 `market` 属性。
 
 | 方法 | 返回值 |
 |---|---|

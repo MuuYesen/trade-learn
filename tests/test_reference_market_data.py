@@ -4,7 +4,7 @@ import pytest
 import tradelearn.data as data
 
 
-@pytest.mark.parametrize("market", ["US", "JP"])
+@pytest.mark.parametrize("market", ["JP"])
 def test_unsupported_market(market):
     with pytest.raises(data.UnsupportedReferenceMarketError):
         data.reference_data_provider(market)
