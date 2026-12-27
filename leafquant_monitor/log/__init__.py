@@ -4,6 +4,7 @@ from .execution import format_slippage_bps, markout_bps, side_sign, slippage_bps
 
 __all__ = [
     "AccountChangeFilter",
+    "ATTENTION_KINDS",
     "ConsoleLogEmitter",
     "DEFAULT_KINDS",
     "NAMES",
@@ -33,6 +34,7 @@ __all__ = [
 
 from .render import (  # noqa: E402
     AccountChangeFilter,
+    ATTENTION_KINDS,
     ConsoleLogEmitter,
     DEFAULT_KINDS,
     NAMES,
