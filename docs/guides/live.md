@@ -258,6 +258,7 @@ cerebro.broker.setrisk(
     max_weight=0.20,
     max_gross_exposure=1.5,
     max_daily_loss=100,
+    max_drawdown=0.10,
     max_orders_per_day=20,
     quote_max_age_ms=250,
     max_spread_ticks=30,
@@ -274,6 +275,7 @@ cerebro.broker.setrisk(
 | `max_weight` | 单个品种的持仓市值／账户权益，`0.20` 代表 20% |
 | `max_gross_exposure` | 各品种绝对市值之和／账户权益，`1.5` 代表 150% |
 | `max_daily_loss` | 账户币种金额。以东京当日首个合格权益观测为基准。触线后仅放行可确认的减仓，次日东京零点后的首次观测恢复交易资格 |
+| `max_drawdown` | 总回撤比例（`(0, 1)`，如 `0.10` 代表 10%）。以与 `max_daily_loss` 相同的权益观测计算自历史高点起的回撤，缺少合格权益时非减仓单拒绝。回测从当次运行起始记录高点；实盘跨重启持久化保存高点与熔断状态。触线后仅放行可确认的减仓，**不会自动解除**，需修改配置并重启或显式调用 `broker.reset_drawdown()`（写 `lifecycle` 并把高点重置为当前权益）。回测出入金按金额同步调整高点；实盘 Nautilus 不提供外部出入金事件，出入金后须由用户人工调用 `broker.reset_drawdown()` 重置高点 |
 | `max_orders_per_day` | 东京自然日内已通过 TradeLearn 风控的下单笔数 |
 | `quote_max_age_ms`、`max_spread_ticks` | 已可见双边报价的最大年龄（毫秒）及最大点差（跳）。缺少所需报价资料时拒单 |
 | `max_order_rate`、`max_notional_per_order` | 原生提交速率和单笔名义金额。TradeLearn 把速率转换为 Nautilus 参数，金额按交易品种展开，单位是品种报价币种 |

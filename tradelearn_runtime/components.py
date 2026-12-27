@@ -54,7 +54,10 @@ def native_sizer(engine):
 
 def validate_components(engine,*,account_provider):
     from tradelearn.engine.observers import Value,Broker,DrawDown,TimeReturn
-    native_sizer(engine)
+    from tradelearn.engine.sizers import RiskSizer
+    sizer = native_sizer(engine)
+    if isinstance(sizer, RiskSizer) and account_provider is None:
+        raise ValueError("RiskSizer requires an authoritative account provider")
     if any(timer.p.cheat for timer in getattr(engine,'_timers',())):
         raise NotImplementedError('native cheat timer pre-match clock integration is not yet qualified')
     for spec in engine.analyzers.values():
