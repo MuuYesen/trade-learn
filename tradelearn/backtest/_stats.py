@@ -449,6 +449,9 @@ def _stats_config(
     points = getattr(broker, "_spread_points", None)
     if points is not None:
         result["broker"]["spread_points"] = points
+    rate = getattr(broker, "_spread_rate", None)
+    if rate is not None:
+        result["broker"]["spread_rate"] = rate
     margin = getattr(broker, "_margin_config", None)
     if margin is not None:
         broker._drain_account_events()

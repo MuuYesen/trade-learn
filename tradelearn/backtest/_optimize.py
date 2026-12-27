@@ -40,6 +40,7 @@ _BROKER_CONFIG = (
     "_commission_model",
     "_slippage_model",
     "_spread_points",
+    "_spread_rate",
     "_margin_config",
     "_stopout_level",
     "_swap_rates",
@@ -50,6 +51,7 @@ _BROKER_CONFIG = (
     "_comminfo_factory",
     "_fundmode",
     "_fundstartval",
+    "execution_unavailable_reason",
 )
 
 
@@ -70,7 +72,9 @@ def fresh_broker(broker):
     )
     for name in _BROKER_CONFIG:
         setattr(clone, name, deepcopy(getattr(broker, name)))
-    clone.setrisk(**getattr(broker, '_risk_overrides', {}))
+    risk_overrides = getattr(broker, "_risk_overrides", {})
+    if risk_overrides:
+        clone.setrisk(**risk_overrides)
     clone.set_fundmode(clone._fundmode, clone._fundstartval)
     return clone
 

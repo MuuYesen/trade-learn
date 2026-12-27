@@ -28,7 +28,7 @@ result = tl.Backtest(bars, Cross, cash=100_000).run(period=20)
 
 `target_equal`迁为Allocator等权后`target_weights`；`target_percent`使用`order_target_percent`；空实现prepare_data退出；history_panel迁window。storage仅运行内自定义状态，不默认承诺跨运行恢复。研究组件通过显式参数或bundle接入，不依赖基类research_result自动注入。
 
-`Backtest` 当前仅支持默认 `margin=1/hedging=False/exclusive_orders=False/holding=None/trade_start_date=None/lot_size=1/fail_fast=True`；非默认值在构造时明确拒绝，不能接受后忽略。`trade_on_close`、`cash`、`commission`、`match_mode` 和 `stats_mode` 则实际传入共同运行时。
+`Backtest` 当前仅支持默认 `hedging=False/exclusive_orders=False/holding=None/trade_start_date=None/lot_size=1/fail_fast=True`；非默认值在构造时明确拒绝，不能接受后忽略。`spread`（默认 `0.0`）与 `margin`（默认 `1.0`）按 `backtesting.py` 官方语义开放并直接映射到底层第 2 批 `RustBroker` 实现（不写第二份撮合或保证金计算）：`spread >= 0` 为相对价格的买卖价差比例，逐 bar 折算为 `close * spread` 经 `configure_spreads` 按买 `close + spread/2`、卖 `close - spread/2` 撮合（若输入数据已带 `spread` 列且 `spread=0.0` 则读取该列；非零 `spread` 与全列覆盖同配报错）；`margin` 满足 `0 < margin <= 1`，`margin < 1.0` 时映射到 `setcommission(margin_init=margin, margin_maint=margin, mult=1.0, leverage=1.0)`（初始与维持保证金率相等，无杠杆分档）。其余高级回测控制（成交量限制 `set_filler`、爆仓强平 `setstopout`、隔夜 `swap`/借券费 `interest`、自定义 `Sizer`、TWAP 执行算法 `setexecution`/`execution=` 与本地风控 `setrisk`）在 Lite 保持明确 `NotImplementedError`，需通过 Engine 使用。`trade_on_close`、`cash`、`commission`、`match_mode` 和 `stats_mode` 实际传入共同运行时。
 
 `optimize(**parameter_grid)` 在本进程顺序执行有限网格，每个 trial 使用新 Backtest、同一执行配置和独立空 storage，按 `return_pct` 返回最佳 LiteStats；不序列化原生运行时，不启动进程池。非空 storage 与空网格明确拒绝。普通 `run()` 的显式 storage 用法保留。
 

@@ -32,7 +32,6 @@ class BuyOnce(Strategy):
 @pytest.mark.parametrize(
     "options",
     [
-        {"margin": 0.5},
         {"hedging": True},
         {"exclusive_orders": True},
         {"holding": {"Asset": 1}},
@@ -44,6 +43,34 @@ class BuyOnce(Strategy):
 def test_unimplemented_economic_modes_reject_before_run(options):
     with pytest.raises(NotImplementedError, match=next(iter(options))):
         Backtest(bars(), BuyOnce, **options)
+
+
+def test_lite_refuses_engine_only_economics_and_risk_controls():
+    bt = Backtest(bars(), BuyOnce)
+    with pytest.raises(NotImplementedError, match="set_filler"):
+        bt.broker.set_filler(None)
+    with pytest.raises(NotImplementedError, match="setstopout"):
+        bt.broker.setstopout(level=0.5)
+    with pytest.raises(NotImplementedError, match="swap|interest"):
+        bt.broker.setcommission(swap_long=-0.01)
+    with pytest.raises(NotImplementedError, match="swap|interest"):
+        bt.broker.setcommission(interest=0.05)
+    with pytest.raises(NotImplementedError, match="swap|interest"):
+        bt.broker.setcommission(interest_long=True)
+    with pytest.raises(NotImplementedError, match="setrisk"):
+        bt.broker.setrisk(max_drawdown=0.2)
+    with pytest.raises(NotImplementedError, match="execution"):
+        bt.broker.setexecution("twap", horizon_secs=60, interval_secs=30)
+
+    class CustomSizerStrategy(Strategy):
+        def init(self):
+            self.setsizer(object())
+
+        def next(self):
+            pass
+
+    with pytest.raises(NotImplementedError, match="sizer"):
+        Backtest(bars(), CustomSizerStrategy).run()
 
 
 def test_grid_keeps_execution_configuration_and_runs_without_serializing_runtime(monkeypatch):
