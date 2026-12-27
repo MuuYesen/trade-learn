@@ -313,3 +313,59 @@ def test_golden_mt5_roundtrip_console_equals_cli_and_matches_reference():
     assert any("成交明细" in l and "-0.17 USD" in l and "毛盈亏 -0.17" in l and "M…0820" in l and "1767212079" not in l for l in rendered_lines)
     for forbidden in (">>> [", "|-- [", "MARKET_HEALTH", "not_applicable", "NO_LIQUIDITY_SIDE", "-0.0 ", "【", "持仓 2196279264"):
         assert forbidden not in console_buf.getvalue()
+
+
+def test_signal_and_risk_check_rendering_and_precision(tmp_path):
+    from leafquant_monitor.logger import MonitorSettings, TradeLogger
+
+    sig_line = render_record(_rec("signal", {
+        "trace_id": "t1", "side": "BUY", "instrument_id": "BTCUSD.MT5",
+        "target_position": "0.01", "mid_price": "49284.73",
+        "fast": "49285.51", "slow": "49284.12", "custom_score": "0.875",
+    })).text
+    assert "方向 买入" in sig_line
+    assert "标的 BTCUSD.MT5" in sig_line
+    assert "目标持仓 0.01" in sig_line
+    assert "中间价 49284.73" in sig_line
+    assert "fast 49285.51" in sig_line and "slow 49284.12" in sig_line and "custom_score 0.875" in sig_line
+    assert "t1" not in sig_line
+
+    pass_line = render_record(_rec("risk_check", {"risk_check_id": "r1", "passed": True, "reason": "报价 120 ms 内、点差 1 跳"})).text
+    fail_line = render_record(_rec("risk_check", {"risk_check_id": "r2", "passed": False, "reason": "点差 3 跳 > 上限 2 跳"})).text
+    assert "风控检查    通过  报价 120 ms 内、点差 1 跳" in pass_line
+    assert "风控检查    不通过  点差 3 跳 > 上限 2 跳" in fail_line
+
+    class _MemRecorder:
+        def __init__(self):
+            self.lines = []
+        def append(self, line):
+            self.lines.append(line)
+            return True
+        def status(self):
+            return json.dumps({"run_id": "run-sig-1", "accepted": len(self.lines), "durable": len(self.lines), "closed": False})
+        def flush(self):
+            return json.dumps({})
+        def close(self):
+            return json.dumps({})
+
+    rec = _MemRecorder()
+    settings = MonitorSettings(source="MT5", strategy_id="S1", account_id="A1", state_dir=str(tmp_path))
+    logger = TradeLogger(settings, recorder=rec)
+    logger.register_instrument({"id": "BTCUSD.MT5", "price_precision": 2, "price_increment": "0.01"})
+    logger.signal({
+        "side": "BUY",
+        "instrument_id": "BTCUSD.MT5",
+        "mid_price": 49284.7349999999,
+        "fast": 49285.50899999974,
+        "slow": 49284.12345,
+        "target_position": "0.01",
+        "custom_ratio": 0.1234567,
+        "custom_note": "raw-tag",
+    })
+    sig_record = [json.loads(line) for line in rec.lines if json.loads(line)["kind"] == "signal"][0]
+    p = sig_record["p"]
+    assert p["mid_price"] == "49284.73"
+    assert p["fast"] == "49285.51"
+    assert p["slow"] == "49284.12"
+    assert p["custom_ratio"] == "0.1234567"
+    assert p["custom_note"] == "raw-tag"

@@ -517,20 +517,23 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         return [_val(p["state"])] if p.get("state") else ["存活"]
     if kind == "signal":
         fields = []
-        head = " ".join(part for part in (_val(p["side"]) if p.get("side") else None, p.get("instrument_id")) if part)
-        if head:
-            fields.append(head)
-        if p.get("logic"):
-            fields.append(str(p["logic"]))
-        if p.get("mid_price") is not None:
-            fields.append(f"中价 {p['mid_price']}")
+        if p.get("side") is not None:
+            fields.append(f"方向 {_val(p['side'])}")
+        if p.get("instrument_id") is not None:
+            fields.append(f"标的 {p['instrument_id']}")
         if p.get("target_position") is not None:
-            fields.append(f"目标 {p['target_position']}")
+            fields.append(f"目标持仓 {p['target_position']}")
+        if p.get("mid_price") is not None:
+            fields.append(f"中间价 {p['mid_price']}")
+        handled = {"side", "instrument_id", "target_position", "mid_price", "trace_id", "calculation_id"}
+        for k, v in p.items():
+            if k not in handled and v is not None and not isinstance(v, (dict, list)):
+                fields.append(f"{k} {v}")
         return fields
     if kind == "risk_check":
-        fields = ["通过" if p.get("passed") else "拒绝"]
+        fields = ["通过" if p.get("passed") else "不通过"]
         if p.get("reason"):
-            fields.append(f"原因 {reason_text(str(p['reason']))}")
+            fields.append(reason_text(str(p["reason"])))
         return fields
     if kind == "exception":
         fields = []
