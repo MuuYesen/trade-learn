@@ -252,7 +252,7 @@ def run_backtest(cerebro: Any) -> list[Any]:
     finally:
         if isinstance(broker, RustBroker):
             broker._risk_started = False
-            logger = getattr(broker, '_backtest_signal_log', None)
+            logger = broker._backtest_signal_log
             broker._backtest_signal_log = None
             if logger is not None:
                 logger.close()

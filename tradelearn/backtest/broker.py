@@ -97,6 +97,8 @@ class RustBroker(_RiskBroker):
         self._oco_order_count = 0
         self._order_count = 0
         self._risk_submit_times = deque()
+        self._signal_log_disabled = False
+        self._backtest_signal_log = None
         self._closed_trade_count = 0
         self._winning_trade_count = 0
         self._last_fill_idx = 0
@@ -1201,11 +1203,11 @@ class RustBroker(_RiskBroker):
         self._orders_by_ref[order.ref] = order
         self._active_orders[order.ref] = order
 
-    def _backtest_order_log(self, owner):
+    def _backtest_order_log(self, owner, data=None):
         logger = getattr(owner, 'monitor_logger', None)
-        if logger is not None or getattr(self, '_signal_log_disabled', False):
-            return logger
-        if getattr(self, '_backtest_signal_log', None) is None:
+        if logger is None and self._signal_log_disabled:
+            return None
+        if logger is None and self._backtest_signal_log is None:
             from pathlib import Path
             from uuid import uuid4
             from leafquant_monitor.logger import MonitorSettings, TradeLogger
@@ -1216,7 +1218,17 @@ class RustBroker(_RiskBroker):
                 state_dir=str(Path('.tradelearn/logs/backtest') / uuid4().hex),
             )
             self._backtest_signal_log = TradeLogger(settings, console=False)
-        return self._backtest_signal_log
+            for feed in self._active_datas:
+                self._backtest_signal_log.register_instrument(
+                    dict(feed._frame.attrs.get('instrument_metadata', {}), id=self._rust_symbol(feed)),
+                )
+        if logger is None:
+            logger = self._backtest_signal_log
+        if data is not None:
+            logger.register_instrument(
+                dict(data._frame.attrs.get('instrument_metadata', {}), id=self._rust_symbol(data)),
+            )
+        return logger
 
     def _observe_simulated_risk_day(self, owner, now_ns):
         if self._risk_limits.max_daily_loss is not None:
@@ -1333,7 +1345,7 @@ class RustBroker(_RiskBroker):
             exposures=exposures, equity=decimal_fact(self.getvalue()),
             quote_age_ms=quote_age, spread_ticks=spread,
         )
-        logger = self._backtest_order_log(owner)
+        logger = self._backtest_order_log(owner, order.data)
         trace = None
         if logger is not None and result.passed:
             if order.parent is not None:

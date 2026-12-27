@@ -338,6 +338,8 @@ def replay_feed(source,*,clone=False,_target=None,**options):
     builder.finish()
     physical=frame.index.take(source_positions)
     sampled=pd.DataFrame(rows,index=physical,columns=frame.columns)
+    if "instrument_metadata" in frame.attrs:
+        sampled.attrs["instrument_metadata"] = frame.attrs["instrument_metadata"]
     target=_target if _target is not None else copy(source) if clone else source
     previous_container=target.lines if _target is not None else None
     previous_lines=({name:getattr(target.lines,name) for name in line_names(type(target))

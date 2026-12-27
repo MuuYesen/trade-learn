@@ -391,6 +391,8 @@ def resample_feed(source, *, clone=False, _target=None, **options):
     if frame.index.tz is not None:
         index = index.tz_convert(frame.index.tz)
     sampled = pd.DataFrame([row for _stamp, row, _available in output], index=index, columns=frame.columns)
+    if "instrument_metadata" in frame.attrs:
+        sampled.attrs["instrument_metadata"] = frame.attrs["instrument_metadata"]
     availability = [available for _stamp, _row, available in output]
     # A resampled feed is not the time master while its original source is
     # registered. Future labels wait for the next source observation; EOF is

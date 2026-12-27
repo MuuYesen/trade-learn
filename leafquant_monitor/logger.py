@@ -662,16 +662,16 @@ class TradeLogger:
     def _is_price_signal_field(cls, name):
         return isinstance(name, str) and (name in cls._PRICE_SIGNAL_EXACT or name.endswith(cls._PRICE_SIGNAL_SUFFIXES))
 
-    def _instrument_price_precision(self, instrument_id):
+    def _instrument_precision(self, instrument_id, kind):
         if not instrument_id:
             return None
         meta = self._instruments.get(str(instrument_id))
         if not isinstance(meta, dict):
             return None
-        prec = meta.get('price_precision')
+        prec = meta.get(f'{kind}_precision')
         if type(prec) is int and prec >= 0:
             return prec
-        inc = meta.get('price_increment')
+        inc = meta.get(f'{kind}_increment')
         if inc is not None:
             try:
                 dec = Decimal(str(inc))
@@ -683,13 +683,14 @@ class TradeLogger:
         return None
 
     def _format_signal_fields(self, fields):
-        prec = self._instrument_price_precision(fields.get('instrument_id'))
-        if prec is None:
-            return dict(fields)
-        quant = Decimal(10) ** -prec
+        instrument = fields.get('instrument_id')
+        price_precision = self._instrument_precision(instrument, 'price')
+        size_precision = self._instrument_precision(instrument, 'size')
         out = {}
         for key, value in fields.items():
-            if value is None or isinstance(value, bool) or not self._is_price_signal_field(key):
+            precision = (size_precision if key == 'target_position'
+                         else price_precision if self._is_price_signal_field(key) else None)
+            if precision is None or value is None or isinstance(value, bool):
                 out[key] = value
                 continue
             if isinstance(value, (Decimal, int, float, str)):
@@ -701,7 +702,7 @@ class TradeLogger:
                 if not dec.is_finite():
                     out[key] = value  # let public_value fail on non-finite numbers
                     continue
-                out[key] = format(dec.quantize(quant, rounding=ROUND_HALF_EVEN), 'f')
+                out[key] = format(dec.quantize(Decimal(10) ** -precision, rounding=ROUND_HALF_EVEN), 'f')
             else:
                 out[key] = value
         return out

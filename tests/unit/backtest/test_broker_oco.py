@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from tradelearn.backtest.broker import RustBroker
 from tradelearn.backtest.models import Order
 from tradelearn.engine import Strategy
@@ -10,6 +12,7 @@ class DummyData:
     _datetime = [0]
     _cursor = 0
     _arrays = {}
+    _frame = SimpleNamespace(attrs={})
     _clock_timestamps = None
     close = [10.0]
 

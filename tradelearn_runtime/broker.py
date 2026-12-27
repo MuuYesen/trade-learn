@@ -16,7 +16,7 @@ from tradelearn.core.broker_contracts import OrderRequest
 from tradelearn.core.local_risk import (
     RiskLimits, _RiskBroker, decimal_fact, order_exposures, quote_metrics, record_risk,
 )
-from .risk_inputs import REQUIRED_RISK_GATEWAY_METHODS, RiskGateway
+from .risk_inputs import REQUIRED_RISK_GATEWAY_METHODS
 
 
 def _valid_expiry_ns(valid, owner):
@@ -284,7 +284,7 @@ class NautilusBroker(_RiskBroker):
         return self._risk_limits != RiskLimits()
 
     def _validate_risk_gateway(self):
-        if not self._has_risk_limits() and not isinstance(self.gateway, RiskGateway):
+        if not (self._has_risk_limits() or self._monitoring):
             return
         missing = [
             name for name in REQUIRED_RISK_GATEWAY_METHODS

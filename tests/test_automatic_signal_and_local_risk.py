@@ -217,6 +217,33 @@ def test_engine_all_entry_methods_bracket_and_backtest_risk_logs(tmp_path, monke
         assert "通过" in rendered.text and "持仓" in rendered.text
 
 
+def test_backtest_signal_registers_and_applies_instrument_precisions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    frame = _ohlcv_with_quotes()
+    frame["bid"] -= 0.001
+    frame["ask"] -= 0.001
+    frame.attrs["instrument_metadata"] = {"price_precision": 2, "size_precision": 3}
+
+    class SubmitOnce(bt.Strategy):
+        def next(self):
+            if len(self) == 1:
+                self.buy(size=0.12345)
+
+    cerebro = bt.Cerebro()
+    cerebro.adddata(_QuotePandasData(dataname=frame, name="BTCUSD.MT5"))
+    cerebro.addstrategy(SubmitOnce)
+    cerebro.run()
+
+    records = _read_backtest_records(tmp_path / ".tradelearn" / "logs" / "backtest")
+    start = next(record for record in records if record.kind == "run_start")
+    signal = next(record for record in records if record.kind == "signal")
+    assert start.payload["instruments"] == [
+        {"id": signal.payload["instrument_id"], "price_precision": 2, "size_precision": 3},
+    ]
+    assert signal.payload["mid_price"] == "100.00"
+    assert signal.payload["target_position"] == "0.123"
+
+
 def test_backtest_local_denial_and_native_order_denied_logs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     df = _ohlcv_with_quotes(periods=6, start="2026-12-26T12:00:00Z")
@@ -582,7 +609,8 @@ def test_store_rejects_setrisk_with_monitor_false_or_conflicting_native_risk(tmp
         s2._node_builder("TradeLearn")
 
 
-def test_setrisk_rejects_incomplete_gateway_and_missing_logger_at_startup():
+@pytest.mark.parametrize("limits_configured", [False, True])
+def test_live_requires_risk_gateway_and_logger_at_startup(limits_configured):
     from tradelearn.backtest.event_runtime import StrategyRuntime
     from tradelearn_runtime.broker import NautilusBroker
     from tradelearn_runtime.risk_inputs import REQUIRED_RISK_GATEWAY_METHODS, RiskGateway
@@ -592,7 +620,8 @@ def test_setrisk_rejects_incomplete_gateway_and_missing_logger_at_startup():
             return None
 
     broker = NautilusBroker(IncompleteGateway())
-    broker.setrisk(max_position=2)
+    if limits_configured:
+        broker.setrisk(max_position=2)
     broker._monitoring = True
     owner = bt.Strategy()
     owner.monitor_logger = object()
@@ -621,7 +650,8 @@ def test_setrisk_rejects_incomplete_gateway_and_missing_logger_at_startup():
             return None
 
     broker2 = NautilusBroker(CompleteGateway())
-    broker2.setrisk(max_position=2)
+    if limits_configured:
+        broker2.setrisk(max_position=2)
     broker2._monitoring = True
     runtime = StrategyRuntime(bt.Strategy, feeds={"BTC": "bar"}, broker=broker2)
     with pytest.raises(RuntimeError, match="monitor_logger"):
