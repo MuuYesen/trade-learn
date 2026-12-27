@@ -107,7 +107,9 @@ def test_a_second_process_on_a_held_state_directory_fails_loudly_and_loses_nothi
     holder = subprocess.Popen([sys.executable, str(script), str(state), "E", "3", "hold"],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        assert holder.stdout.readline().strip() == "HELD"
+        # the console renderer prints a date banner first; wait for the child's own marker
+        lines = iter(holder.stdout.readline, "")
+        assert any(line.strip() == "HELD" for line in lines), "holder never reported HELD"
         second = _run(state, "F", "close")
         assert second.returncode != 0, "a second writer on a held directory must not start silently"
         assert b"locked" in second.stderr

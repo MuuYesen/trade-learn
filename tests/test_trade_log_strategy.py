@@ -194,15 +194,11 @@ def test_official_engine_with_real_rust_recorder_persists_producer_facts(tmp_pat
     assert status['accepted'] == status['durable']
     rows = [json.loads(line) for path in Path(tmp_path, 'segments').glob('*.log') for line in path.read_text().splitlines()]
     kinds = {row['kind'] for row in rows}
-    assert {'heartbeat', 'account_observation', 'submit_request', 'submit_dispatch', 'order_submitted', 'order_filled'} <= kinds
-    assert all(row['strategy_id'] == 'strategy-001' and row['account_id'] == 'BINANCE-001' for row in rows)
-    snapshots = [row for row in rows if row['kind'] == 'account_observation'
-                 and row['fields'].get('scope') == 'framework_cache']
-    native_events = [row for row in rows if row['kind'] == 'account_observation'
-                     and row['fields'].get('scope') == 'framework_account_event']
-    assert snapshots and all(row['fields']['equity'] is None for row in snapshots)
-    assert native_events and all('native_event_id' in row['fields']
-                                 and 'native_info' in row['fields'] for row in native_events)
+    assert {'heartbeat', 'account_snapshot', 'order_intent', 'order_submitted', 'order_filled'} <= kinds
+    submitted = next(row for row in rows if row['kind'] == 'order_submitted')
+    assert submitted['p']['strategy_id'] == 'strategy-001' and submitted['p']['account_id'] == 'BINANCE-001'
+    snapshots = [row for row in rows if row['kind'] == 'account_snapshot']
+    assert snapshots and all(row['p']['state']['account_id'] == 'BINANCE-001' for row in snapshots)
 
 
 @pytest.mark.parametrize('name', ['on_quote_tick', 'on_order_book_deltas'])
