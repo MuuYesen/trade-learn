@@ -1,18 +1,17 @@
 """Sharadar (api.sharadar.com) US reference-data adapter: SPY adjusted closes, SEP daily bars, ticker sectors.
 
-Implements the subset of ``ReferenceDataProvider`` the subscription supports. Index constituent weights and
-valuation/liquidity observations are not part of the Prices bundle and raise ``ReferenceDataUnavailableError``
-instead of returning approximations. The API key is held in memory only and never appears in errors.
+Implements ``ReferenceDataProvider`` for US: SPY adjusted closes, SEP bars, ticker sectors, S&P 500 members
+weighted by ``marketcap`` (approximation of the float-adjusted index) and ``daily`` valuation/liquidity. The API key is held in memory only and never appears in errors.
 """
 
 from __future__ import annotations
 
 import io
+import re
 
 import pandas as pd
 
 from tradelearn.data.bars import normalize_bars
-from tradelearn.data.providers import ReferenceDataUnavailableError
 
 _COLUMNS = ["open", "high", "low", "close", "volume", "closeadj"]
 
@@ -34,13 +33,19 @@ class SharadarProvider:
         import requests
 
         try:
-            response = requests.get(f"{self.ENDPOINT}/{route}", headers={"x-api-key": self._key},
-                                    params={"format": "csv", "limit": self.ROW_LIMIT, **params}, timeout=60)
+            response = requests.get(
+                f"{self.ENDPOINT}/{route}",
+                headers={"x-api-key": self._key},
+                params={"format": "csv", "limit": self.ROW_LIMIT, **params},
+                timeout=60,
+            )
         except Exception as exc:
             raise ConnectionError(f"Sharadar request failed: {type(exc).__name__}") from None
         if response.status_code != 200:
             raise ConnectionError(f"Sharadar {route} answered HTTP {response.status_code}")
-        return pd.read_csv(io.BytesIO(response.content), dtype=str, keep_default_na=False, na_values=[""])
+        return pd.read_csv(
+            io.BytesIO(response.content), dtype=str, keep_default_na=False, na_values=[""]
+        )
 
     @staticmethod
     def _date(value):
@@ -54,8 +59,14 @@ class SharadarProvider:
         if start > end:
             raise ValueError("Sharadar range must be ordered")
         ticker = str(symbol).strip().upper()
-        frame = self._transport(route, {"ticker": ticker, "date.gte": start.strftime("%Y-%m-%d"),
-                                        "date.lte": end.strftime("%Y-%m-%d")})
+        frame = self._transport(
+            route,
+            {
+                "ticker": ticker,
+                "date.gte": start.strftime("%Y-%m-%d"),
+                "date.lte": end.strftime("%Y-%m-%d"),
+            },
+        )
         if len(frame) >= self.ROW_LIMIT:
             raise ValueError("Sharadar result may be truncated; request a shorter range")
         if frame.empty:
@@ -82,13 +93,20 @@ class SharadarProvider:
             raise ValueError("Unsupported Sharadar adjustment")
         numbers, ticker = self._prices("stocks", symbol, start, end)
         ratio = numbers["closeadj"] / numbers["close"] if adjust == "post" else 1.0
-        raw = pd.DataFrame({
-            "timestamp": numbers.index, "symbol": ticker,
-            "open": numbers["open"] * ratio, "high": numbers["high"] * ratio, "low": numbers["low"] * ratio,
-            "close": numbers["closeadj"] if adjust == "post" else numbers["close"],
-            "volume": numbers["volume"],
-        })
-        bars = normalize_bars(raw, market="US", freq="1d", engine="sharadar", source=self.ENDPOINT, adjust=adjust)
+        raw = pd.DataFrame(
+            {
+                "timestamp": numbers.index,
+                "symbol": ticker,
+                "open": numbers["open"] * ratio,
+                "high": numbers["high"] * ratio,
+                "low": numbers["low"] * ratio,
+                "close": numbers["closeadj"] if adjust == "post" else numbers["close"],
+                "volume": numbers["volume"],
+            }
+        )
+        bars = normalize_bars(
+            raw, market="US", freq="1d", engine="sharadar", source=self.ENDPOINT, adjust=adjust
+        )
         bars.attrs.update(adjustment_anchor="none", volume_unit="shares", amount_unit="USD")
         return bars
 
@@ -96,14 +114,122 @@ class SharadarProvider:
         """Sharadar sector (current reference snapshot, not point-in-time), or None when absent."""
         ticker = str(symbol).strip().upper()
         frame = self._transport("tickers", {"ticker": ticker})
-        rows = frame[frame["ticker"].eq(ticker) & frame["table"].eq("stocks")] if not frame.empty else frame
+        rows = (
+            frame[frame["ticker"].eq(ticker) & frame["table"].eq("stocks")]
+            if not frame.empty
+            else frame
+        )
         sectors = rows["sector"].dropna().unique() if not rows.empty else []
         if len(sectors) > 1:
             raise ValueError("Conflicting Sharadar sectors")
         return {"l1_code": sectors[0], "l1_name": sectors[0]} if len(sectors) else None
 
+    @staticmethod
+    def _ticker(value):
+        return re.sub(r"[\s/_-]+", ".", str(value).strip().upper())
+
+    def _membership(self):
+        """(current set, [(date, ticker, +1 added / -1 removed)] newest first) from the SP500 table."""
+        frame = self._transport("sp500", {})
+        if frame.empty:
+            raise ValueError("Sharadar SP500 table is empty")
+        action = frame["action"].str.strip().str.lower()
+        if set(action) - {"current", "added", "removed", "historical"}:
+            raise ValueError("Unknown Sharadar SP500 action")
+        ticker = frame["ticker"].map(self._ticker)
+        current = frozenset(ticker[action == "current"])
+        if not current:
+            raise ValueError("Sharadar SP500 has no current members")
+        net = {}
+        for day, kind, name in zip(
+            frame["date"][action.isin(("added", "removed"))],
+            action[action.isin(("added", "removed"))],
+            ticker[action.isin(("added", "removed"))],
+        ):
+            key = (pd.Timestamp(day).strftime("%Y-%m-%d"), name)
+            net[key] = net.get(key, 0) + (1 if kind == "added" else -1)
+        return current, sorted(((d, n, v) for (d, n), v in net.items() if v), reverse=True)
+
+    def members_on(self, day):
+        """S&P 500 members in force on ``day`` (events dated D are in force on D)."""
+        current, events = self._membership()
+        wanted = self._date(day).strftime("%Y-%m-%d")
+        members = set(current)
+        for date, name, change in events:
+            if date <= wanted:
+                break
+            members.discard(name) if change > 0 else members.add(name)  # undo the later event
+        return members
+
+    def _snapshot_dates(self, start, end):
+        """Last session with published daily values in each month of the range, with that day's rows."""
+        out = []
+        for month in pd.period_range(start, end, freq="M"):
+            day = min(end, month.end_time.normalize())
+            for _ in range(7):
+                if day < max(start, month.start_time.normalize()):
+                    break
+                if day.weekday() < 5:
+                    frame = self._transport("daily", {"date": day.strftime("%Y-%m-%d")})
+                    if len(frame) >= self.ROW_LIMIT:
+                        raise ValueError("Sharadar daily result may be truncated")
+                    if not frame.empty:
+                        out.append((day, frame))
+                        break
+                day -= pd.Timedelta(days=1)
+        return out
+
     def index_weights(self, index, start, end):
-        raise ReferenceDataUnavailableError("US", "index constituent weights")
+        """Month-end snapshots of S&P 500 members weighted by Sharadar ``marketcap`` (not float-adjusted)."""
+        start, end = self._date(start), self._date(end)
+        rows = []
+        for day, frame in self._snapshot_dates(start, end):
+            members = self.members_on(day)
+            frame = frame[frame["ticker"].map(self._ticker).isin(members)].copy()
+            frame["symbol"] = frame["ticker"].map(self._ticker)
+            cap = pd.to_numeric(frame["marketcap"], errors="coerce")
+            ok = cap.notna() & (cap > 0)
+            if not ok.any() or frame["symbol"][ok].duplicated().any():
+                raise ValueError("Sharadar marketcap missing or duplicated for index members")
+            weight = cap[ok] / cap[ok].sum()
+            rows.append(
+                pd.DataFrame({"date": day, "symbol": frame["symbol"][ok], "weight": weight})
+            )
+        if not rows:
+            return pd.DataFrame(columns=["date", "symbol", "weight"])
+        return pd.concat(rows).sort_values(["date", "symbol"], ignore_index=True)
 
     def daily_basic(self, symbol, start, end):
-        raise ReferenceDataUnavailableError("US", "daily valuation and liquidity (marketcap, pb, turnover)")
+        """``pb``, ``total_mv`` (USD) and ``turnover_rate`` (% of shares; shares = marketcap / close) by date."""
+        start, end = self._date(start), self._date(end)
+        ticker = self._ticker(symbol)
+        frame = self._transport(
+            "daily",
+            {
+                "ticker": ticker,
+                "date.gte": start.strftime("%Y-%m-%d"),
+                "date.lte": end.strftime("%Y-%m-%d"),
+            },
+        )
+        if len(frame) >= self.ROW_LIMIT:
+            raise ValueError("Sharadar result may be truncated; request a shorter range")
+        if frame.empty:
+            raise ValueError(f"Sharadar returned no daily values for {ticker}")
+        dates = pd.DatetimeIndex(pd.to_datetime(frame["date"], format="%Y-%m-%d"), name="date")
+        if (
+            dates.has_duplicates
+            or ((dates < start) | (dates > end)).any()
+            or not frame["ticker"].eq(ticker).all()
+        ):
+            raise ValueError("Sharadar returned duplicate, out-of-range or foreign daily rows")
+        values = frame[["pb", "marketcap"]].apply(pd.to_numeric, errors="coerce")
+        values.index = dates
+        prices, _ = self._prices("stocks", ticker, start, end)
+        shares = values["marketcap"] * 1e6 / prices["close"].reindex(dates)
+        return pd.DataFrame(
+            {
+                "pb": values["pb"],
+                "total_mv": values["marketcap"] * 1e6,
+                "turnover_rate": prices["volume"].reindex(dates) / shares * 100,
+            }
+        ).sort_index()

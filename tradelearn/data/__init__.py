@@ -7,7 +7,6 @@ from tradelearn.data.explorer import DataExplorer
 from tradelearn.data.providers import (
     DataProvider,
     ReferenceDataProvider,
-    ReferenceDataUnavailableError,
     TdxProvider,
     TradingViewProvider,
     UnsupportedReferenceMarketError,
@@ -25,7 +24,6 @@ __all__ = [
     "DataProvider",
     "DuckDBBarsBackend",
     "ReferenceDataProvider",
-    "ReferenceDataUnavailableError",
     "SharadarProvider",
     "UnsupportedReferenceMarketError",
     "reference_data_provider",

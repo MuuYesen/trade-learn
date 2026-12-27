@@ -84,14 +84,6 @@ class UnsupportedReferenceMarketError(NotImplementedError):
         super().__init__(f"Market reference data is not supported for {market}")
 
 
-class ReferenceDataUnavailableError(NotImplementedError):
-    """A reference input is not provided by this market's data source."""
-
-    def __init__(self, market: str, item: str):
-        self.market, self.item = market, item
-        super().__init__(f"{market} reference data source does not provide {item}")
-
-
 class ReferenceDataProvider(Protocol):
     """Historical market data. Date ranges include both ends."""
 
