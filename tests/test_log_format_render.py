@@ -466,3 +466,67 @@ def test_alignment_precision_rendered_columns_and_narrowed_attention():
     assert rows[0].category == "danger" and rows[0].attention is True and rows[0].time == "17:49:14.344" and rows[0].stage == "运行状态"
     assert rows[1].category == "other" and rows[1].attention is False
     assert rows[2].invalid is True and rows[2].category == "danger" and rows[2].attention is True
+
+
+def test_render_float_noise_cleanup_and_signal_precision():
+    from decimal import Decimal
+    from pathlib import Path
+    from leafquant_monitor.log.render import render_lines
+
+    ident = {
+        "source": "MT5", "strategy_id": "S1", "account_id": "A1",
+        "instruments": [{"id": "BTCUSD.MT5", "price_precision": 2, "quote_currency": "USD"}],
+    }
+    rec_with_inst = Record(
+        kind="signal", run="r", seq=1, obs=T0, ts=T0, mono=None, ext={}, identity=ident,
+        payload={
+            "side": "SELL", "instrument_id": "BTCUSD.MT5", "target_position": "0",
+            "mid_price": "47111.12", "currency": "USD", "logic": "second_close_sma_cross",
+            "fast": "47112.730999999985", "slow": "47113.774000000005",
+            "alpha": 0.30000000000000004, "beta_float": 47112.730999999985,
+            "tiny": "1e-05", "step": 42, "exact_dec": Decimal("0.12345678901234567890"),
+            "exact_dec_str": "0.12345678901234567890", "short_pad": "1.00",
+        },
+    )
+    rendered_inst = render_record(rec_with_inst)
+    assert "fast 47112.73" in rendered_inst.body
+    assert "slow 47113.77" in rendered_inst.body
+    assert "alpha 0.3" in rendered_inst.body
+    assert "beta_float 47112.731" in rendered_inst.body
+    assert "tiny 0.00001" in rendered_inst.body
+    assert "step 42" in rendered_inst.body
+    assert "exact_dec 0.12345678901234567890" in rendered_inst.body
+    assert "exact_dec_str 0.12345678901234567890" in rendered_inst.body
+    assert "short_pad 1.00" in rendered_inst.body
+    assert "999999" not in rendered_inst.body
+
+    rec_no_inst = Record(
+        kind="signal", run="r", seq=2, obs=T0, ts=T0, mono=None, ext={}, identity=None,
+        payload={
+            "side": "SELL", "instrument_id": "BTCUSD.MT5", "target_position": "0",
+            "mid_price": "47111.12", "currency": "USD",
+            "fast": "47112.730999999985", "slow": "47113.774000000005",
+        },
+    )
+    rendered_plain = render_record(rec_no_inst)
+    assert "fast 47112.731" in rendered_plain.body
+    assert "slow 47113.774" in rendered_plain.body
+
+    calc = render_record(Record(
+        kind="calculation", run="r", seq=3, obs=T0, ts=T0, mono=None, ext={}, identity=ident,
+        payload={"calculation_id": "C1", "instrument_id": "BTCUSD.MT5", "fast": 47112.730999999985, "ratio": 0.1 + 0.2},
+    ))
+    assert "fast 47112.73" in calc.body and "ratio 0.3" in calc.body
+
+    ext = render_record(Record(
+        kind="ext", run="r", seq=4, obs=T0, ts=T0, mono=None, ext={}, identity=None,
+        payload={"name": "metric", "fields": {"score": 0.30000000000000004, "count": 7}},
+    ))
+    assert "score=0.3" in ext.body and "count=7" in ext.body
+
+    sample_path = Path(__file__).resolve().parents[1] / "leafquant_monitor" / "log" / "samples" / "demo" / "mt5-log.jsonl"
+    sample_signals = [r for r in render_lines(sample_path.read_text(encoding="utf-8").splitlines()) if r.kind == "signal"]
+    assert sample_signals
+    for row in sample_signals:
+        assert "999999" not in row.text and "0000000" not in row.text
+    assert "fast 47112.73  slow 47113.77" in sample_signals[0].body

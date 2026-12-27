@@ -9,8 +9,10 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, localcontext
 import json
+import math
+import re
 import sys
 import unicodedata
 
@@ -452,7 +454,7 @@ _CURRENCY_DECIMALS = {
 def _instrument_meta(record: Record, instrument_id: str | None) -> dict | None:
     if not instrument_id:
         return None
-    instruments = record.identity.get("instruments")
+    instruments = record.identity.get("instruments") if isinstance(record.identity, dict) else None
     if not isinstance(instruments, list):
         instruments = record.payload.get("instruments")
     if not isinstance(instruments, list):
@@ -491,19 +493,122 @@ def _currency_precision(record: Record, instrument_id: str | None, currency: str
     return None
 
 
+_FLOAT_STR_RE = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+(?:[eE][+-]?\d+)?|[eE][+-]?\d+)")
+
+_PRICE_FIELD_EXACT = frozenset({
+    "mid_price", "price", "bid_price", "ask_price", "bid", "ask", "last_price", "mark_price",
+    "limit_price", "stop_price", "open", "high", "low", "close", "fast", "slow", "ma", "ema", "sma", "vwap",
+})
+_PRICE_FIELD_SUFFIXES = ("_price", "_px", "_bid", "_ask", "_mid", "_ma", "_ema", "_sma", "_vwap")
+
+
+def _is_price_field(name) -> bool:
+    return isinstance(name, str) and (name in _PRICE_FIELD_EXACT or name.endswith(_PRICE_FIELD_SUFFIXES))
+
+
+def _format_plain_decimal(dec: Decimal) -> str:
+    if dec == 0:
+        return "0"
+    return format(dec.normalize(), "f")
+
+
+def _clean_float_value(value) -> str:
+    """Format binary floats (and float-repr strings) to 12 sig digits without trailing zeros; keep ints/Decimals intact."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            return str(value)
+        if value == 0:
+            return "0"
+        return format(value, "f")
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return str(value)
+        if value == 0:
+            return "0"
+        if value.is_integer():
+            return str(int(value))
+        with localcontext() as ctx:
+            ctx.prec = 12
+            ctx.rounding = ROUND_HALF_EVEN
+            dec = Decimal(repr(value)) + Decimal(0)
+        return _format_plain_decimal(dec)
+    if isinstance(value, str):
+        if not _FLOAT_STR_RE.fullmatch(value):
+            return value
+        mantissa = value.split("e", 1)[0].split("E", 1)[0]
+        sig_digits = mantissa.lstrip("-").replace(".", "").lstrip("0")
+        if "e" not in value and "E" not in value and len(sig_digits) < 14:
+            return value
+        try:
+            fval = float(value)
+        except ValueError:
+            return value
+        if not math.isfinite(fval):
+            return value
+        # Preserve exact >17-digit Decimal strings whose float round-trip loses digits.
+        if repr(fval) != value:
+            return value
+        if fval == 0:
+            return "0"
+        with localcontext() as ctx:
+            ctx.prec = 12
+            ctx.rounding = ROUND_HALF_EVEN
+            dec = Decimal(repr(fval)) + Decimal(0)
+        return _format_plain_decimal(dec)
+    return str(value)
+
+
+def _format_field_value(record: Record, instrument_id: str | None, key, value) -> str:
+    if value is None or isinstance(value, bool):
+        return str(value)
+    if _is_price_field(key) and isinstance(value, (int, float, Decimal, str)):
+        px_prec = _price_precision(record, instrument_id)
+        if px_prec is not None:
+            formatted = _fmt_decimal(value, px_prec)
+            if formatted is not None:
+                return formatted
+    return _clean_float_value(value)
+
+
+def _clean_signal_payload(record: Record, p: dict) -> dict:
+    sym = p.get("instrument_id")
+    cleaned = {}
+    for k, v in p.items():
+        if v is None or isinstance(v, (dict, list, bool)):
+            cleaned[k] = v
+        elif k in ("side", "instrument_id", "currency", "trace_id", "calculation_id"):
+            cleaned[k] = v
+        else:
+            cleaned[k] = _format_field_value(record, sym, k, v)
+    return cleaned
+
+
 def _fmt_decimal(value, prec: int | None) -> str | None:
     if value is None:
         return None
+    if prec is None:
+        cleaned = _clean_float_value(value)
+        try:
+            dec = Decimal(cleaned)
+        except (InvalidOperation, ValueError):
+            return cleaned
+        if not dec.is_finite():
+            return cleaned
+        if dec == 0:
+            return cleaned.lstrip("-") or "0"
+        return cleaned
     text = str(value)
     try:
         dec = Decimal(text)
     except (InvalidOperation, ValueError):
         return text
     if not dec.is_finite():
-        return text
-    if prec is None:
-        if dec == 0:
-            return text.lstrip("-") or "0"
         return text
     quant = Decimal(10) ** -prec
     rounded = dec.quantize(quant, rounding=ROUND_HALF_EVEN)
@@ -804,6 +909,7 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
     if kind == "heartbeat":
         return [_val(p["state"])] if p.get("state") else ["存活"]
     if kind == "signal":
+        p = _clean_signal_payload(record, p)
         fields = []
         sym = p.get("instrument_id")
         px_prec = _price_precision(record, sym)
@@ -870,11 +976,14 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
             ("来源", "source"), ("策略", "strategy_id"), ("账户", "account_id"), ("TradeLearn", "trade_learn"),
         ) if p.get(key)]
     if kind == "calculation":
-        return [f"ID {p['calculation_id']}"] + [f"{k} {v}" for k, v in p.items() if k != "calculation_id" and not isinstance(v, (dict, list))]
+        return [f"ID {p['calculation_id']}"] + [f"{k} {_format_field_value(record, p.get('instrument_id'), k, v)}"
+                                                for k, v in p.items() if k != "calculation_id" and v is not None and not isinstance(v, (dict, list))]
     if kind == "ext":
-        return [p["name"]] + ([f"{k}={v}" for k, v in p["fields"].items() if not isinstance(v, (dict, list))][:4]
+        return [p["name"]] + ([f"{k}={_format_field_value(record, p.get('instrument_id'), k, v)}"
+                                for k, v in p["fields"].items() if v is not None and not isinstance(v, (dict, list))][:4]
                                if isinstance(p.get("fields"), dict) else [])
-    return [f"{k} {v}" for k, v in p.items() if not isinstance(v, (dict, list))]
+    return [f"{k} {_format_field_value(record, p.get('instrument_id'), k, v)}"
+            for k, v in p.items() if v is not None and not isinstance(v, (dict, list))]
 
 
 def render_record(record: Record, *, timing: dict | None = None) -> Rendered:
