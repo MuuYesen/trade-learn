@@ -20,7 +20,7 @@
 
 ## 0 差异决策对齐：Golden Test 机制
 
-Engine按固定Backtrader公开契约逐项验收，不承诺全部BT功能。Golden Test位于 `tests/golden/`；当前源码/新wheel/平台是否通过分别见[整合记录](../../../../../docs/参考资料/paseo-session-records/20261112-two-goals/TL-INTEGRATION/STATUS.json)。下列是验收目标，CI尚受公开TL-Store依赖缺失影响，不能据测试目录存在声称CI成功：
+Engine按固定Backtrader公开契约逐项验收，不承诺全部BT功能。Golden Test位于 `tests/golden/`。下列是验收目标，CI尚受公开TL-Store依赖缺失影响，不能据测试目录存在声称CI成功：
 
 1.  **策略样本**：包含双均线、RSI 逆势、海龟法则、组合调仓等 10+ 个标准策略。
 2.  **对照执行**：每一版代码提交前，CI 都会在同一组行情数据上同时运行 `trade-learn` 和 `Backtrader`。

@@ -201,12 +201,7 @@ design/
 benchmarks/output/
 zoo/
 
-# Local production workflow captures and one-off diagnostic fixtures.
-/ops/n8n/*.applied.json
-/ops/n8n/*.dry-run.json
-/ops/n8n/*.before.json
-/ops/n8n/*.after.json
-/ops/sentinel-production/
+# One-off diagnostic fixtures.
 /tests/unit/strategy/fixtures/*_rejections.json
 
 # Persistent local qualification environments; never release inputs.

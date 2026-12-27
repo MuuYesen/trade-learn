@@ -3,7 +3,7 @@ use leafquant_external_log_core::recorder::Recorder;
 use std::{fs, path::PathBuf, sync::Arc, thread, time::Duration};
 
 fn directory(label: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("lq-platform-{label}-{}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("tl-platform-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir(&path).unwrap();
     path
