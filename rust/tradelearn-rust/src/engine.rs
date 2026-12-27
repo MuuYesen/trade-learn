@@ -106,6 +106,8 @@ pub struct BacktestEngine {
     market_close_references: HashMap<OrderId, (f64, Option<f64>)>,
     spreads: HashMap<String, (Vec<Timestamp>, Vec<f64>)>,
     initial_reserves: HashMap<OrderId, f64>,
+    /// TWAP slices held until a bar strictly after the gate (independent of `trade_on_close`).
+    slice_gates: HashMap<OrderId, Timestamp>,
     stopout: Option<f64>,
     liquidation_episode: u64,
     liquidating: bool,
@@ -206,6 +208,7 @@ impl BacktestEngine {
             market_close_references: HashMap::new(),
             spreads: HashMap::new(),
             initial_reserves: HashMap::new(),
+            slice_gates: HashMap::new(),
             stopout: None,
             liquidation_episode: 0,
             liquidating: false,
@@ -645,7 +648,7 @@ impl BacktestEngine {
                 remaining.push(order);
                 continue;
             }
-            if !Self::market_eligible(&order, bar, options) {
+            if self.slice_held(&order, bar.ts) || !Self::market_eligible(&order, bar, options) {
                 remaining.push(order);
                 continue;
             }
@@ -708,6 +711,7 @@ impl BacktestEngine {
         current_pending.retain(|order| !expired.contains(&order.order_id));
         for (idx, order) in current_pending.iter().enumerate() {
             if order.symbol != bar.symbol
+                || self.slice_held(order, bar.ts)
                 || !Self::market_eligible(order, bar, options)
                 || (options.trade_on_close && order.order_type != OrderType::Market)
             {
@@ -802,7 +806,7 @@ impl BacktestEngine {
                     None
                 } else {
                     if order.symbol == bar.symbol && !options.trade_on_close {
-                        if !Self::market_eligible(&order, bar, options) {
+                        if self.slice_held(&order, bar.ts) || !Self::market_eligible(&order, bar, options) {
                             return Some(order);
                         }
                         if order.order_type.is_unconditional() {
@@ -1028,7 +1032,9 @@ impl BacktestEngine {
                 continue;
             }
             let captured_close=self.market_close_references.get(&order.order_id).copied();
-            if captured_close.is_none() && !Self::market_eligible_at(&order, admission_clock, options) {
+            if self.slice_held(&order, admission_clock)
+                || (captured_close.is_none() && !Self::market_eligible_at(&order, admission_clock, options))
+            {
                 remaining.push(order);
                 continue;
             }
@@ -1147,6 +1153,51 @@ impl BacktestEngine {
         }
     }
 
+    /// Hold a pending Market slice until a bar strictly later than `after`. Unlike
+    /// `configure_market_eligibility` this also binds under `trade_on_close`.
+    pub fn configure_slice_gate(&mut self, order_id: OrderId, after: Timestamp) -> bool {
+        let known = self
+            .pending
+            .iter()
+            .any(|order| order.order_id == order_id && order.order_type == OrderType::Market);
+        if known {
+            if self.slice_gates.len() > 1024 {
+                let pending = &self.pending;
+                self.slice_gates
+                    .retain(|id, _| pending.iter().any(|order| order.order_id == *id));
+            }
+            self.slice_gates.insert(order_id, after);
+        }
+        known
+    }
+
+    /// Change the size of a still-pending Market order (TWAP refill of the last slice).
+    /// The initial-margin reserve scales with the size; filled or unknown orders are refused.
+    pub fn resize_pending(&mut self, order_id: OrderId, size: f64) -> bool {
+        if !size.is_finite() || size <= 0.0 {
+            return false;
+        }
+        let Some(order) = self.pending.iter_mut().find(|order| {
+            order.order_id == order_id && order.order_type == OrderType::Market
+        }) else {
+            return false;
+        };
+        let whole = order.size;
+        order.size = size.abs();
+        if let Some(reserve) = self.initial_reserves.get_mut(&order_id) {
+            if whole > 0.0 {
+                *reserve *= order.size / whole;
+            }
+        }
+        true
+    }
+
+    fn slice_held(&self, order: &OrderEvent, clock: Timestamp) -> bool {
+        self.slice_gates
+            .get(&order.order_id)
+            .is_some_and(|after| clock <= *after)
+    }
+
     fn market_eligible(order: &OrderEvent, bar: &BarEvent, options: &ExecutionOptions) -> bool {
         Self::market_eligible_at(order, bar.ts, options)
     }
@@ -1231,6 +1282,7 @@ impl BacktestEngine {
         self.submission_checks.remove(&order_ref);
         self.market_close_references.remove(&order_ref);
         self.initial_reserves.remove(&order_ref);
+        self.slice_gates.remove(&order_ref);
         let before = self.pending.len();
         self.pending.retain(|o| o.order_id != order_ref);
         self.pending.len() != before

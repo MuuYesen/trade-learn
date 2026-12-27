@@ -512,6 +512,16 @@ impl RustBacktestEngine {
         self.inner.configure_market_eligibility(order_id, after);
     }
 
+    /// Hold a pending Market slice until a bar strictly later than `after` (also under trade_on_close).
+    fn configure_slice_gate(&mut self, order_id: u64, after: i64) -> bool {
+        self.inner.configure_slice_gate(order_id, after)
+    }
+
+    /// Resize a still-pending Market slice; false when it is filled, removed or not Market.
+    fn resize_pending(&mut self, order_id: u64, size: f64) -> bool {
+        self.inner.resize_pending(order_id, size)
+    }
+
     #[pyo3(signature = (order_ref, deadline=None, oco_peer=None))]
     fn configure_order(&mut self, order_ref: u64, deadline: Option<i64>, oco_peer: Option<u64>) {
         self.inner.configure_order(order_ref, deadline, oco_peer);
@@ -778,6 +788,8 @@ type FastControlBatch = (
     Vec<(u64, Option<i64>, Option<u64>)>,
     Vec<u64>,
     Vec<(u64, i64)>,
+    Vec<(u64, i64)>,
+    Vec<(u64, f64)>,
 );
 
 // Every runner consumes the same broker command boundary, including empty callbacks.
@@ -795,7 +807,7 @@ impl RustBacktestEngine {
         if raw.is_none(py) {
             return Ok(());
         }
-        let (commands, checks, cancels, updates, expiry_updates, market_updates): FastControlBatch =
+        let (commands, checks, cancels, updates, expiry_updates, market_updates, slice_gates, resizes): FastControlBatch =
             raw.extract(py)?;
         if !commands.is_empty() {
             self.inner
@@ -819,6 +831,12 @@ impl RustBacktestEngine {
         }
         for (order_id, after) in market_updates {
             self.inner.configure_market_eligibility(order_id, after);
+        }
+        for (order_id, after) in slice_gates {
+            self.inner.configure_slice_gate(order_id, after);
+        }
+        for (order_id, size) in resizes {
+            self.inner.resize_pending(order_id, size);
         }
         Ok(())
     }
@@ -864,6 +882,18 @@ impl RustBacktestEngine {
                 .extract(py)?;
             for (order_id, after) in updates {
                 self.inner.configure_market_eligibility(order_id, after);
+            }
+        }
+        if broker.bind(py).hasattr("drain_slice_gates")? {
+            let updates: Vec<(u64, i64)> = broker.call_method0(py, "drain_slice_gates")?.extract(py)?;
+            for (order_id, after) in updates {
+                self.inner.configure_slice_gate(order_id, after);
+            }
+        }
+        if broker.bind(py).hasattr("drain_slice_resizes")? {
+            let updates: Vec<(u64, f64)> = broker.call_method0(py, "drain_slice_resizes")?.extract(py)?;
+            for (order_id, size) in updates {
+                self.inner.resize_pending(order_id, size);
             }
         }
         Ok(())
