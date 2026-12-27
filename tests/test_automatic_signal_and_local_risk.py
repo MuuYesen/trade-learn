@@ -580,3 +580,49 @@ def test_store_rejects_setrisk_with_monitor_false_or_conflicting_native_risk(tmp
     s2._engine = engine2
     with pytest.raises(ValueError, match="conflicts"):
         s2._node_builder("TradeLearn")
+
+
+def test_setrisk_rejects_incomplete_gateway_and_missing_logger_at_startup():
+    from tradelearn.backtest.event_runtime import StrategyRuntime
+    from tradelearn_runtime.broker import NautilusBroker
+    from tradelearn_runtime.risk_inputs import REQUIRED_RISK_GATEWAY_METHODS, RiskGateway
+
+    class IncompleteGateway:
+        def lookup_order(self, oid):
+            return None
+
+    broker = NautilusBroker(IncompleteGateway())
+    broker.setrisk(max_position=2)
+    broker._monitoring = True
+    owner = bt.Strategy()
+    owner.monitor_logger = object()
+    with pytest.raises(RuntimeError) as exc:
+        broker._validate_risk_startup(owner)
+    for required_method in REQUIRED_RISK_GATEWAY_METHODS:
+        assert required_method in str(exc.value)
+
+    class CompleteGateway(RiskGateway):
+        def native_now_ns(self) -> int:
+            return 1
+
+        def _risk_quote(self, symbol):
+            return None
+
+        def _risk_account(self) -> dict:
+            return {}
+
+        def _risk_exposures(self, currency) -> dict:
+            return {}
+
+        def _risk_preflight(self, request):
+            return None
+
+        def _risk_rejected(self) -> None:
+            return None
+
+    broker2 = NautilusBroker(CompleteGateway())
+    broker2.setrisk(max_position=2)
+    broker2._monitoring = True
+    runtime = StrategyRuntime(bt.Strategy, feeds={"BTC": "bar"}, broker=broker2)
+    with pytest.raises(RuntimeError, match="monitor_logger"):
+        runtime.start()

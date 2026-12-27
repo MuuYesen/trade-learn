@@ -1,9 +1,48 @@
 """Capture native facts on the execution owner and project them into the local check."""
 
+from abc import ABC, abstractmethod
 from decimal import Decimal
 
 from tradelearn.core.local_risk import Exposure, decimal_fact
 from tradelearn.backtest.order_observation import quote_mid
+
+
+REQUIRED_RISK_GATEWAY_METHODS = (
+    'native_now_ns',
+    '_risk_quote',
+    '_risk_account',
+    '_risk_exposures',
+    '_risk_preflight',
+    '_risk_rejected',
+)
+
+
+class RiskGateway(ABC):
+    """Required gateway interface for live local risk admission and strategy preflight."""
+
+    @abstractmethod
+    def native_now_ns(self) -> int:
+        """Return current monotonic/wall clock timestamp in nanoseconds."""
+
+    @abstractmethod
+    def _risk_quote(self, symbol):
+        """Return latest native BBO quote snapshot for symbol, or None."""
+
+    @abstractmethod
+    def _risk_account(self) -> dict:
+        """Return authoritative account snapshot dict."""
+
+    @abstractmethod
+    def _risk_exposures(self, currency) -> dict:
+        """Return native open exposures keyed by strategy symbol."""
+
+    @abstractmethod
+    def _risk_preflight(self, request):
+        """Evaluate strategy-specific rules, returning None or (rule, actual, limit)."""
+
+    @abstractmethod
+    def _risk_rejected(self) -> None:
+        """Handle post-rejection cleanup on the native gateway."""
 
 
 def native_risk_quote(cache, instrument_id):

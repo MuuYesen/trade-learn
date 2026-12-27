@@ -1230,12 +1230,12 @@ class RustBroker(_RiskBroker):
                     logger.log_lifecycle('risk_state', state=state, reason=reason, observed_ts_ns=now_ns)
 
     def _simulated_quote(self, data):
-        if getattr(data, '_cursor', -1) < 0:
+        if data._cursor < 0:
             return None
-        arrays = getattr(data, '_arrays', {})
+        arrays = data._arrays
         if not all(name in arrays for name in ('bid', 'ask')):
             return None
-        exact_ns = getattr(data, '_clock_timestamps', None)
+        exact_ns = data._clock_timestamps
         event_ns = (
             int(exact_ns[data._cursor]) if exact_ns is not None
             else int(data._datetime[data._cursor]) * 1_000_000_000
@@ -1312,14 +1312,13 @@ class RustBroker(_RiskBroker):
         datas = list(self._active_datas)
         if order.data not in datas:
             datas.append(order.data)
-        has_state = self._engine is None or hasattr(self._engine, 'get_cash')
         for data in datas:
             data_quote = self._simulated_quote(data)
             mark = quote_mid(data_quote)
-            if mark is None and getattr(data, '_cursor', -1) >= 0:
+            if mark is None and data._cursor >= 0:
                 mark = decimal_fact(data.close[0])
             multiplier = decimal_fact(owner._position_mult(data))
-            position = decimal_fact(self.getposition(data).size) if has_state else None
+            position = decimal_fact(self.getposition(data).size)
             if position is not None:
                 mark_by_symbol[self._rust_symbol(data)] = Exposure(
                     position, mark_in_account_currency=(
@@ -1331,7 +1330,7 @@ class RustBroker(_RiskBroker):
         risk = self._order_risk()
         result = risk.check(
             now_ns=now_ns, instrument=instrument, delta=Decimal(str(order.size)),
-            exposures=exposures, equity=decimal_fact(self.getvalue()) if has_state else None,
+            exposures=exposures, equity=decimal_fact(self.getvalue()),
             quote_age_ms=quote_age, spread_ticks=spread,
         )
         logger = self._backtest_order_log(owner)

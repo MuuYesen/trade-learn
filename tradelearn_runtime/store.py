@@ -635,6 +635,7 @@ class NautilusStore:
         self._validate(engine, run_kwargs)
         self._resolve_default_identity(engine)
         self._broker._load_risk_limits(Path.cwd())
+        self._broker._monitoring = remote is not False
         self._broker._risk_started = True
         if remote is False:
             from tradelearn.core.local_risk import RiskLimits

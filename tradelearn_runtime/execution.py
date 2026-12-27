@@ -22,6 +22,7 @@ from nautilus_trader.model import AccountId, ClientOrderId, PositionId, OrderSid
 from nautilus_trader.trading import Strategy as NautilusStrategy
 from tradelearn.backtest.models import Position, Trade
 from .broker import NautilusBroker
+from .risk_inputs import RiskGateway
 from ._data_period import feed_period_metadata as _feed_period_metadata
 from tradelearn.engine import Strategy
 from tradelearn.backtest.event_runtime import StrategyRuntime
@@ -96,7 +97,7 @@ def _unclosed_native_orders(cache,strategy_id):
 # Native redelivery happens within the reconciliation look-back (hours); a day of events is far beyond that.
 POSITION_EVENT_GUARD=50_000
 
-class _RuntimeBridge:
+class _RuntimeBridge(RiskGateway):
     def __new__(cls, config, **kwargs):
         return super().__new__(cls, config)
 
@@ -112,6 +113,7 @@ class _RuntimeBridge:
         if account_id is None and not offline_test:
             raise ValueError('explicit native account binding required')
         self._account_id = str(account_id) if account_id is not None else None
+        self._monitor_enabled = monitor is not None
         if monitor is None:
             if recorder is not None or sender_factory is not None:
                 raise ValueError('recorder and sender require explicit monitor settings')
@@ -339,6 +341,8 @@ class _RuntimeBridge:
         provided_broker=getattr(self,'_provided_broker',None)
         self.frontend_broker=provided_broker if provided_broker is not None else NautilusBroker(self)
         self.frontend_broker.bind_gateway(self)
+        self.frontend_broker._monitoring = self._monitor_enabled
+        self.frontend_broker._validate_risk_gateway()
         limits = self.frontend_broker._risk_limits
         if limits.max_daily_loss is not None or limits.max_orders_per_day is not None:
             self.frontend_broker._order_risk().bind(self.intent_journal)
@@ -462,6 +466,12 @@ class _RuntimeBridge:
         return native_risk_exposures(
             _RuntimeBridge._read_cache(self), self._account_id, self._instrument_ids, currency,
         )
+
+    def _risk_preflight(self, request):
+        return None
+
+    def _risk_rejected(self):
+        return None
 
     def native_quote(self,instrument_id):
         """Latest cached QuoteTick as bid/ask/mid (None before the first quote); read-only, owner thread."""
