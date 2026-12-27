@@ -262,3 +262,20 @@ def test_the_adapter_private_info_of_the_account_state_is_never_logged(tmp_path)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert "info" not in snap.payload["state"] and "vendor_" not in json.dumps(snap.payload)
     logger.close()
+
+
+def test_an_ibkr_shaped_state_without_base_currency_still_writes_ext_account(tmp_path):
+    """IBKR AccountState (cash account in USD, no base currency, open position, no mark): equity/margin_used/
+    available_margin come from the standard AccountBalance for every adapter; unrealized/balance stay absent."""
+    usd = Currency.from_str("USD")
+    balance = AccountBalance(Money.from_str("1006609.47 USD"), Money.from_str("1344.99 USD"),
+                             Money.from_str("1005264.48 USD"))
+    ts = 1_797_000_000_000_000_000
+    state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, None)
+    logger, recorder = _logger(tmp_path)
+    cache = NS(account=lambda _id: NS(last_event=state), positions_open=lambda **_: [_position()],
+               orders_open=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
+    assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
+    snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert snap.ext["account"] == dict(equity="1006609.47", margin_used="1344.99", available_margin="1005264.48")
+    logger.close()
