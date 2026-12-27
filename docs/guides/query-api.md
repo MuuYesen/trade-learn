@@ -25,7 +25,8 @@ files = client.files(binding_id, "20261218")
 ```
 
 - **先 `describe()` 再查询**：`describe()` 返回开放接口 `apis`、绑定列表 `bindings`（含 `binding_id`、`generation`、`visible_rows`）、可查询表/视图及列 `sources`、指标范围 `metrics`、限额 `limits` 与 `day_format`（`YYYYMMDD`）。
-- **`sql` 的写法（线上实测）**：必须写明列名，`select *` 会被拒绝（`SQL_NOT_PERMITTED`）；视图名必须带 `leafquant_batch.` 前缀，不带前缀同样被拒绝；`count(*)` 可用；参数按 `$1…$n` 顺序传入。已登记关系包括元数据表 `results` 以及 7 个有界视图（`review_fills_v`、`review_roundtrips_v`、`review_exec_fills_v`、`review_cost_hist_v`、`review_daily_v`、`review_attribution_v`、`measured_cost_params_v`），具体列集合以 `describe()["sources"]` 为准。
+- **`sql` 的写法（线上实测）**：必须写明列名，`select *` 会被拒绝（`SQL_NOT_PERMITTED`）；视图名必须带 `leafquant_batch.` 前缀，不带前缀同样被拒绝；`count(*)` 可用；参数按 `$1…$n` 顺序传入。已登记关系包括元数据表 `results` 以及 6 个有界视图（`review_fills_v`、`review_roundtrips_v`、`review_exec_fills_v`、`review_cost_hist_v`、`review_daily_v`、`review_attribution_v`），具体列集合以 `describe()["sources"]` 为准。
+- **按口径解释数字**：`describe()["sources"][i]["definitions"]` 给出每个视图、每个字段的口径（单位、符号、归日规则、缺值含义），与 Sentinel 复盘页同一来源；`undefined_columns` 列出尚无口径的字段，只描述、不推断。
 - **固定地址，不拼路径**：地址默认为 `https://sentinel.leafquant.com`，不需要也不能带路径或自行拼接 `/api/query/v1/...`。
 - **凭据安全**：密钥不要写进代码仓库，也不要交给他人或智能体；通过环境变量或本地只读文件在运行时加载。
 
@@ -42,3 +43,34 @@ files = client.files(binding_id, "20261218")
 | `metrics(endpoint, **params)` | 查询已登记指标族（受 `describe()["metrics"]` 范围与 `max_range_seconds` 限制） |
 
 请求失败抛 `QueryError`（含 `status` 与 `code`）。只能读取自己的策略，没有任何写入能力。
+
+## 受限结构化查询：`RestrictedQuery`
+
+不手写 SQL 时，用结构化参数查询已登记的有界视图。绑定、代次和日期区间由构造参数强制追加，不能在查询里改写；`binding_id`、`generation`、`tenant_id` 不可选、不可筛；只允许 `= <> < > <= >=` 条件（AND 连接）与 `count/sum/avg/min/max` 聚合；每次最多 200 行、30000 字符，超出截断并标记 `truncated`。
+
+```python
+from tradelearn.sentinel import QueryClient, RestrictedQuery
+
+client = QueryClient(credentials)
+client.connect()
+info = client.describe()
+binding = info["bindings"][0]
+query = RestrictedQuery(client, binding["binding_id"], binding["generation"], "20261201", "20261207")
+query.views()   # {视图: {"columns", "definitions", "undefined_columns"}}
+out = query.run({"view": "review_fills_v", "select": ["symbol", "sum(quantity)"],
+                 "where": [["side", "=", "buy"]], "group_by": ["symbol"], "order_by": ["sum(quantity) desc"], "limit": 20})
+out["columns"], out["rows"], out["truncated"]
+```
+
+被拒绝的参数抛 `QueryRejected`（消息可直接给用户或模型看）。服务端的 SQL 准入仍会再审一次。
+
+## 服务端会话委托连接
+
+复盘页这类服务以「当前登录客户」身份取数时，不持有程序密钥：Sentinel 为该登录会话签发一条约 60 秒的会话委托连接，服务用它构造客户端。授权版本变更或应用授权撤销后立即失效，过期需向 Sentinel 重新取得；`connect()` 对它不可用。
+
+```python
+client = QueryClient.delegated(connection_id, "http://lq-query:8010", internal=True)  # internal：运行时网络内的服务间地址
+RestrictedQuery(client, binding_id, generation, start, end).run({...})
+```
+
+`internal=True` 只给服务间地址放开明文 http；客户程序的 `QueryClient(credentials, ...)` 仍只接受 `https://sentinel.leafquant.com`（或回环地址测试）。

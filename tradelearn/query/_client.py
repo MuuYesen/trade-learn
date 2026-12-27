@@ -1,5 +1,11 @@
 """Query client: challenge, connect, describe, sql, records, files, download, metrics.
 
+The one client for ``lq-query``. Two ways to hold a connection:
+
+* a customer program signs with its own credentials: ``QueryClient(credentials)`` then ``connect()``;
+* a service acts for a logged-in session: ``QueryClient.delegated(connection_id, endpoint)`` takes the short-lived
+  ``sentinel-session`` connection Sentinel issued (no secret, nothing to sign).
+
 The client fixes its endpoint, recomputes the signed context from its own issuer and refuses to sign anything else.
 Signing is the one STS GetCallerIdentity proof already used by ``leafquant_monitor`` (no second implementation);
 the secret never leaves this process and is never part of a request.
@@ -7,19 +13,25 @@ the secret never leaves this process and is never part of a request.
 import hashlib
 import http.client
 import json
+import re
 from urllib.parse import urlsplit
 
-from leafquant_monitor._monitor_binding import _sign
 
 DEFAULT_ENDPOINT = "https://sentinel.leafquant.com"
 AUDIENCE = "leafquant-query"
 _EXTRA = {"issuer", "audience", "nonce"}
 
 
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+_CONNECTION_ID = re.compile(r"^[A-Za-z0-9._~+/=-]{1,512}$")
+
+
 class QueryError(RuntimeError):
-    def __init__(self, status, code):
+    """``detail`` is the service's parsed error body (e.g. ``expected`` for ``INVALID_DAY``), or ``{}``."""
+
+    def __init__(self, status, code, detail=None):
         super().__init__(f"query request failed: HTTP {status} {code or ''}".strip())
-        self.status, self.code = status, code
+        self.status, self.code, self.detail = status, code, detail if isinstance(detail, dict) else {}
 
 
 def _deny():
@@ -42,23 +54,40 @@ def proof_for(credentials, envelope, issuer):
     if not isinstance(headers, dict) or headers.get("x-leafquant-context") != expected_context(
             issuer, base.get("challenge_id"), envelope["nonce"]):
         raise ValueError("Query challenge context mismatch")
+    from leafquant_monitor._monitor_binding import _sign  # Only signing needs it; a delegated connection never does.
     return _sign(credentials, base, _deny)
 
 
 class QueryClient:
-    """``QueryClient({"access_key_id": ..., "secret_access_key": ...})``, then ``connect()``."""
+    """``QueryClient({"access_key_id": ..., "secret_access_key": ...})``, then ``connect()``; or ``QueryClient.delegated(...)``."""
 
-    def __init__(self, credentials, endpoint=DEFAULT_ENDPOINT, *, allow_custom_endpoint=False, timeout=10):
+    def __init__(self, credentials, endpoint=DEFAULT_ENDPOINT, *, allow_custom_endpoint=False, timeout=10,
+                 max_response_bytes=MAX_RESPONSE_BYTES, _internal=False):
         parts = urlsplit(endpoint)
         loopback = parts.hostname in ("127.0.0.1", "localhost")
         if endpoint != DEFAULT_ENDPOINT and not allow_custom_endpoint:
             raise ValueError("Custom endpoint requires allow_custom_endpoint")
-        if parts.path not in ("", "/") or parts.query or parts.username or parts.password or not parts.hostname \
-                or not (parts.scheme == "https" or (parts.scheme == "http" and loopback)):
+        if parts.path not in ("", "/") or parts.query or parts.fragment or parts.username or parts.password or not parts.hostname \
+                or not (parts.scheme == "https" or (parts.scheme == "http" and (loopback or _internal))):
             raise ValueError("HTTPS endpoint required")
         self._parts, self._credentials, self._timeout = parts, credentials, timeout
+        self._max_response = max_response_bytes
         self.issuer = f"https://{parts.netloc}/oidc" if parts.scheme == "https" else None
         self.connection_id = None
+
+    @classmethod
+    def delegated(cls, connection_id, endpoint=DEFAULT_ENDPOINT, *, internal=False, timeout=10,
+                  max_response_bytes=MAX_RESPONSE_BYTES):
+        """A client for a session-delegated connection: ``connection_id`` was issued by Sentinel for the logged-in
+        customer (short-lived, no program secret), so it cannot ``connect()`` or refresh itself; ask Sentinel again
+        when it expires. A custom ``endpoint`` is only for the service-to-service address; ``internal=True`` allows
+        plain http there (the runtime network), never for a customer program."""
+        if not isinstance(connection_id, str) or not _CONNECTION_ID.match(connection_id):
+            raise ValueError("Delegated connection id is not acceptable")
+        client = cls(None, endpoint, allow_custom_endpoint=endpoint != DEFAULT_ENDPOINT, timeout=timeout,
+                     max_response_bytes=max_response_bytes, _internal=internal)
+        client.connection_id = connection_id
+        return client
 
     def _connection(self):
         kind = http.client.HTTPSConnection if self._parts.scheme == "https" else http.client.HTTPConnection
@@ -73,15 +102,23 @@ class QueryClient:
         try:
             conn.request("POST", "/api/query/v1/" + route, body=body, headers=headers)
             response = conn.getresponse()  # http.client never follows redirects.
-            raw = response.read(8 * 1024 * 1024)
+            raw = response.read(self._max_response + 1)
         finally:
             conn.close()
-        result = json.loads(raw) if raw else None
+        if len(raw) > self._max_response:
+            raise QueryError(response.status, "RESPONSE_TOO_LARGE")
+        try:
+            result = json.loads(raw) if raw else None
+        except ValueError:
+            raise QueryError(response.status, "INVALID_RESPONSE") from None
         if response.status != 200:
-            raise QueryError(response.status, (result or {}).get("error"))
+            detail = result if isinstance(result, dict) else {}
+            raise QueryError(response.status, detail.get("error"), detail)
         return result
 
     def connect(self, issuer=None):
+        if self._credentials is None:
+            raise ValueError("A delegated connection has no credentials; it cannot connect")
         issuer = issuer or self.issuer
         envelope = self._post("challenge", {})
         issued = self._post("connect", {"proof": proof_for(self._credentials, envelope, issuer)})
@@ -115,7 +152,7 @@ class QueryClient:
         try:
             conn.request("POST", "/api/query/v1/download", body=body, headers={
                 "Content-Type": "application/json", "Content-Length": str(len(body)),
-                "LeafQuant-Connection": self.connection_id})
+                "LeafQuant-Connection": self.connection_id or ""})
             response = conn.getresponse()
             if response.status != 200:
                 raw = response.read(65536)
