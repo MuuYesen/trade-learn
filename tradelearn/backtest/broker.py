@@ -14,6 +14,7 @@ from tradelearn.backtest._broker_helpers import (
     _EMPTY_ORDER_BUFFER,
     CompactFillBatch,
     OrderPayload,
+    TwapSliceMixin,
     _CommissionInfoView,
     current_bar_vectors,
     event_bar_vectors,
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
     from tradelearn.backtest.strategy import Strategy
 
 
-class RustBroker(_RiskBroker, ExecutionBroker):
+class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
     """Proxy for the high-performance Rust backtesting engine."""
 
     _RUST_MATCH_MODES = {"exact", "smart"}
@@ -137,6 +138,7 @@ class RustBroker(_RiskBroker, ExecutionBroker):
         self._bound_orders: set[int] = set()
         self._control_updates: dict[int, Order] = {}
         self._market_eligibility_updates = {}
+        self._init_twap_state()
         self._market_close_updates = {}
         self._submission_checks = {}
         self._target_expiry_updates = set()
@@ -1249,14 +1251,17 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             self._submission_checks[rust_ref]=reference
 
         self._control_updates[id(order)] = order
+        held_slice = getattr(order, "_twap_seq", 0) > 0
+        if hasattr(order, "_twap_parent"):
+            self._bind_slice(order, rust_ref)
         if getattr(order, '_bt_dates', False) and self._order_deadlines.get(id(order)) is not None:
             self._target_expiry_updates.add(rust_ref)
-        if (order.exectype in (Order.Market, Order.Close) and getattr(order, '_bt_dates', False)
+        if (not held_slice and order.exectype in (Order.Market, Order.Close) and getattr(order, '_bt_dates', False)
                 and order.created.dt is not None):
             from .clock import bt_date_upper_tick,bt_date_rank
             self._market_eligibility_updates[rust_ref] = (bt_date_rank(order.created.dt) if getattr(order.data,'_native_delivery_views',False)
                                                         else bt_date_upper_tick(order.created.dt, self._clock_unit))
-        if (order.exectype==Order.Market and self._trade_on_close
+        if (not held_slice and order.exectype==Order.Market and self._trade_on_close
                 and getattr(order,'_bt_dates',False)):
             order._bt_coc=True
             self._market_close_updates[rust_ref]=float(order.created.pclose)
@@ -1269,10 +1274,6 @@ class RustBroker(_RiskBroker, ExecutionBroker):
     def bind_rust_order_refs(self, bindings: list[tuple[int, int]]) -> None:
         for public_ref, native_ref in bindings:
             self.bind_rust_order_ref(public_ref, native_ref)
-
-    def _public_order_ref(self, native_ref):
-        order = self._orders_by_native_ref.get(int(native_ref))
-        return order.ref if order is not None else int(native_ref)
 
     @observer_mutation_guard
     def submit_drained_order(
@@ -1418,8 +1419,12 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             self._execution_default, kwargs,
             standalone_market=(exectype or Order.Market) == Order.Market and kwargs.get("parent") is None
             and kwargs.get("oco") is None and bool(kwargs.get("transmit", True)))
+        twap_plan = twap_note = None
         if execution is not None:
-            raise NotImplementedError("TWAP slicing is not available in this backtest broker yet")
+            if self._engine is None:
+                raise RuntimeError("TWAP slicing requires the Rust engine")
+            twap_plan, twap_note = self._twap_plan_for(
+                data, float(size if size is not None else 1.0), execution)
         if 'post_only' in kwargs:
             if type(kwargs['post_only']) is not bool:
                 raise TypeError('post_only must be boolean')
@@ -1451,6 +1456,10 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             order.info["client_oid"] = kwargs["client_oid"]
         order._initialize_clock(owner, self._submission_datetime(owner, order.data))
         order._tl_submission = current_submission(owner)
+        if twap_plan is not None:
+            order._twap_plan = twap_plan
+        if twap_note is not None:
+            order.info['execution_note'] = twap_note
         group = id(order.parent) if order.parent is not None else id(order)
         if not order.transmit:
             self._held_orders.setdefault(group, []).append((owner, order))
@@ -1787,6 +1796,10 @@ class RustBroker(_RiskBroker, ExecutionBroker):
         actual_size: float,
         price: float | None,
     ) -> None:
+        if self._is_twap_parent(order):
+            self._route_twap_slices(order, is_buy)
+            order.status = Order.Accepted
+            return
         if self._engine is not None:
             side_str = "buy" if is_buy else "sell"
             payload = self._rust_order_payload(order, side_str, actual_size, price)
@@ -1812,6 +1825,8 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             return
         if id(order) in self._bound_orders:
             self._cancel_buffer.append(order.ref)
+        if self._is_twap_parent(order):
+            self._cancel_twap_slices(order)
         for child, *_ in self._deferred_child_orders.pop(id(order), ()):
             self.cancel(child)
 
@@ -1914,6 +1929,8 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             or self._cancel_buffer
             or self._target_expiry_updates
             or self._market_eligibility_updates
+            or self._slice_gate_updates
+            or self._slice_resize_updates
         ):
             return None
         cash = self.drain_cash_controls()
@@ -1921,7 +1938,8 @@ class RustBroker(_RiskBroker, ExecutionBroker):
         cancels, updates = self.drain_order_controls()
         expiry = self.drain_target_expiry_clocks()
         market = self.drain_market_eligibility()
-        return (cash, checks, cancels, updates, expiry, market)
+        return (cash, checks, cancels, updates, expiry, market,
+                self.drain_slice_gates(), self.drain_slice_resizes())
 
     def _flush_order_controls(self) -> None:
         if self._engine is None:
@@ -1948,6 +1966,10 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             raise RuntimeError('BT market eligibility requires the matching candidate TL native kernel')
         for update in market_updates:
             configure_market(*update)
+        for update in self.drain_slice_gates():
+            self._engine.configure_slice_gate(*update)
+        for update in self.drain_slice_resizes():
+            self._engine.resize_pending(*update)
         close_updates,self._market_close_updates=self._market_close_updates,{}
         configure_close=getattr(self._engine,'configure_market_close_reference',None)
         if close_updates and configure_close is None:
@@ -1958,10 +1980,8 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             for ref in cancels:
                 cancel(ref)
 
-    def receive_order_events(self, events: list[tuple[int, str]]) -> None:
-        self._native_order_events.extend((self._public_order_ref(ref), status) for ref, status in events)
-
     def _process_order_events(self, strategy: Strategy) -> None:
+        self._process_slice_events(strategy)
         events, self._native_order_events = self._native_order_events, []
         for ref, status in events:
             order = self._orders_by_ref.get(ref)
@@ -2171,7 +2191,10 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             prior_size = previous.size if order.status == Order.Partial else 0.0
             total_size = prior_size + signed_size
             leftover = 0.0
-            if self._filler_perc is not None and not getattr(order, "_liquidation", False):
+            twap_parent = self._is_twap_parent(order)
+            if twap_parent:
+                self._twap_on_fill(order, self._mapped_slice, signed_size)
+            if (self._filler_perc is not None or twap_parent) and not getattr(order, "_liquidation", False):
                 leftover = float(order.size) - total_size
                 if abs(leftover) <= 1e-9 * max(1.0, abs(float(order.size))):
                     leftover = 0.0
@@ -2233,6 +2256,8 @@ class RustBroker(_RiskBroker, ExecutionBroker):
             if not leftover:
                 self._activate_child_orders(strategy, order)
             self._cancel_oco_siblings(strategy, order)
+            if leftover and twap_parent:
+                self._settle_parent_without_slices(order, strategy)
         return filled_order_refs
 
     def _project_fill_trade(self, owner, order, old_size, old_price,

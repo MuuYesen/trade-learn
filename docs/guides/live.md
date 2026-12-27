@@ -308,4 +308,6 @@ cerebro.broker.setexecution(None)                                          # 清
 
 实盘由 `NautilusStore` 在启动 Node 时向官方节点注册 Python 版 `TWAP` 算法（`tradelearn_runtime.exec_algorithms`）。拆单计划只有一份实现（`tradelearn.core.execution_algo.plan_twap`），回测和实盘共用。下单时若算法尚未进入运行状态，TradeLearn 在送出前报错，因为 Nautilus 对尚未运行的算法会静默丢弃指令。同一个父单只在 `TradeLearn` 日志里记一次策略信号与风控检查，每个子单发送前写一条 `order_intent`，其 `details` 带父单 ID、序号和计划偏移，并继承父单的 `trace_id`。`setrisk` 的仓位、敞口和每日笔数按父单检查一次；`max_order_rate`、`max_notional_per_order` 由 Nautilus 对每个实际发出的子单检查。
 
-回测状态：当前回测 broker 对 TWAP 明确报 `NotImplementedError`，拆单撮合随回测成本批次落地后开放。
+回测：同一份计划（`plan_twap`）在 `RustBroker` 里变成一组内部 Market 切片，策略只看到一个父单。首片按普通 Market 规则在下一根 bar 成交；之后每片的到点时刻是父单创建时刻加 `序号 × interval_secs`，**到点那根 bar 不可成交，严格晚于到点的下一根 bar 才可成交**（`trade_on_close` 下改为到点当根或其后第一根 bar 的收盘）。到点值按数据所处的时钟域换算：BT 日期用同一个 `bt_date_upper_tick` 换算（回放/重采样的投递视图用 IEEE 序数），无 BT 日期的订单直接用数据时钟单位（秒或纳秒）。切片成交累加到父单：父单在累计成交达到目标量前保持 `Partial`，全部成交后只有一次 `Completed`。撤销父单会撤掉尚未成交的切片，已成交部分保留。某个中间切片被终止（如保证金拒绝）时，若最后一片尚未被释放，未成交量并入最后一片（与原生一致）；最后一片已释放则不回补，父单以该终止原因结束并保留已成交部分。
+
+回测拆单需要数据帧 `attrs["instrument_metadata"]` 里的 `size_precision` 和 `size_increment`（可选 `min_quantity`），缺少时直接报错，不猜默认值。`horizon_secs` 短于数据的 K 线周期时退化为整单成交，父单 `order.info["execution_note"]` 写明「时长短于 K 线周期，未体现拆单」。

@@ -258,8 +258,9 @@ def test_backtest_broker_never_silently_ignores_twap():
 
     broker = RustBroker()
     broker.setexecution("twap", horizon_secs=60, interval_secs=20)
-    with pytest.raises(NotImplementedError, match="TWAP slicing"):
+    # Slicing needs the Rust engine: without one the order is refused, never executed whole.
+    with pytest.raises(RuntimeError, match="requires the Rust engine"):
         broker._submit(None, None, 1, 1.0, execution="twap", horizon_secs=60, interval_secs=20)
-    with pytest.raises(NotImplementedError, match="TWAP slicing"):
+    with pytest.raises(RuntimeError, match="requires the Rust engine"):
         broker._submit(None, None, 1, 1.0)  # broker default applies to standalone Market order
     assert "execution" in RustBroker._order_control_keys
