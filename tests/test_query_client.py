@@ -1,8 +1,19 @@
 import json
+
 import pytest
 
-from tradelearn.query import _client as client
+from tradelearn import sentinel as sentinel_client
 from tradelearn.query import QueryClient
+from tradelearn.query import _client as client
+from tradelearn.sentinel import (
+    DEFAULT_ENDPOINT as SENTINEL_DEFAULT_ENDPOINT,
+)
+from tradelearn.sentinel import (
+    QueryClient as SentinelQueryClient,
+)
+from tradelearn.sentinel import (
+    QueryError as SentinelQueryError,
+)
 
 ISSUER = "https://sentinel.leafquant.com/oidc"
 
@@ -45,6 +56,15 @@ def test_endpoint_is_fixed_https():
     client.QueryClient(CREDENTIALS, "http://127.0.0.1:1", allow_custom_endpoint=True)
 
 
+def test_sentinel_namespace_reexports_single_implementation():
+    import tradelearn
+
+    assert tradelearn.sentinel is sentinel_client
+    assert SentinelQueryClient is QueryClient
+    assert SentinelQueryError is client.QueryError
+    assert SENTINEL_DEFAULT_ENDPOINT == client.DEFAULT_ENDPOINT
+
+
 def test_connect_download_and_routes_against_a_loopback_server():
     import http.server
     import threading
@@ -81,7 +101,11 @@ def test_connect_download_and_routes_against_a_loopback_server():
     server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        c = QueryClient(CREDENTIALS, f"http://127.0.0.1:{server.server_port}", allow_custom_endpoint=True)
+        c = SentinelQueryClient(
+            CREDENTIALS,
+            f"http://127.0.0.1:{server.server_port}",
+            allow_custom_endpoint=True,
+        )
         issuer = f"https://127.0.0.1:{server.server_port}/oidc"
         assert c.connect(issuer) == {"connection_id": "c1", "expires_at": 1}
         assert c.describe() == {"ok": "describe"} and c.sql("select 1", [2]) == {"ok": "sql"}
