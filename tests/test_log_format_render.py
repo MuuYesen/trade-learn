@@ -576,6 +576,7 @@ def test_broker_reason_codes_and_unknown_details():
     for raw, expected in (
         ("MT5 10004", "重新报价（10004）"),
         ("MT5 10030", "无效的订单成交方式（10030）"),
+        ("MT5 10034", "该品种订单和持仓的总交易量已达上限（10034）"),
         ("MT5 10046", "禁止对冲持仓（10046）"),
         ("TRADING_BAD_VOLUME: below lot minimum", "无效的交易量（below lot minimum）"),
         ("NOT_ENOUGH_MONEY", "资金不足"),
