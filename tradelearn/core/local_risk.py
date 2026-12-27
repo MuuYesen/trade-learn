@@ -1,6 +1,7 @@
 """Account-scoped order limits shared by the simulated and native brokers."""
 
 import re
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, fields, replace
 from decimal import Decimal, InvalidOperation
 
@@ -61,11 +62,15 @@ class RiskLimits:
 _UNSET = object()
 
 
-class _RiskBroker:
+class _RiskBroker(ABC):
     """Expose one configuration entry point on each built-in account broker."""
 
     _risk_limits = RiskLimits()
     _risk_started = False
+
+    @abstractmethod
+    def _validate_risk_startup(self, owner):
+        """Validate the configured risk limits and required capabilities before strategy startup."""
 
     def setrisk(
         self, *, max_position=_UNSET, max_weight=_UNSET, max_gross_exposure=_UNSET,

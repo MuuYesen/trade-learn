@@ -1168,9 +1168,8 @@ class StrategyRuntime:
         self._owner()
         if self._stopped or self._failed:
             raise RuntimeError("runtime cannot restart")
-        validate_broker = getattr(self.broker, "_validate_risk_startup", None)
-        if callable(validate_broker):
-            validate_broker(self.strategy)
+        if self.broker is not None:  # Observation-only runtimes can run without a broker.
+            self.broker._validate_risk_startup(self.strategy)
         if not self._started:
             self.initialize()
             self._started = True

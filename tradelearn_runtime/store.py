@@ -420,10 +420,12 @@ class NautilusStore:
             name, self.config, data_factories=self.data_factories, exec_factories=self.exec_factories,
         )
         limits = self._broker._risk_limits
-        instruments = (
-            {data.bar_type.instrument_id for data in self._engine.datas}
-            if self._engine is not None else set(self._instruments.values())
-        )
+        if self._engine is None:
+            if limits.max_notional_per_order is not None:
+                raise ValueError('setrisk max_notional_per_order requires bound strategy data')
+            instruments = set()
+        else:
+            instruments = {data.bar_type.instrument_id for data in self._engine.datas}
         updates = limits.native_options(instruments)
         if not updates:
             return builder

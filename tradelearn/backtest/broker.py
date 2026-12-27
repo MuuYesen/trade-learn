@@ -27,7 +27,7 @@ from tradelearn.backtest.strategy import Strategy as CoreStrategy
 from tradelearn.core.broker_events import BrokerEventPump
 from tradelearn.core.costs import FixedSlippage, PercentSlippage
 from tradelearn.core.local_risk import (
-    Exposure, _RiskBroker, decimal_fact, order_exposures, quote_metrics, record_risk,
+    Exposure, RiskLimits, _RiskBroker, decimal_fact, order_exposures, quote_metrics, record_risk,
 )
 from tradelearn.backtest.order_observation import current_submission, quote_mid, signal_fields
 from tradelearn.core.strategy_events import (
@@ -1202,6 +1202,10 @@ class RustBroker(_RiskBroker):
         self._orders.append(order)
         self._orders_by_ref[order.ref] = order
         self._active_orders[order.ref] = order
+
+    def _validate_risk_startup(self, owner):
+        if self._signal_log_disabled and self._risk_limits != RiskLimits():
+            raise ValueError('setrisk requires the local order log')
 
     def _backtest_order_log(self, owner, data=None):
         logger = getattr(owner, 'monitor_logger', None)

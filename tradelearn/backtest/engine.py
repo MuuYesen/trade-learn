@@ -226,11 +226,6 @@ def run_backtest(cerebro: Any) -> list[Any]:
         broker._risk_submit_times.clear()
         broker._order_risk_state = None
         broker._signal_log_disabled = getattr(cerebro, '_signal_log_disabled', False)
-        if broker._signal_log_disabled:
-            from tradelearn.core.local_risk import RiskLimits
-
-            if broker._risk_limits != RiskLimits():
-                raise ValueError('setrisk requires the local order log')
     cerebro.runtime_config = runtime_config
     strategy_cls, args, kwargs = cerebro.strats[0]
     bind_strategy_context = getattr(cerebro, "_bind_strategy_context", None)
