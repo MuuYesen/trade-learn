@@ -247,6 +247,7 @@ def run_backtest(cerebro: Any) -> list[Any]:
     finally:
         if isinstance(broker, RustBroker):
             broker._risk_started = False
+            broker.owner = None
             logger = broker._backtest_signal_log
             broker._backtest_signal_log = None
             if logger is not None:
@@ -264,6 +265,8 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
     if cerebro.datas:
         strategy.data = cerebro.datas[0]
     strategy.broker = cerebro.broker
+    if callable(getattr(cerebro.broker, "bind", None)):
+        cerebro.broker.bind(strategy)
 
     # ... (Rust Engine Initialization omitted for brevity but preserved in real file) ...
     # ---------------------------------------------------------
@@ -433,7 +436,7 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
     end_terminal_order_suppression = (
         getattr(broker, "end_terminal_order_suppression", None) if broker else None
     )
-    has_daily_loss = isinstance(broker, RustBroker) and broker._risk_limits.max_daily_loss is not None
+    has_daily_loss = isinstance(broker, RustBroker) and broker._risk_limits.observes_equity
 
     def observe_risk_day(i):
         if has_daily_loss:

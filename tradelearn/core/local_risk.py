@@ -3,7 +3,7 @@
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, fields, replace
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,7 @@ class RiskLimits:
     max_spread_ticks: Decimal | None = None
     max_order_rate: str | None = None
     max_notional_per_order: Decimal | None = None
+    max_drawdown: Decimal | None = None
 
     def __post_init__(self):
         for field in fields(self):
@@ -45,7 +46,14 @@ class RiskLimits:
                     raise ValueError(f'{name} must be a finite non-negative number')
                 if name == 'max_notional_per_order' and not amount:
                     raise ValueError('max_notional_per_order must be positive')
+                if name == 'max_drawdown' and not 0 < amount < 1:
+                    raise ValueError('max_drawdown must be a fraction between 0 and 1')
                 object.__setattr__(self, name, amount)
+
+    @property
+    def observes_equity(self):
+        """Return True when a rule needs the equity clock and external cash flows."""
+        return self.max_daily_loss is not None or self.max_drawdown is not None
 
     def native_options(self, instruments):
         """Map rate and per-order notional limits to Nautilus RiskEngine fields."""
@@ -76,6 +84,7 @@ class _RiskBroker(ABC):
         self, *, max_position=_UNSET, max_weight=_UNSET, max_gross_exposure=_UNSET,
         max_daily_loss=_UNSET, max_orders_per_day=_UNSET, quote_max_age_ms=_UNSET,
         max_spread_ticks=_UNSET, max_order_rate=_UNSET, max_notional_per_order=_UNSET,
+        max_drawdown=_UNSET,
     ):
         """Override the project defaults for this broker before the run starts.
 
@@ -176,7 +185,11 @@ class OrderRisk:
         self.orders = 0
         self.reducing = False
         self.cash_flow = Decimal(0)
+        self.last_drawdown = None
+        self.peak = None
+        self.dd_engaged = False
         self.state_store = None
+        self._persisted_ns = None
 
     def bind(self, state_store):
         """Restore persisted Tokyo-day risk state from state_store."""
@@ -185,22 +198,36 @@ class OrderRisk:
             return
         saved = state_store.read_risk_state()
         if saved is not None:
-            self.day, baseline, self.orders, self.reducing, cash_flow = saved
+            self.day, baseline, self.orders, self.reducing, cash_flow, peak, self.dd_engaged = saved
             self.baseline = decimal_fact(baseline)
             self.cash_flow = Decimal(cash_flow)
+            self.peak = decimal_fact(peak)
 
     def _persist(self):
         """Persist current Tokyo-day risk counters if a state_store is bound."""
         if self.state_store is not None:
             self.state_store.write_risk_state(
                 (self.day, str(self.baseline) if self.baseline is not None else None,
-                 self.orders, self.reducing, str(self.cash_flow)),
+                 self.orders, self.reducing, str(self.cash_flow),
+                 str(self.peak) if self.peak is not None else None, self.dd_engaged),
             )
 
     def add_cash_flow(self, amount):
-        """Adjust external cash flows (deposits/withdrawals) for daily loss."""
+        """Adjust external cash flows (deposits/withdrawals) for daily loss and drawdown peak."""
         self.cash_flow += amount
+        if self.peak is not None:
+            self.peak = max(Decimal(0), self.peak + amount)
         self._persist()
+
+    def reset_drawdown(self, equity):
+        """Release the drawdown breaker and restart the peak from the current equity."""
+        if self.limits.max_drawdown is None:
+            raise ValueError('max_drawdown is not configured')
+        if equity is None:
+            raise ValueError('reset_drawdown requires a current equity observation')
+        self.peak, self.dd_engaged = equity, False
+        self._persist()
+        return ('released', '人工重置')
 
     def reserve_order(self):
         """Increment admitted daily order count after local checks pass."""
@@ -208,15 +235,16 @@ class OrderRisk:
         self._persist()
 
     def observe(self, *, now_ns, equity):
-        """Update Tokyo-day baseline, loss, and reducing-mode transition."""
+        """Update Tokyo-day baseline, loss, peak, drawdown, and reducing-mode transitions."""
         # Fixed JST day boundary. Japan does not observe daylight saving time.
         day = (now_ns // 1_000_000_000 + 9 * 3600) // 86400
-        prior = self.day, self.baseline, self.reducing
+        prior = self.day, self.baseline, self.reducing, self.dd_engaged
         transition = None
         if self.day is not None and day < self.day:
             raise ValueError('risk clock moved to an earlier Tokyo day')
         if day != self.day:
-            transition = ('released', '正常') if self.reducing else None
+            if self.reducing and not self.dd_engaged:
+                transition = ('released', '正常')
             self.day, self.baseline, self.orders, self.reducing = day, equity, 0, False
             self.cash_flow = Decimal(0)
         if self.baseline is None and equity is not None:
@@ -227,10 +255,31 @@ class OrderRisk:
         limit = self.limits.max_daily_loss
         if limit is not None and loss is not None and loss >= limit and not self.reducing:
             self.reducing = True
-            transition = ('engaged', '只减仓')
-        if prior != (self.day, self.baseline, self.reducing):
+            if not self.dd_engaged:
+                transition = ('engaged', '只减仓')
+        peak_moved = False
+        self.last_drawdown = None
+        if equity is not None and self.limits.max_drawdown is not None:
+            if self.peak is None or equity > self.peak:
+                self.peak, peak_moved = equity, True
+            if self.peak > 0:
+                self.last_drawdown = max(Decimal(0), (self.peak - equity) / self.peak)
+            if (self.last_drawdown is not None and self.last_drawdown >= self.limits.max_drawdown
+                    and not self.dd_engaged):
+                self.dd_engaged = True
+                transition = ('engaged', '总回撤熔断')
+        changed = prior != (self.day, self.baseline, self.reducing, self.dd_engaged)
+        # New peaks are frequent; persist at most once a second. A crash loses at most 1s.
+        if changed or (peak_moved and (
+                self._persisted_ns is None or now_ns - self._persisted_ns >= 1_000_000_000)):
             self._persist()
+            self._persisted_ns = now_ns
         return loss, transition
+
+    def _reported_drawdown(self):
+        """Return the last drawdown truncated to six decimals for logs, or None when unobserved."""
+        return None if self.last_drawdown is None else self.last_drawdown.quantize(
+            Decimal('0.000001'), rounding=ROUND_DOWN)
 
     def check(self, *, now_ns, instrument, delta, exposures, equity, quote_age_ms, spread_ticks,
               strategy_check=None):
@@ -263,6 +312,7 @@ class OrderRisk:
             ('权重', weight, limits.max_weight),
             ('敞口', gross, limits.max_gross_exposure),
             ('日内亏损', loss, limits.max_daily_loss),
+            ('总回撤', self._reported_drawdown(), limits.max_drawdown),
             ('今日笔数', self.orders + 1, limits.max_orders_per_day),
             ('报价毫秒', quote_age_ms, limits.quote_max_age_ms),
             ('点差跳', spread_ticks, limits.max_spread_ticks),
@@ -276,6 +326,8 @@ class OrderRisk:
                 break
             if name == '日内亏损':
                 violates = (self.reducing or loss is None) and not reduction
+            elif name == '总回撤':
+                violates = (self.dd_engaged or actual is None) and not reduction
             elif name in {'持仓', '权重', '敞口'}:
                 violates = not reduction and (actual is None or actual > limit)
             else:
