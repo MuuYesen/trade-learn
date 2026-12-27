@@ -81,6 +81,17 @@ DEFAULT_KINDS = frozenset({
     "rebalance_batch",
 })
 
+ATTENTION_KINDS = frozenset({
+    "order_rejected",
+    "order_denied",
+    "order_modify_rejected",
+    "order_cancel_rejected",
+    "order_canceled",
+    "order_expired",
+    "exception",
+    "lifecycle",
+})
+
 # Single translation table for all protocol/adapter enums, purposes, statuses, and phases.
 ENUMS = {
     "BUY": "买入",

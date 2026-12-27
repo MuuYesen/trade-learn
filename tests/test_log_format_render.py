@@ -159,6 +159,12 @@ def test_translations_and_fill_timing_formatting():
 
 
 def test_default_filter_rules():
+    from leafquant_monitor.log import ATTENTION_KINDS
+    assert ATTENTION_KINDS == frozenset({
+        "order_rejected", "order_denied", "order_modify_rejected", "order_cancel_rejected",
+        "order_canceled", "order_expired", "exception", "lifecycle",
+    })
+    assert render_mod.ATTENTION_KINDS is ATTENTION_KINDS and ATTENTION_KINDS <= DEFAULT_KINDS
     for kind in ("run_start", "order_intent", "market_quote", "order_filled", "fill_detail", "order_rejected",
                  "order_denied", "order_canceled", "order_expired", "exception", "lifecycle",
                  "signal", "risk_check", "session_close", "rebalance_batch"):
