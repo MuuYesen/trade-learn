@@ -1214,13 +1214,13 @@ class RustBroker(_RiskBroker):
         if logger is None and self._backtest_signal_log is None:
             from pathlib import Path
             from uuid import uuid4
+            from leafquant_monitor.filesystem import create_private_directory
             from leafquant_monitor.logger import MonitorSettings, TradeLogger
 
             state_dir = Path('.tradelearn/logs/backtest') / uuid4().hex
-            # Create the run directory owner-only first: on Windows the recorder requires its nearest existing
-            # directory to be private, and the surrounding project directory usually is not.
-            state_dir.parent.mkdir(parents=True, exist_ok=True)
-            state_dir.mkdir(mode=0o700)
+            # The recorder requires its nearest existing directory to be private on Windows, and the
+            # surrounding project directory usually is not: create the run directory owner-only first.
+            create_private_directory(state_dir)
             settings = MonitorSettings(
                 source='tradelearn-backtest', strategy_id=type(owner).__name__,
                 account_id='simulation', state_dir=str(state_dir),
