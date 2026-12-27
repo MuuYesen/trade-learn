@@ -2,14 +2,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 import sys
 import time
 
-from .decode import InvalidRecord, RetiredKind, decode_line
-from .render import render_record, should_show
-from .timing import TimingIndex
+from .render import format_date_banner, render_lines
 
 DEFAULT_ROOT = Path('.tradelearn/nautilus')
 
@@ -39,42 +36,18 @@ def show(lines, *, account=False, market=False, show_all=False, raw=False, run=N
     """Print the records of ``lines``; returns the number printed. Legacy lines are shown as such, invalid lines
     are named, never skipped silently."""
     out = out or sys.stdout
-    lines = list(lines)
-    run_starts = {}
-    for line in lines:  # a run's identity is in its run_start, wherever it sits in the files
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and obj.get('kind') == 'run_start':
-            run_starts[obj.get('run')] = obj.get('p')
-    index, decoded = TimingIndex(), []
-    for line in lines:
-        try:
-            obj = json.loads(line) if line.startswith('{') else None
-            record = decode_line(line, run_starts.get(obj.get('run')) if obj else None)
-        except RetiredKind:
-            continue  # a retired kind: old files still hold it, nothing to show
-        except (InvalidRecord, ValueError) as exc:
-            decoded.append((line, 'invalid', exc))
-            continue
-        index.feed(record)
-        decoded.append((line, 'ok', record))
-    printed = 0
-    for line, state, record in decoded:
-        if state == 'invalid':
-            print(f'[不合规] {record}', file=out)
-            printed += 1
-            continue
-        if run is not None and record.run != run:
-            continue
-        if not (show_all or should_show(record, account=account, market=market)):
-            continue
-        if raw:
-            print(line, file=out)
+    rows = render_lines(lines, account=account, market=market, show_all=show_all, run=run, include_hidden=False)
+    printed, last_date = 0, None
+    for row in rows:
+        if row.invalid:
+            print(row.text, file=out)
+        elif raw:
+            print(row.raw, file=out)
         else:
-            timing = index.for_fill(record) if record.kind == 'order_filled' else None
-            print(render_record(record, timing=timing).text + '\n', file=out)
+            if row.date != last_date:
+                print(format_date_banner(row.date, row.strategy_id, row.account_id), file=out)
+                last_date = row.date
+            print(row.text, file=out)
         printed += 1
     return printed
 

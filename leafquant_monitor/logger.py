@@ -20,6 +20,7 @@ from ._diagnostics import LogDiagnostics
 
 from .snapshots import public_fields, public_value
 from .log.emit import bar_payload, order_event_payload, order_intent_payload, without_nulls
+from .log.render import ConsoleLogEmitter
 from .log.writer import LogWriter
 
 
@@ -136,7 +137,7 @@ BUDGET_CHECK_EVERY = 256
 
 
 class TradeLogger:
-    def __init__(self, settings, *, recorder=None, sender_factory=None):
+    def __init__(self, settings, *, recorder=None, sender_factory=None, console=True):
         if sender_factory is not None and (not callable(sender_factory) or settings.sender_config is None):
             raise ValueError('trusted sender factory requires explicit sender configuration')
         if settings.sender_config is not None and sender_factory is None:
@@ -176,7 +177,9 @@ class TradeLogger:
         self._budget_warned = False
         self._pending_tl_entry = None  # TradeLearn decision entry of the order being submitted (set by TL observer)
         self._instruments = {}
-        self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted)
+        self._console = None if console is False else ConsoleLogEmitter(stream=None if console is True else console)
+        self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted,
+                                on_record=None if self._console is None else self._emit_console)
         self._restore_fill_revisions()
         self.sender = None
         if settings.sender_config is not None:
@@ -299,6 +302,22 @@ class TradeLogger:
                     trade_learn=tradelearn.__version__, nautilus=nautilus, clock_domain=CLOCK_DOMAIN,
                     framework_strategy_id=settings.framework_strategy_id,
                     framework_account_id=settings.framework_account_id, volume_available=True)
+
+    def _emit_console(self, record):
+        if self._console is None:
+            return
+        try:
+            self._console.emit(record)
+        except Exception:
+            self._diagnostics.report('console_write_failed')
+
+    def _flush_console(self):
+        if self._console is None:
+            return
+        try:
+            self._console.flush()
+        except Exception:
+            self._diagnostics.report('console_write_failed')
 
     def _append_counted(self, line):
         """Every accepted line (run_start rewrites included) advances the acceptance ordinal the history spill
@@ -796,6 +815,7 @@ class TradeLogger:
         return durable
 
     def flush(self):
+        self._flush_console()
         result = json.loads(self.recorder.flush())
         if result.get('error'):
             self._error = result['error']
@@ -807,6 +827,7 @@ class TradeLogger:
         return result
 
     def close(self):
+        self._flush_console()
         # Seal local raw data. Network sending stops asynchronously; no network
         # wait is added to the framework lifecycle callback.
         for name in ('_order_references', '_fill_events'):

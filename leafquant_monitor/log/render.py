@@ -1,49 +1,252 @@
 """The only renderer of the trading log format (console, ``tradelearn logs``, Ledger log page share it).
 
-Presentation only: it never computes timing or economic values from raw clocks. Delay values come from the Monitor's
-``log.timing`` (``timing``), words match the notifications (决策延迟 / 应答延迟 / 成交延迟); without ``timing`` (a local
-view) the delay rows are not shown at all, with ``timing`` a missing value shows ``NA``. Times are Tokyo time.
+Presentation only: it never computes timing or economic values from raw clocks. Delay values come from
+``leafquant_monitor.log.timing.TimingIndex`` (``timing``); without ``timing`` no delay is shown, with ``timing``
+missing values show ``NA`` with the reason from ``timing``. Times are Tokyo time.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
+import json
+import sys
+import unicodedata
 
-from .decode import Record
+from .decode import InvalidRecord, Record, RetiredKind, decode_line, run_start_of
+from .execution import format_slippage_bps
+from .timing import TimingIndex
 
 JST = timezone(timedelta(hours=9), "JST")
 
-STAGES = {
-    "signal": "SIGNAL_START", "risk_check": "RISK_CHECK", "order_submitted": "ORDER_SEND",
-    "order_accepted": "EXCHANGE_ACK", "order_filled": "ORDER_FILL", "order_canceled": "ORDER_CANCEL",
-    "order_rejected": "EXCEPTION", "order_denied": "EXCEPTION", "exception": "EXCEPTION",
-}
+# Unified Chinese event / navigation stage names (one table shared by console, CLI, and Ledger).
 NAMES = {
-    "run_start": "运行开始", "bar": "K线", "order_intent": "下单意图", "order_initialized": "订单创建",
-    "order_denied": "订单拒绝(本地)", "order_submitted": "订单提交", "order_accepted": "交易所确认",
-    "order_rejected": "订单被拒", "order_canceled": "订单撤销", "order_expired": "订单过期",
-    "order_updated": "订单修改", "order_filled": "订单成交", "order_notify": "订单通知",
-    "account_snapshot": "账户快照", "session_close": "收盘记录", "heartbeat": "心跳", "market_health": "行情健康",
-    "risk_check": "风控检查", "signal": "信号", "calculation": "计算", "exception": "异常", "lifecycle": "运行状态", "rebalance_batch": "调仓批次",
-    "ext": "扩展信息", "fill_detail": "成交明细", "market_quote": "提交时报价",
+    "run_start": "运行开始",
+    "order_intent": "下单意图",
+    "market_quote": "提交时报价",
+    "order_initialized": "订单创建",
+    "order_submitted": "订单提交",
+    "order_accepted": "交易所确认",
+    "order_notify": "订单通知",
+    "order_filled": "订单成交",
+    "fill_detail": "成交明细",
+    "order_fill_voided": "成交作废",
+    "order_rejected": "订单被拒",
+    "order_denied": "订单拒绝(本地)",
+    "order_canceled": "订单撤销",
+    "order_expired": "订单过期",
+    "order_updated": "订单修改",
+    "order_pending_update": "改单中",
+    "order_pending_cancel": "撤单中",
+    "order_modify_rejected": "改单被拒",
+    "order_cancel_rejected": "撤单被拒",
+    "order_triggered": "订单触发",
+    "order_emulated": "模拟单",
+    "order_released": "订单释放",
+    "account_snapshot": "账户快照",
+    "session_close": "收盘记录",
+    "bar": "K线",
+    "heartbeat": "心跳",
+    "market_health": "行情健康",
+    "risk_check": "风控检查",
+    "signal": "信号",
+    "calculation": "计算",
+    "exception": "异常",
+    "lifecycle": "运行状态",
+    "rebalance_batch": "调仓批次",
+    "instrument_status": "品种状态",
+    "ext": "扩展信息",
 }
-ENUMS = {"BUY": "买入", "SELL": "卖出", "MARKET": "市价", "LIMIT": "限价", "STOP_MARKET": "止损市价",
-         "STOP_LIMIT": "止损限价", "TAKER": "吃单", "MAKER": "挂单", "LONG": "多", "SHORT": "空", "FLAT": "空仓"}
-TRADE_KINDS = {"order_intent", "order_initialized", "order_submitted", "order_accepted", "order_filled",
-               "order_canceled", "order_expired", "order_updated", "order_rejected", "order_denied", "signal",
-               "risk_check", "session_close", "lifecycle", "run_start", "rebalance_batch"}
-ERROR_KINDS = {"exception", "order_rejected", "order_denied"}
-# Reason classes (format.json reason_class) and the broker reason codes that read as one cause; every reader (Ledger,
-# Sentinel, Review) shows these words from here, none keeps its own mapping.
+STAGE_NAMES = NAMES
+
+DEFAULT_KINDS = frozenset({
+    "run_start",
+    "order_intent",
+    "market_quote",
+    "order_filled",
+    "fill_detail",
+    "order_fill_voided",
+    "order_rejected",
+    "order_denied",
+    "order_modify_rejected",
+    "order_cancel_rejected",
+    "order_canceled",
+    "order_expired",
+    "exception",
+    "lifecycle",
+    "signal",
+    "risk_check",
+    "session_close",
+    "rebalance_batch",
+})
+
+# Single translation table for all protocol/adapter enums, purposes, statuses, and phases.
+ENUMS = {
+    "BUY": "买入",
+    "SELL": "卖出",
+    "MARKET": "市价",
+    "LIMIT": "限价",
+    "STOP_MARKET": "止损市价",
+    "STOP_LIMIT": "止损限价",
+    "TAKER": "吃单",
+    "MAKER": "挂单",
+    "NO_LIQUIDITY_SIDE": "未知",
+    "LONG": "多",
+    "SHORT": "空",
+    "FLAT": "空仓",
+    "trade": "交易",
+    "rebalance": "调仓",
+    "not_applicable": "—（开仓）",
+    "unknown": "未知",
+    "started": "启动",
+    "resumed": "恢复",
+    "stopped": "停止",
+    "reset": "重置",
+    "disposed": "释放",
+    "start": "开始",
+    "stop": "结束",
+    "closed": "已关闭",
+    "startup_flatten": "启动清仓",
+    "fatal_stop": "熔断停机",
+    "engaged": "触发",
+    "released": "解除",
+    "selling": "卖出",
+    "buying": "买入",
+    "completed": "完成",
+    "aborted": "中止",
+    "succeeded": "成功",
+    "partial": "部分完成",
+    "failed": "失败",
+    # Backtrader Order.Status codes (0..8) and Nautilus order status names
+    "0": "已创建",
+    "1": "已提交",
+    "2": "已受理",
+    "3": "部分成交",
+    "4": "已完成",
+    "5": "已撤销",
+    "6": "已过期",
+    "7": "保证金不足",
+    "8": "已拒绝",
+    "INITIALIZED": "已创建",
+    "SUBMITTED": "已提交",
+    "ACCEPTED": "已受理",
+    "PARTIALLY_FILLED": "部分成交",
+    "FILLED": "已完成",
+    "CANCELED": "已撤销",
+    "EXPIRED": "已过期",
+    "DENIED": "已拒绝",
+    "REJECTED": "已拒绝",
+}
+
+# Reason classes (format.json reason_class) and broker reason codes read in Chinese from one place.
 REASON_CLASS_ZH = {"limit_up": "涨停", "limit_down": "跌停", "suspended": "停牌", "price_band": "价格带限制", "other": "其他"}
 REASON_CODE_ZH = {"MARKET_CLOSED": "市场休市"}
+_TERMINAL_ORDER_KINDS = frozenset({"order_rejected", "order_denied", "order_canceled", "order_expired"})
+_TERMINAL_NOTIFY_STATUSES = frozenset({"4", "5", "6", "7", "8", "FILLED", "CANCELED", "EXPIRED", "DENIED", "REJECTED"})
 
 
 @dataclass(frozen=True)
 class Rendered:
-    stage: str
     text: str
+    kind: str
+    stage: str
+    hidden_by_default: bool
     timestamp: str
+    date: str
+
+
+@dataclass(frozen=True)
+class RenderedLine:
+    raw: str
+    text: str
+    kind: str
+    stage: str
+    hidden_by_default: bool
+    timestamp: str
+    date: str
+    need: str | None = None
+    run: str | None = None
+    strategy_id: str | None = None
+    account_id: str | None = None
+    clock_ns: int | None = None
+    invalid: bool = False
+    missing_run_start: bool = False
+
+
+def format_date_banner(date_str: str, strategy_id: str | None = None, account_id: str | None = None) -> str:
+    """Startup / cross-day date banner: '── 2026-12-28（东京）  <策略> / 账户 <账户> ──'."""
+    if strategy_id and account_id:
+        return f"── {date_str}（东京）  {strategy_id} / 账户 {account_id} ──"
+    if strategy_id:
+        return f"── {date_str}（东京）  {strategy_id} ──"
+    return f"── {date_str}（东京） ──"
+
+
+class AccountChangeFilter:
+    """Stateful filter that admits ``account_snapshot`` only when balance, margin_used, position count,
+    or gross exposure changes relative to the last shown snapshot for that (run, account_id)."""
+
+    def __init__(self, *, max_keys: int = 256):
+        self._max_keys = max_keys
+        self._last: OrderedDict[tuple[str, str], tuple] = OrderedDict()
+
+    @staticmethod
+    def _key(record: Record) -> tuple[str, str]:
+        account_id = record.identity.get("account_id") or ""
+        return (record.run, str(account_id))
+
+    @staticmethod
+    def _signature(record: Record) -> tuple:
+        account = record.ext.get("account") or {}
+        exposure = record.ext.get("gross_exposure") or {}
+        positions = record.payload.get("positions") or {}
+        reports = positions.get("reports") or []
+        return (
+            account.get("balance"),
+            account.get("margin_used"),
+            len(reports),
+            exposure.get("value"),
+            exposure.get("ccy"),
+        )
+
+    def admit(self, record: Record) -> bool:
+        if record.kind != "account_snapshot":
+            return True
+        key = self._key(record)
+        sig = self._signature(record)
+        if key in self._last and self._last[key] == sig:
+            self._last.move_to_end(key)
+            return False
+        self._last[key] = sig
+        self._last.move_to_end(key)
+        while len(self._last) > self._max_keys:
+            self._last.popitem(last=False)
+        return True
+
+    def clone(self) -> AccountChangeFilter:
+        copy = AccountChangeFilter(max_keys=self._max_keys)
+        copy._last = OrderedDict(self._last)
+        return copy
+
+    def to_dict(self) -> dict:
+        return {
+            "version": 1,
+            "last": [
+                {"run": r, "account_id": a, "sig": list(sig)}
+                for (r, a), sig in self._last.items()
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict, *, max_keys: int = 256) -> AccountChangeFilter:
+        inst = cls(max_keys=max_keys)
+        for item in (data or {}).get("last", ()):
+            key = (str(item["run"]), str(item.get("account_id", "")))
+            inst._last[key] = tuple(item["sig"])
+        while len(inst._last) > inst._max_keys:
+            inst._last.popitem(last=False)
+        return inst
 
 
 def tokyo(ns: int) -> str:
@@ -52,126 +255,502 @@ def tokyo(ns: int) -> str:
     return datetime.fromtimestamp(seconds, JST).strftime("%Y-%m-%d %H:%M:%S") + f".{nanos:09d} JST"
 
 
-def _ms(value) -> str:
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
-        return f"{value:.3f}".rstrip("0").rstrip(".") + " ms"
-    if isinstance(value, str) and value.replace(".", "", 1).isdigit():
-        return f"{value} ms"
-    return "NA"
+def _tokyo_parts(ns: int) -> tuple[str, str, str]:
+    seconds, nanos = divmod(int(ns), 1_000_000_000)
+    dt = datetime.fromtimestamp(seconds, JST)
+    date_str = dt.strftime("%Y-%m-%d")
+    time_ms = f"{dt:%H:%M:%S}.{nanos // 1_000_000:03d}"
+    full = f"{date_str} {dt:%H:%M:%S}.{nanos:09d} JST"
+    return date_str, time_ms, full
+
+
+def _display_width(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def _pad_stage(stage: str) -> str:
+    return stage + " " * max(2, 12 - _display_width(stage))
 
 
 def _val(value) -> str:
     return ENUMS.get(value, str(value)) if isinstance(value, str) else str(value)
 
 
+def short_order_id(cid: str) -> str:
+    """Abbreviate long client order ids as '<prefix>…<last4>' (e.g. M1798303454002096164819 -> M…4819)."""
+    if not isinstance(cid, str) or len(cid) <= 6:
+        return str(cid)
+    return f"{cid[0]}…{cid[-4:]}" if cid[0].isalnum() else f"…{cid[-4:]}"
+
+
+def _clean_qty(value) -> str:
+    text = str(value)
+    try:
+        if Decimal(text) == 0:
+            return text.lstrip("-") or "0"
+    except (InvalidOperation, ValueError):
+        pass
+    return text
+
+
+def _net_fee(realized: dict) -> str | None:
+    paid = realized.get("fee_gross_paid")
+    rebate = realized.get("fee_gross_rebate")
+    if paid is None and rebate is None:
+        return None
+    try:
+        paid_dec = Decimal(str(paid or "0"))
+        rebate_dec = Decimal(str(rebate or "0"))
+        net = paid_dec - rebate_dec
+        if net == 0 and paid is not None and "." in str(paid):
+            return str(paid).lstrip("-")
+        return format(net, "f")
+    except (InvalidOperation, ValueError):
+        return str(paid or rebate)
+
+
+def _ms_num(value) -> str | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+        d = Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
+        return format(d, "f")
+    if isinstance(value, Decimal) and value.is_finite() and value >= 0:
+        return format(value.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN), "f")
+    if isinstance(value, str):
+        try:
+            d = Decimal(value)
+            if d.is_finite() and d >= 0:
+                return format(d.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN), "f")
+        except InvalidOperation:
+            pass
+    return None
+
+
+def _format_timing(timing: dict) -> str:
+    why = timing.get("why", {}) if isinstance(timing, dict) else {}
+    slip = format_slippage_bps(timing.get("slippage_bps") if isinstance(timing, dict) else None)
+    if slip == "NA":
+        slip_str = f"滑点 NA（{why['slippage_bps']}）" if why.get("slippage_bps") else "滑点 NA"
+    else:
+        slip_str = f"滑点 {slip} bps"
+    delay_parts, has_ms = [], False
+    for label, key in (("决策", "decision_ms"), ("应答", "response_ms"), ("成交", "reported_ms")):
+        num = _ms_num(timing.get(key) if isinstance(timing, dict) else None)
+        if num is not None:
+            has_ms = True
+            delay_parts.append(f"{label} {num}")
+        else:
+            reason = why.get(key)
+            delay_parts.append(f"{label} NA（{reason}）" if reason else f"{label} NA")
+    delays_str = " / ".join(delay_parts) + (" ms" if has_ms else "")
+    return f"{slip_str} / {delays_str}"
+
+
 def reason_text(reason: str) -> str:
     """The Chinese reading of a rejection/denial/cancel reason; unknown reasons stay as the source wrote them."""
-    code, sep, rest = reason.partition(":")
+    code, _, rest = reason.partition(":")
     if code.strip() in REASON_CODE_ZH:
         rest = rest.strip()
         return REASON_CODE_ZH[code.strip()] + (f"（{rest}）" if rest else "")
     return reason
 
 
-def _take(rows, label, payload, *keys, translate=False):
-    for key in keys:
-        if key in payload and not isinstance(payload[key], (dict, list)):
-            rows.append(f"{label}：{_val(payload[key]) if translate else payload[key]}")
-            return
+def record_need(record: Record, *, account_filter: AccountChangeFilter | None = None) -> str | None:
+    """Visibility category of ``record``: None (default), 'account' (--account), 'market' (--market), or 'all' (--all)."""
+    kind = record.kind
+    if kind == "run_start":
+        return None if record.payload.get("segment") in (None, 1) else "all"
+    if kind == "account_snapshot":
+        if account_filter is None or account_filter.admit(record):
+            return None
+        return "account"
+    if kind in DEFAULT_KINDS:
+        return None
+    if kind in {"bar", "market_health"}:
+        return "market"
+    return "all"
 
 
-def should_show(record: Record, *, account=False, market=False) -> bool:
-    """Console default: trades and errors only; account changes and market data are opt-in."""
-    if record.kind in TRADE_KINDS | ERROR_KINDS or record.kind == "order_notify":
+def should_show(record: Record, *, account: bool = False, market: bool = False, show_all: bool = False,
+                account_filter: AccountChangeFilter | None = None) -> bool:
+    """Console & CLI default filter; ``account`` shows all snapshots, ``market`` shows bars and market health."""
+    if show_all:
+        if record.kind == "account_snapshot" and account_filter is not None:
+            account_filter.admit(record)
         return True
-    return (account and record.kind == "account_snapshot") or (market and record.kind in {"bar", "market_health"})
+    if record.kind == "account_snapshot":
+        if account:
+            if account_filter is not None:
+                account_filter.admit(record)
+            return True
+        return account_filter.admit(record) if account_filter is not None else True
+    if record.kind == "run_start":
+        return record.payload.get("segment") in (None, 1)
+    if record.kind in DEFAULT_KINDS:
+        return True
+    return market and record.kind in {"bar", "market_health"}
+
+
+def _render_order_event(kind: str, p: dict, timing: dict | None) -> list[str]:
+    fields: list[str] = []
+    side = _val(p["order_side"]) if p.get("order_side") else None
+    qty = p.get("last_qty") or p.get("quantity")
+    sym = p.get("instrument_id")
+    px = p.get("last_px") or p.get("price")
+    head = " ".join(part for part in (side, str(qty) if qty is not None else None, sym) if part)
+    if px is not None:
+        head = f"{head} @{px}" if head else f"@{px}"
+    if head:
+        fields.append(head)
+    if kind == "order_initialized" and p.get("order_type"):
+        fields.append(f"类型 {_val(p['order_type'])}")
+    if kind == "order_filled":
+        if p.get("commission"):
+            fields.append(f"费用 {p['commission']}")
+        if p.get("liquidity_side") and p["liquidity_side"] != "NO_LIQUIDITY_SIDE":
+            fields.append(f"流动性 {_val(p['liquidity_side'])}")
+    elif kind == "order_fill_voided" and p.get("trade_id"):
+        fields.append(f"成交 {p['trade_id']}")
+    elif kind == "order_accepted" and p.get("venue_order_id"):
+        fields.append(f"交易所单 {p['venue_order_id']}")
+    if isinstance(p.get("reason"), str) and p["reason"]:
+        fields.append(f"原因 {reason_text(p['reason'])}")
+    if p.get("reason_class") in REASON_CLASS_ZH:
+        fields.append(f"类别 {REASON_CLASS_ZH[p['reason_class']]}")
+    if p.get("client_order_id"):
+        fields.append(f"订单 {short_order_id(p['client_order_id'])}")
+    if kind == "order_filled" and timing is not None:
+        fields.append(_format_timing(timing))
+    return fields
+
+
+def _render_fields(record: Record, timing: dict | None) -> list[str]:
+    kind, p = record.kind, record.payload
+    if kind.startswith("order_") and kind not in ("order_intent", "order_notify"):
+        return _render_order_event(kind, p, timing)
+    if kind == "order_intent":
+        fields = []
+        head = " ".join(part for part in (_val(p["side"]) if p.get("side") else None, p.get("quantity"), p.get("instrument_id")) if part)
+        if p.get("price") is not None:
+            head = f"{head} @{p['price']}" if head else f"@{p['price']}"
+        if head:
+            fields.append(head)
+        if "quote" in p and isinstance(p["quote"], dict):
+            q = p["quote"]
+            ref = f"{q.get('price', 'NA')} {q.get('price_currency', '')}".rstrip()
+            fields.append(f"参考价 {ref}")
+        if "pre_position" in p and isinstance(p["pre_position"], dict):
+            pre = p["pre_position"]
+            pre_side = pre.get("side")
+            pre_text = _val(pre_side) if pre_side == "FLAT" else f"{_val(pre_side)} {pre.get('quantity', '')}".rstrip()
+            fields.append(f"下单前 {pre_text}")
+        if p.get("purpose"):
+            fields.append(f"用途 {_val(p['purpose'])}")
+        if p.get("client_order_id"):
+            fields.append(f"订单 {short_order_id(p['client_order_id'])}")
+        return fields
+    if kind == "market_quote":
+        fields = []
+        if p.get("instrument_id"):
+            fields.append(p["instrument_id"])
+        fields.append(f"买一 {p['bid_price']} / 卖一 {p['ask_price']}")
+        if p.get("client_order_id"):
+            fields.append(f"订单 {short_order_id(p['client_order_id'])}")
+        return fields
+    if kind == "fill_detail":
+        realized = p["realized"]
+        fields = []
+        if p.get("instrument_id"):
+            fields.append(p["instrument_id"])
+        if realized.get("amount") is not None:
+            pnl = f"{realized['amount']} {realized.get('ccy', '')}".rstrip()
+        else:
+            pnl = _val(realized.get("status", "unknown"))
+        fields.append(f"已实现盈亏 {pnl}")
+        if realized.get("gross_realized_pnl") is not None:
+            fields.append(f"毛盈亏 {realized['gross_realized_pnl']}")
+        fee = _net_fee(realized)
+        if fee is not None:
+            fields.append(f"费用 {fee}")
+        if p.get("client_order_id"):
+            fields.append(f"订单 {short_order_id(p['client_order_id'])}")
+        return fields
+    if kind == "order_notify":
+        fields = []
+        if p.get("instrument_id"):
+            fields.append(p["instrument_id"])
+        if p.get("status") is not None:
+            fields.append(f"状态 {_val(str(p['status']))}")
+        if p.get("cumulative_filled_qty") is not None:
+            fields.append(f"累计成交 {_clean_qty(p['cumulative_filled_qty'])}")
+        if p.get("client_order_id"):
+            fields.append(f"订单 {short_order_id(p['client_order_id'])}")
+        return fields
+    if kind == "account_snapshot":
+        account = record.ext.get("account", {})
+        fields = []
+        for label, key in (("权益", "equity"), ("余额", "balance"), ("可用", "available_margin"), ("已用", "margin_used")):
+            if key in account:
+                fields.append(f"{label} {account[key]}")
+        exposure = record.ext.get("gross_exposure")
+        if exposure:
+            fields.append(f"总敞口 {exposure.get('value')} {exposure.get('ccy', '')}".rstrip())
+        positions = p["positions"]
+        fields.append(f"持仓 {len(positions['reports'])}个" + ("" if positions["complete"] else "（不完整）"))
+        return fields
+    if kind == "session_close":
+        fields = [str(p[k]) for k in ("calendar", "trade_date") if p.get(k)]
+        if "account" in p:
+            fields.append(f"权益 {p['account'].get('equity', 'NA')} {p['account'].get('ccy', '')}".rstrip())
+        if p.get("late_sample"):
+            fields.append("补采")
+        return fields
+    if kind == "bar":
+        return [f"{p['i']} 开{p['o']} 高{p['h']} 低{p['l']} 收{p['c']} 量{p.get('v', '0')}"]
+    if kind == "market_health":
+        fields = [p["instrument_id"]] if p.get("instrument_id") else []
+        if "session_active" in p:
+            fields.append("会话有效" if p["session_active"] else "休市")
+        if "subscription_expected" in p:
+            fields.append("已订阅" if p["subscription_expected"] else "未订阅")
+        return fields or ["正常"]
+    if kind == "heartbeat":
+        return [_val(p["state"])] if p.get("state") else ["存活"]
+    if kind == "signal":
+        fields = []
+        head = " ".join(part for part in (_val(p["side"]) if p.get("side") else None, p.get("instrument_id")) if part)
+        if head:
+            fields.append(head)
+        if p.get("logic"):
+            fields.append(str(p["logic"]))
+        if p.get("mid_price") is not None:
+            fields.append(f"中价 {p['mid_price']}")
+        if p.get("target_position") is not None:
+            fields.append(f"目标 {p['target_position']}")
+        return fields
+    if kind == "risk_check":
+        fields = ["通过" if p.get("passed") else "拒绝"]
+        if p.get("reason"):
+            fields.append(f"原因 {reason_text(str(p['reason']))}")
+        return fields
+    if kind == "exception":
+        fields = []
+        if p.get("operation"):
+            fields.append(str(p["operation"]))
+        if p.get("exception_type"):
+            fields.append(str(p["exception_type"]))
+        msg = p.get("reason") or p.get("message")
+        if msg:
+            fields.append(f"原因 {reason_text(str(msg))}")
+        if p.get("client_order_id"):
+            fields.append(f"订单 {short_order_id(p['client_order_id'])}")
+        return fields or [p.get("exception_id", "")]
+    if kind == "lifecycle":
+        phase = _val(p.get("phase", ""))
+        if p.get("state"):
+            phase = f"{phase} {_val(p['state'])}"
+        fields = [phase] if phase else []
+        if p.get("symbol"):
+            fields.append(str(p["symbol"]))
+        if p.get("reason"):
+            fields.append(f"原因 {reason_text(str(p['reason']))}")
+        return fields
+    if kind == "rebalance_batch":
+        fields = [f"批次 {p['batch_id']}", _val(p["phase"])]
+        if p.get("status"):
+            fields.append(f"状态 {_val(p['status'])}")
+        if p.get("targets_count") is not None:
+            fields.append(f"目标 {p['targets_count']}")
+        if p.get("reason"):
+            fields.append(f"原因 {reason_text(str(p['reason']))}")
+        return fields
+    if kind == "instrument_status":
+        fields = [p["instrument_id"], str(p["action"])]
+        if "is_trading" in p:
+            fields.append("可交易" if p["is_trading"] else "不可交易")
+        if p.get("reason"):
+            fields.append(f"原因 {reason_text(str(p['reason']))}")
+        return fields
+    if kind == "run_start":
+        return [f"{label} {p[key]}" for label, key in (
+            ("来源", "source"), ("策略", "strategy_id"), ("账户", "account_id"), ("TradeLearn", "trade_learn"),
+        ) if p.get(key)]
+    if kind == "calculation":
+        return [f"ID {p['calculation_id']}"] + [f"{k} {v}" for k, v in p.items() if k != "calculation_id" and not isinstance(v, (dict, list))]
+    if kind == "ext":
+        return [p["name"]] + ([f"{k}={v}" for k, v in p["fields"].items() if not isinstance(v, (dict, list))][:4]
+                               if isinstance(p.get("fields"), dict) else [])
+    return [f"{k} {v}" for k, v in p.items() if not isinstance(v, (dict, list))]
 
 
 def render_record(record: Record, *, timing: dict | None = None) -> Rendered:
-    stage = STAGES.get(record.kind, "FACT")
-    p, rows = record.payload, []
-    kind = record.kind
-    if kind.startswith("order_") and kind not in ("order_intent", "order_notify"):
-        _take(rows, "标的", p, "instrument_id")
-        _take(rows, "方向", p, "order_side", translate=True)
-        _take(rows, "数量", p, "last_qty", "quantity")
-        _take(rows, "价格", p, "last_px", "price")
-        _take(rows, "类型", p, "order_type", translate=True)
-        if kind == "order_filled":
-            if timing is not None:  # delays are computed by log.timing; a view without ``timing`` shows no rows
-                why = timing.get("why", {})
-                for label, key in (("决策延迟", "decision_ms"), ("应答延迟", "response_ms"), ("成交延迟", "reported_ms")):
-                    value = _ms(timing.get(key))
-                    rows.append(f"{label}：{value}" + (f"（{why[key]}）" if value == "NA" and key in why else ""))
-            if p.get("commission"):
-                rows.append(f"费用：{p['commission']}")
-            _take(rows, "流动性", p, "liquidity_side", translate=True)
-        if isinstance(p.get("reason"), str):
-            rows.append(f"原因：{reason_text(p['reason'])}")
-        if p.get("reason_class") in REASON_CLASS_ZH:
-            rows.append(f"原因类别：{REASON_CLASS_ZH[p['reason_class']]}")
-        _take(rows, "订单", p, "client_order_id")
-        _take(rows, "交易所订单", p, "venue_order_id")
-        _take(rows, "成交", p, "trade_id")
-        _take(rows, "持仓", p, "position_id")
-    elif kind == "order_intent":
-        _take(rows, "标的", p, "instrument_id")
-        _take(rows, "方向", p, "side", translate=True)
-        _take(rows, "数量", p, "quantity")
-        _take(rows, "用途", p, "purpose")
-        if "quote" in p:
-            rows.append(f"下单参考价：{p['quote'].get('price', 'NA')} {p['quote'].get('price_currency', '')}".rstrip())
-        if "pre_position" in p:
-            pre = p["pre_position"]
-            rows.append(f"下单前持仓：{_val(pre.get('side'))} {pre.get('quantity')}")
-        _take(rows, "订单", p, "client_order_id")
-    elif kind == "order_notify":
-        _take(rows, "订单", p, "client_order_id")
-        _take(rows, "状态", p, "status")
-        _take(rows, "累计成交", p, "cumulative_filled_qty")
-    elif kind == "account_snapshot":
-        account = record.ext.get("account", {})
-        for label, key in (("权益", "equity"), ("余额", "balance"), ("可用保证金", "available_margin"),
-                           ("已用保证金", "margin_used")):
-            if key in account:
-                rows.append(f"{label}：{account[key]}")
-        exposure = record.ext.get("gross_exposure")
-        if exposure:
-            rows.append(f"总敞口：{exposure.get('value')} {exposure.get('ccy', '')}".rstrip())
-        positions = p["positions"]
-        rows.append(f"持仓：{len(positions['reports'])} 个" + ("" if positions["complete"] else "（不完整）"))
-    elif kind == "session_close":
-        _take(rows, "日历", p, "calendar")
-        _take(rows, "收盘日", p, "trade_date")
-        if "late_sample" in p:
-            rows.append("补采：是")
-        if "account" in p:
-            rows.append(f"权益：{p['account'].get('equity', 'NA')} {p['account'].get('ccy', '')}".rstrip())
-    elif kind == "market_quote":
-        rows.append(f"买一 {p['bid_price']} / 卖一 {p['ask_price']}")
-    elif kind == "fill_detail":
-        realized = p["realized"]
-        _take(rows, "成交", p, "trade_id")
-        _take(rows, "订单", p, "client_order_id")
-        if realized.get("amount") is not None:
-            rows.append(f"已实现盈亏：{realized['amount']} {realized.get('ccy', '')}".rstrip())
-        else:
-            rows.append(f"已实现盈亏：{realized['status']}")
-        for label, key in (("毛盈亏", "gross_realized_pnl"), ("隔夜利息", "swap"), ("费用支付", "fee_gross_paid"),
-                           ("费用返还", "fee_gross_rebate")):
-            if key in realized:
-                rows.append(f"{label}：{realized[key]}")
-    elif kind == "bar":
-        rows.append(f"{p['i']} 开{p['o']} 高{p['h']} 低{p['l']} 收{p['c']}")
-    elif kind == "run_start":
-        _take(rows, "来源", p, "source")
-        _take(rows, "策略", p, "strategy_id")
-        _take(rows, "账户", p, "account_id")
-        _take(rows, "TradeLearn", p, "trade_learn")
-    else:
-        for key, value in p.items():
-            if not isinstance(value, (dict, list)):
-                rows.append(f"{key}：{value}")
-    when = tokyo(record.ts if record.ts is not None else record.obs)
-    head = f"【{NAMES.get(kind, kind)}】"
-    return Rendered(stage=stage, timestamp=when, text="\n".join([head, when, *rows]))
+    stage = NAMES.get(record.kind, record.kind)
+    clock = record.ts if record.ts is not None else record.obs
+    date_str, time_ms, full_ts = _tokyo_parts(clock)
+    body = "  ".join(part for part in _render_fields(record, timing) if part)
+    text = f"{time_ms}  {_pad_stage(stage)}{body}".rstrip()
+    return Rendered(
+        text=text,
+        kind=record.kind,
+        stage=stage,
+        hidden_by_default=not should_show(record),
+        timestamp=full_ts,
+        date=date_str,
+    )
+
+
+class ConsoleLogEmitter:
+    """Streaming console renderer shared by live strategies: bounded TimingIndex + AccountChangeFilter."""
+
+    def __init__(self, *, stream=None, max_orders: int = 1024, max_pending_fills: int = 64,
+                 account_filter: AccountChangeFilter | None = None):
+        self._stream = stream
+        self._timing = TimingIndex(max_orders=max_orders)
+        self._account_filter = account_filter if account_filter is not None else AccountChangeFilter()
+        self._max_pending = max_pending_fills
+        self._pending_fills: OrderedDict[tuple[str, str, str], Record] = OrderedDict()
+        self._last_date: str | None = None
+
+    def _out(self):
+        return sys.stdout if self._stream is None else self._stream
+
+    def _write_rendered(self, rendered: Rendered, record: Record) -> None:
+        out = self._out()
+        if rendered.date != self._last_date:
+            p = record.payload if record.kind == "run_start" else record.identity
+            out.write(format_date_banner(rendered.date, p.get("strategy_id"), p.get("account_id")) + "\n")
+            self._last_date = rendered.date
+        out.write(rendered.text + "\n")
+        flush = getattr(out, "flush", None)
+        if callable(flush):
+            flush()
+
+    def _emit_fill(self, record: Record) -> None:
+        timing = self._timing.for_fill(record)
+        self._write_rendered(render_record(record, timing=timing), record)
+
+    def _flush_matching(self, run: str, cid: str, trade_ids: set[str] | None = None) -> None:
+        keys = [k for k in self._pending_fills if k[0] == run and k[1] == cid and (trade_ids is None or k[2] in trade_ids)]
+        for key in keys:
+            self._emit_fill(self._pending_fills.pop(key))
+
+    def _has_pending_for(self, run: str, cid: str) -> bool:
+        return any(k[0] == run and k[1] == cid for k in self._pending_fills)
+
+    def emit(self, record: Record) -> None:
+        self._timing.feed(record)
+        kind, p = record.kind, record.payload
+        cid = p.get("client_order_id")
+        if kind == "order_filled" and cid:
+            trade_id = p.get("trade_id") or ""
+            order = self._timing.order(record.run, cid)
+            has_receipt = order is not None and any(trade_id in trades for _, trades, _ in order.receipts)
+            if order is not None and order.origin == "tl_callback_entry" and not has_receipt:
+                key = (record.run, cid, trade_id)
+                self._pending_fills[key] = record
+                self._pending_fills.move_to_end(key)
+                while len(self._pending_fills) > self._max_pending:
+                    _, oldest = self._pending_fills.popitem(last=False)
+                    self._emit_fill(oldest)
+                return
+            self._emit_fill(record)
+            return
+        if kind == "order_notify" and cid:
+            status = str(p.get("status", ""))
+            trades = set(p.get("trade_ids") or ())
+            if status in _TERMINAL_NOTIFY_STATUSES:
+                self._flush_matching(record.run, cid)
+            elif trades:
+                self._flush_matching(record.run, cid, trades)
+            if should_show(record, account_filter=self._account_filter):
+                self._write_rendered(render_record(record), record)
+            if status in _TERMINAL_NOTIFY_STATUSES and not self._has_pending_for(record.run, cid):
+                self._timing.release(record.run, cid)
+            return
+        if kind == "fill_detail" and cid:
+            trade_id = p.get("trade_id")
+            if trade_id:
+                self._flush_matching(record.run, cid, {trade_id})
+            if should_show(record, account_filter=self._account_filter):
+                self._write_rendered(render_record(record), record)
+            return
+        if kind in _TERMINAL_ORDER_KINDS and cid:
+            self._flush_matching(record.run, cid)
+            if should_show(record, account_filter=self._account_filter):
+                self._write_rendered(render_record(record), record)
+            self._timing.release(record.run, cid)
+            return
+        if should_show(record, account_filter=self._account_filter):
+            self._write_rendered(render_record(record), record)
+
+    def flush(self) -> None:
+        while self._pending_fills:
+            _, record = self._pending_fills.popitem(last=False)
+            self._emit_fill(record)
+            cid = record.payload.get("client_order_id")
+            if cid and not self._has_pending_for(record.run, cid):
+                self._timing.release(record.run, cid)
+
+
+def _run_of_line(line: str) -> str | None:
+    try:
+        obj = json.loads(line)
+        return obj["run"] if isinstance(obj, dict) and isinstance(obj.get("run"), str) else None
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def render_lines(lines, *, known=None, account: bool = False, market: bool = False, show_all: bool = False,
+                 run: str | None = None, include_hidden: bool = True,
+                 account_filter: AccountChangeFilter | None = None) -> list[RenderedLine]:
+    """Single entry point to decode, compute timing/slippage, apply AccountChangeFilter, and render JSONL lines."""
+    raw_lines = [line.rstrip("\n") for line in lines if line and line.rstrip("\n")]
+    runs = {_run_of_line(line) for line in raw_lines} - {None}
+    starts = dict(known or {})
+    for r_id in runs:
+        found = run_start_of(r_id, raw_lines)
+        if found is not None:
+            starts[r_id] = found
+    index, decoded = TimingIndex(), []
+    for line in raw_lines:
+        r_id = _run_of_line(line)
+        try:
+            record = decode_line(line, starts.get(r_id))
+        except RetiredKind:
+            continue
+        except (InvalidRecord, ValueError) as exc:
+            decoded.append((line, r_id, None, str(exc)))
+            continue
+        index.feed(record)
+        decoded.append((line, r_id, record, None))
+
+    flt = account_filter if account_filter is not None else AccountChangeFilter()
+    rows: list[RenderedLine] = []
+    for line, r_id, record, error in decoded:
+        if record is None:
+            if run is not None and r_id != run:
+                continue
+            rows.append(RenderedLine(
+                raw=line, text=f"[不合规] {error}", kind="invalid", stage="异常",
+                hidden_by_default=False, timestamp="", date="", need=None, run=r_id,
+                invalid=True, missing_run_start=bool(r_id and r_id not in starts),
+            ))
+            continue
+        if run is not None and record.run != run:
+            continue
+        need = record_need(record, account_filter=flt)
+        hidden = need is not None
+        visible = show_all or need is None or (account and need == "account") or (market and need == "market")
+        if not include_hidden and not visible:
+            continue
+        timing = index.for_fill(record) if record.kind == "order_filled" else None
+        rendered = render_record(record, timing=timing)
+        clock = record.ts if record.ts is not None else record.obs
+        ident = record.payload if record.kind == "run_start" else record.identity
+        rows.append(RenderedLine(
+            raw=line, text=rendered.text, kind=rendered.kind, stage=rendered.stage,
+            hidden_by_default=hidden, timestamp=rendered.timestamp,
+            date=rendered.date, need=need, run=record.run,
+            strategy_id=ident.get("strategy_id"), account_id=ident.get("account_id"),
+            clock_ns=clock,
+        ))
+    return rows

@@ -18,6 +18,7 @@ def _stream(domain="POSIX_MONOTONIC", origin="tl_callback_entry", market=True, a
                     "submit_mono_ns": 1_001 * MS, "timing_origin": origin}}
     if market:
         intent["p"]["causal_market"] = {"callback": "runtime.step_market", "observed_mono_ns": 998 * MS}
+    intent["p"]["quote"] = {"price": "2.001"}
     rows = [start, intent]
     if accepted:
         rows.append({"run": "r", "seq": 3, "kind": "order_accepted", "obs": T0 + 2, "mono": 1_030 * MS,
@@ -51,6 +52,7 @@ def _timing(lines):
 def test_three_delays_share_one_start_and_use_the_tl_receipt_for_the_fill():
     timing = _timing(_stream())
     assert timing["decision_ms"] == 2.0 and timing["response_ms"] == 30.0 and timing["reported_ms"] == 45.0
+    assert timing["slippage_bps"] < 0
     assert timing["why"] == {}
 
 

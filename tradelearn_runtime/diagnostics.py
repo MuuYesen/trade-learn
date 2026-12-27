@@ -22,7 +22,7 @@ def diagnostic_config(options=None, *, native=None, directory='logs'):
     if isinstance(options, LoggerConfig):
         return options
     if options is False:
-        return LoggerConfig(stdout_level=LogLevel.INFO)
+        return LoggerConfig(stdout_level=LogLevel.WARNING)
     if options is None and native is not None:
         default = LoggerConfig()
         if any(getattr(native, key) != getattr(default, key) for key in _LOGGER_FIELDS):
@@ -45,13 +45,13 @@ def diagnostic_config(options=None, *, native=None, directory='logs'):
     colored = values.get('is_colored', False)
     if type(colored) is not bool:
         raise TypeError('is_colored must be boolean')
-    def level(key):
-        value = values.get(key, 'INFO')
+    def level(key, default='INFO'):
+        value = values.get(key, default)
         if isinstance(value, str):
             value = getattr(LogLevel, value.upper(), None)
         if not isinstance(value, LogLevel):
             raise ValueError(f'{key} requires an official LogLevel or level name')
         return value
-    return LoggerConfig(stdout_level=level('stdout_level'), fileout_level=level('fileout_level'),
+    return LoggerConfig(stdout_level=level('stdout_level', 'WARNING'), fileout_level=level('fileout_level', 'INFO'),
         is_colored=colored, file_config=FileWriterConfig(directory=folder, file_name=name,
                                                        file_rotate=(size, count)))

@@ -1,59 +1,315 @@
+import io
+import json
 from pathlib import Path
 
-from tests.samples import FULL as FULL_DEMO, start as demo_start
-from leafquant_monitor.log import Decoder
-from leafquant_monitor.log.render import render_record, should_show, tokyo
+from leafquant_monitor.log import (
+    DEFAULT_KINDS,
+    FORMAT,
+    NAMES,
+    ConsoleLogEmitter,
+    Decoder,
+    decode_line,
+    render_record,
+    should_show,
+    tokyo,
+)
+from leafquant_monitor.log.decode import Record
+import leafquant_monitor.log.render as render_mod
+from leafquant_monitor.log.timing import TimingIndex
+from tests.samples import FULL as FULL_DEMO
 
-DEMO = FULL_DEMO
+T0 = 1797670154344000000
+MT5_GOLDEN = Path(__file__).resolve().parent / "fixtures" / "mt5_roundtrip_20261227.jsonl"
 
 
 def _records():
     decoder = Decoder()
-    return [decoder.feed(line) for line in DEMO.read_text().splitlines()]
+    return [decoder.feed(line) for line in FULL_DEMO.read_text().splitlines()]
 
 
-def test_tokyo_time_and_stage_ids():
-    assert tokyo(1797670154344000000).endswith("JST") and tokyo(1797670154344000000).startswith("2026-12-19 ")
-    stages = {r.kind: render_record(r).stage for r in _records()}
-    assert stages["order_filled"] == "ORDER_FILL" and stages["order_submitted"] == "ORDER_SEND"
-    assert stages["signal"] == "SIGNAL_START" and stages["bar"] == "FACT"
+def _rec(kind, payload, *, ts=T0, obs=T0, mono=None, ext=None):
+    return Record(kind=kind, run="r", seq=1, obs=obs, ts=ts, mono=mono, payload=payload, ext=ext or {}, identity={})
 
 
-def test_fill_text_uses_notification_delay_words_and_never_computes_delays():
+def test_tokyo_time_and_unified_chinese_stage_names():
+    assert tokyo(T0).endswith("JST") and tokyo(T0).startswith("2026-12-19 ")
+    assert not hasattr(render_mod, "STAGES")
+    for rec in _records():
+        rendered = render_record(rec)
+        assert rendered.kind == rec.kind
+        assert rendered.stage == NAMES[rec.kind]
+        assert rendered.hidden_by_default == (not should_show(rec))
+        assert "\n" not in rendered.text
+        assert NAMES[rec.kind] in rendered.text
+
+
+def test_every_kind_in_format_renders_one_readable_line():
+    samples = {
+        "run_start": ({"source": "S", "strategy_id": "STRAT-1", "account_id": "ACC-1", "trade_learn": "0.5.9", "nautilus": "2.0.0rc7", "clock_domain": "POSIX_MONOTONIC"}, {}),
+        "order_intent": ({"client_order_id": "M1798303454002096164819", "instrument_id": "BTCUSD.MT5", "side": "BUY", "quantity": "0.01", "decision_mono_ns": 100, "submit_mono_ns": 110, "timing_origin": "tl_callback_entry", "purpose": "trade", "quote": {"price": "49287.23", "price_currency": "USD"}, "pre_position": {"quantity": "0", "side": "FLAT"}}, {}),
+        "market_quote": ({"client_order_id": "M1798303454002096164819", "instrument_id": "BTCUSD.MT5", "quote_source": "bbo", "bid_price": "49282.23", "ask_price": "49287.23", "ts_event_ns": T0}, {}),
+        "order_initialized": ({"type": "OrderInitialized", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "order_side": "BUY", "order_type": "MARKET", "quantity": "0.01", "event_id": "e1", "ts_event": T0, "ts_init": T0}, {}),
+        "order_submitted": ({"type": "OrderSubmitted", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "event_id": "e2", "ts_event": T0, "ts_init": T0}, {}),
+        "order_accepted": ({"type": "OrderAccepted", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "venue_order_id": "2196279264", "event_id": "e3", "ts_event": T0, "ts_init": T0}, {}),
+        "order_notify": ({"client_order_id": "M1798303454002096164819", "instrument_id": "BTCUSD.MT5", "status": "1", "cumulative_filled_qty": "-0.0"}, {}),
+        "order_filled": ({"type": "OrderFilled", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "venue_order_id": "2196279264", "trade_id": "T1", "order_side": "BUY", "last_qty": "0.01", "last_px": "49286.45", "currency": "USD", "liquidity_side": "NO_LIQUIDITY_SIDE", "commission": "0.00 USD", "position_id": "2196279264", "event_id": "e4", "ts_event": T0, "ts_init": T0}, {}),
+        "fill_detail": ({"trade_id": "T1", "client_order_id": "M1798303454002096164819", "instrument_id": "BTCUSD.MT5", "realized": {"status": "not_applicable", "position_effect": "OPEN", "fee_gross_paid": "0.00", "fee_gross_rebate": "0.00"}}, {}),
+        "order_fill_voided": ({"type": "OrderFillVoided", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "trade_id": "T1", "order_side": "BUY", "last_qty": "0.01", "event_id": "e5", "ts_event": T0, "ts_init": T0}, {}),
+        "order_rejected": ({"type": "OrderRejected", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "reason": "MARKET_CLOSED: closed", "reason_class": "other", "event_id": "e6", "ts_event": T0, "ts_init": T0}, {}),
+        "order_denied": ({"type": "OrderDenied", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "reason": "limit", "reason_class": "price_band", "event_id": "e7", "ts_event": T0, "ts_init": T0}, {}),
+        "order_canceled": ({"type": "OrderCanceled", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "reason": "user", "event_id": "e8", "ts_event": T0, "ts_init": T0}, {}),
+        "order_expired": ({"type": "OrderExpired", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "event_id": "e9", "ts_event": T0, "ts_init": T0}, {}),
+        "order_updated": ({"type": "OrderUpdated", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "quantity": "0.02", "price": "49300", "event_id": "e10", "ts_event": T0, "ts_init": T0}, {}),
+        "order_pending_update": ({"type": "OrderPendingUpdate", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "event_id": "e11", "ts_event": T0, "ts_init": T0}, {}),
+        "order_pending_cancel": ({"type": "OrderPendingCancel", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "event_id": "e12", "ts_event": T0, "ts_init": T0}, {}),
+        "order_modify_rejected": ({"type": "OrderModifyRejected", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "reason": "too late", "event_id": "e13", "ts_event": T0, "ts_init": T0}, {}),
+        "order_cancel_rejected": ({"type": "OrderCancelRejected", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "reason": "filled", "event_id": "e14", "ts_event": T0, "ts_init": T0}, {}),
+        "order_triggered": ({"type": "OrderTriggered", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "event_id": "e15", "ts_event": T0, "ts_init": T0}, {}),
+        "order_emulated": ({"type": "OrderEmulated", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "event_id": "e16", "ts_event": T0, "ts_init": T0}, {}),
+        "order_released": ({"type": "OrderReleased", "instrument_id": "BTCUSD.MT5", "client_order_id": "M1798303454002096164819", "event_id": "e17", "ts_event": T0, "ts_init": T0}, {}),
+        "account_snapshot": ({"state": {"balances": [{"currency": "USD"}], "ts_event": T0}, "positions": {"complete": True, "reports": []}, "open_orders": {"complete": True, "reports": []}}, {"account": {"equity": "1000.00", "balance": "1000.00"}, "gross_exposure": {"value": "0", "ccy": "USD"}}),
+        "session_close": ({"calendar": "XNYS", "trade_date": "2026-12-26", "account": {"equity": "1000.00", "ccy": "USD"}, "late_sample": True}, {}),
+        "bar": ({"i": "BTCUSD.MT5", "o": "100", "h": "101", "l": "99", "c": "100.5", "v": "10"}, {}),
+        "heartbeat": ({"state": "ok"}, {}),
+        "market_health": ({"instrument_id": "BTCUSD.MT5", "session_active": True, "subscription_expected": True}, {}),
+        "risk_check": ({"risk_check_id": "rc1", "passed": True, "reason": "policy"}, {}),
+        "signal": ({"trace_id": "t1", "side": "BUY", "instrument_id": "BTCUSD.MT5", "logic": "sma", "mid_price": "100"}, {}),
+        "calculation": ({"calculation_id": "calc1", "status": "ok"}, {}),
+        "exception": ({"exception_id": "ex1", "operation": "submit_order", "exception_type": "RuntimeError", "reason": "timeout", "client_order_id": "M1798303454002096164819"}, {}),
+        "lifecycle": ({"phase": "startup_flatten", "state": "engaged", "reason": "owned"}, {}),
+        "rebalance_batch": ({"batch_id": "B1", "phase": "completed", "status": "succeeded", "targets_count": 5}, {}),
+        "instrument_status": ({"instrument_id": "BTCUSD.MT5", "action": "TRADING", "ts_event": T0, "is_trading": True}, {}),
+        "ext": ({"name": "mt5_deal", "fields": {"ticket": 1}}, {}),
+    }
+    assert set(samples) == set(FORMAT["kinds"]) == set(NAMES)
+    assert render_mod.STAGE_NAMES is NAMES
+    for kind, (payload, ext) in samples.items():
+        r = render_record(_rec(kind, payload, ext=ext))
+        assert "\n" not in r.text
+        assert r.stage == NAMES[kind]
+        assert NAMES[kind] in r.text
+        assert len(r.date) == 10 and r.text[:12].count(":") == 2 and "." in r.text[:12]
+
+
+def test_render_lines_single_entry_point():
+    from leafquant_monitor.log import STAGE_NAMES, render_lines
+    assert STAGE_NAMES is NAMES
+    ident = {
+        "source": "IC-MT5-DEMO", "strategy_id": "MT5ICSECOND-001", "account_id": "MT5-53177800",
+        "trade_learn": "0.5.9", "nautilus": "2.0.0rc7", "clock_domain": "POSIX_MONOTONIC",
+    }
+    rows = render_lines(MT5_GOLDEN.read_text().splitlines(), known={"eca1f9b0d200dcde3a8e6d64bd70089d": ident})
+    assert len(rows) == 20
+    fills = [r for r in rows if r.kind == "order_filled"]
+    assert len(fills) == 2
+    assert "滑点 0.158 bps / 决策 0.9 / 应答 457.5 / 成交 464.7 ms" in fills[0].text
+    assert all(r.stage == STAGE_NAMES[r.kind] for r in rows)
+    assert any(r.hidden_by_default for r in rows if r.kind == "order_notify")
+    assert all(not r.hidden_by_default for r in rows if r.kind == "order_filled")
+
+
+def test_translations_and_fill_timing_formatting():
+    # Status codes 1..8 per backtrader + -0.0 normalization
+    expected_statuses = {
+        "1": "已提交", "2": "已受理", "3": "部分成交", "4": "已完成",
+        "5": "已撤销", "6": "已过期", "7": "保证金不足", "8": "已拒绝",
+    }
+    for code, zh in expected_statuses.items():
+        rendered = render_record(_rec("order_notify", {
+            "client_order_id": "M1798303454002096164819",
+            "instrument_id": "BTCUSD.MT5",
+            "status": code,
+            "cumulative_filled_qty": "-0.0",
+        }))
+        assert f"状态 {zh}" in rendered.text
+        assert "累计成交 0.0" in rendered.text and "-0.0" not in rendered.text
+
+    assert render_mod.ENUMS["NO_LIQUIDITY_SIDE"] == "未知"
+    intent_trade = render_record(_rec("order_intent", {
+        "client_order_id": "M1798303454002096164819", "instrument_id": "BTCUSD.MT5", "side": "BUY",
+        "quantity": "0.01", "purpose": "trade", "quote": {"price": "49287.23", "price_currency": "USD"},
+        "pre_position": {"quantity": "0", "side": "FLAT"},
+    })).text
+    assert "用途 交易" in intent_trade and "下单前 空仓" in intent_trade and "订单 M…4819" in intent_trade
+    intent_rebal = render_record(_rec("order_intent", {
+        "client_order_id": "C1798303454002096164819", "instrument_id": "AAPL.SMART", "side": "SELL",
+        "quantity": "10", "purpose": "rebalance",
+    })).text
+    assert "用途 调仓" in intent_rebal and "订单 C…4819" in intent_rebal
+
+    detail_open = render_record(_rec("fill_detail", {
+        "trade_id": "1767212063", "client_order_id": "M1798303454002096164819", "instrument_id": "BTCUSD.MT5",
+        "realized": {"status": "not_applicable", "position_effect": "OPEN", "fee_gross_paid": "0.00", "fee_gross_rebate": "0.00"},
+    })).text
+    assert "已实现盈亏 —（开仓）" in detail_open and "not_applicable" not in detail_open
+
     fill = next(r for r in _records() if r.kind == "order_filled")
     plain = render_record(fill).text
-    assert "【订单成交】" in plain and "买入" in plain or "卖出" in plain
-    assert "延迟" not in plain  # a local view cannot compute them: no rows, not NA noise
-    unknown = render_record(fill, timing={}).text  # the service view with a missing value keeps the rows
-    assert "决策延迟：NA" in unknown and "应答延迟：NA" in unknown and "成交延迟：NA" in unknown
-    timed = render_record(fill, timing={"decision_ms": "1.2", "response_ms": "30", "reported_ms": 41}).text
-    assert "决策延迟：1.2 ms" in timed and "成交延迟：41 ms" in timed
+    assert "订单成交" in plain and ("买入" in plain or "卖出" in plain) and "决策" not in plain and "滑点" not in plain
+    assert "NO_LIQUIDITY_SIDE" not in plain and "持仓" not in plain and (fill.payload.get("trade_id") or "T1") not in plain
+    unknown = render_record(fill, timing={}).text
+    assert "滑点 NA / 决策 NA / 应答 NA / 成交 NA" in unknown
+    partial_na = render_record(fill, timing={
+        "slippage_bps": None, "decision_ms": None, "response_ms": 30, "reported_ms": None,
+        "why": {"slippage_bps": "无参考价", "decision_ms": "无行情入口时钟", "reported_ms": "无该成交"},
+    }).text
+    assert "滑点 NA（无参考价） / 决策 NA（无行情入口时钟） / 应答 30.0 / 成交 NA（无该成交） ms" in partial_na
+    timed = render_record(fill, timing={"slippage_bps": "-0.1582", "decision_ms": "1.2", "response_ms": "30", "reported_ms": 41, "why": {}}).text
+    assert "滑点 0.158 bps / 决策 1.2 / 应答 30.0 / 成交 41.0 ms" in timed
 
 
-def test_console_default_hides_bars_and_account_changes():
+def test_default_filter_rules():
+    for kind in ("run_start", "order_intent", "market_quote", "order_filled", "fill_detail", "order_rejected",
+                 "order_denied", "order_canceled", "order_expired", "exception", "lifecycle",
+                 "signal", "risk_check", "session_close", "rebalance_batch"):
+        assert kind in DEFAULT_KINDS
+    for hidden in ("order_initialized", "order_submitted", "order_accepted", "order_notify", "bar", "market_health"):
+        assert hidden not in DEFAULT_KINDS
     records = _records()
     shown = {r.kind for r in records if should_show(r)}
-    assert "bar" not in shown and "account_snapshot" not in shown and "order_filled" in shown
+    assert "bar" not in shown and "run_start" in shown and "order_filled" in shown
+    assert should_show(_rec("run_start", {"source": "S", "strategy_id": "s", "account_id": "a", "trade_learn": "1", "nautilus": "2", "clock_domain": "POSIX_MONOTONIC", "segment": 2})) is False
+    assert should_show(_rec("run_start", {"source": "S", "strategy_id": "s", "account_id": "a", "trade_learn": "1", "nautilus": "2", "clock_domain": "POSIX_MONOTONIC", "segment": 2}), show_all=True) is True
     assert any(should_show(r, account=True) for r in records if r.kind == "account_snapshot")
+    assert any(should_show(r, market=True) for r in records if r.kind == "bar")
+    assert all(should_show(r, show_all=True) for r in records)
 
 
-def _rejected(**p):
-    from leafquant_monitor.log.decode import Record
-    body = {"type": "OrderRejected", "instrument_id": "BTCUSD.TESTVENUE", "client_order_id": "C1", "event_id": "e1",
-            "ts_event": 1797670154344000000, "ts_init": 1797670154344000000, **p}
-    return Record(kind="order_rejected", run="r", seq=1, obs=1797670154344000000, ts=1797670154344000000,
-                  mono=None, payload=body, ext={}, identity={})
+def test_account_change_filter_and_0144_roundtrip_snapshots():
+    from leafquant_monitor.log import AccountChangeFilter, render_lines
+    from leafquant_monitor.log.cli import show
+
+    ident = {
+        "source": "IC-MT5-DEMO", "strategy_id": "MT5ICSECOND-001", "account_id": "MT5-53177800",
+        "trade_learn": "0.5.9", "nautilus": "2.0.0rc7", "clock_domain": "POSIX_MONOTONIC",
+    }
+    def snap(seq, ns, *, equity, balance, margin_used, positions_n, exposure=None):
+        reports = [{"instrument_id": "BTCUSD.MT5", "position_side": "LONG", "quantity": "0.01", "ts_init": ns}] * positions_n
+        ext = {"account": {"equity": equity, "balance": balance, "margin_used": margin_used}}
+        if exposure is not None:
+            ext["gross_exposure"] = {"value": exposure, "ccy": "USD", "method": "open_price", "ts": ns}
+        return json.dumps({
+            "run": "eca1f9b0d200dcde3a8e6d64bd70089d", "seq": seq, "kind": "account_snapshot", "obs": ns,
+            "p": {"state": {"account_id": "MT5-53177800", "account_type": "MARGIN",
+                            "balances": [{"currency": "USD"}], "reported": True, "ts_event": ns, "ts_init": ns},
+                  "positions": {"complete": True, "reports": reports},
+                  "open_orders": {"complete": True, "reports": []}},
+            "ext": ext,
+        })
+
+    run_start = json.dumps({"run": "eca1f9b0d200dcde3a8e6d64bd70089d", "seq": 1, "kind": "run_start",
+                            "obs": 1798303450000000000, "p": ident})
+    # Open snapshot at 01:44:14.480, two floating-equity snapshots during holding, close snapshot at 01:44:15.469
+    t_open = 1798303454480000000
+    t_float1 = 1798303454700000000
+    t_float2 = 1798303455000000000
+    t_close = 1798303455469000000
+    raw = MT5_GOLDEN.read_text().splitlines()
+    # Interleave snapshots at their timestamps
+    lines = [
+        run_start,
+        *raw[:10],
+        snap(35423, t_open, equity="1000.00", balance="1000.00", margin_used="4.93", positions_n=1, exposure="492.86"),
+        snap(35425, t_float1, equity="999.92", balance="1000.00", margin_used="4.93", positions_n=1, exposure="492.86"),
+        snap(35426, t_float2, equity="999.85", balance="1000.00", margin_used="4.93", positions_n=1, exposure="492.86"),
+        *raw[10:],
+        snap(35437, t_close, equity="999.83", balance="999.83", margin_used="0.00", positions_n=0, exposure=None),
+    ]
+
+    # Serialization roundtrip of AccountChangeFilter
+    flt = AccountChangeFilter()
+    rows = render_lines(lines, account_filter=flt)
+    restored = AccountChangeFilter.from_dict(flt.to_dict())
+    assert restored.to_dict() == flt.to_dict()
+    assert restored.admit(decode_line(snap(35438, t_close + 1000, equity="999.83", balance="999.83", margin_used="0.00", positions_n=0), ident)) is False
+
+    # Default view shows only the 2 snapshots (14.480 after open, 15.469 after close)
+    default_snaps = [r for r in rows if r.kind == "account_snapshot" and not r.hidden_by_default]
+    hidden_snaps = [r for r in rows if r.kind == "account_snapshot" and r.hidden_by_default]
+    assert len(default_snaps) == 2 and len(hidden_snaps) == 2
+    assert default_snaps[0].text.startswith("01:44:14.480") and "权益 1000.00" in default_snaps[0].text
+    assert default_snaps[1].text.startswith("01:44:15.469") and "权益 999.83" in default_snaps[1].text
+    assert all(r.need == "account" for r in hidden_snaps)
+
+    # --account and --all show all 4 snapshots
+    acc_out = io.StringIO()
+    show(lines, account=True, out=acc_out)
+    assert acc_out.getvalue().count("账户快照") == 4
+    def_out = io.StringIO()
+    show(lines, out=def_out)
+    assert def_out.getvalue().count("账户快照") == 2
 
 
-def test_market_closed_rejection_reads_in_chinese_from_one_place():
+def test_market_closed_and_reason_class_in_chinese():
     from leafquant_monitor.log.render import reason_text
-    text = render_record(_rejected(reason="MARKET_CLOSED: exchange session is closed")).text
-    assert "原因：市场休市（exchange session is closed）" in text and "MARKET_CLOSED" not in text
+    rejected = _rec("order_rejected", {
+        "type": "OrderRejected", "instrument_id": "BTCUSD.TESTVENUE", "client_order_id": "C1",
+        "event_id": "e1", "ts_event": T0, "ts_init": T0, "reason": "MARKET_CLOSED: exchange session is closed",
+    })
+    text = render_record(rejected).text
+    assert "原因 市场休市（exchange session is closed）" in text and "MARKET_CLOSED" not in text
     assert reason_text("MARKET_CLOSED") == "市场休市"
-    assert reason_text("MARKET_CLOSED: broker rejected the order (10018)") == "市场休市（broker rejected the order (10018)）"
-    assert reason_text("insufficient margin") == "insufficient margin"  # an unknown reason stays as written
+    assert "类别 涨停" in render_record(_rec("order_rejected", {
+        "type": "OrderRejected", "instrument_id": "X", "client_order_id": "C1", "event_id": "e1",
+        "ts_event": T0, "ts_init": T0, "reason": "x", "reason_class": "limit_up",
+    })).text
 
 
-def test_reason_class_is_shown_in_chinese():
-    assert "原因类别：涨停" in render_record(_rejected(reason="x", reason_class="limit_up")).text
-    assert "原因类别：停牌" in render_record(_rejected(reason_class="suspended")).text
+def test_console_emitter_bounded_cache_and_cross_day():
+    idx = TimingIndex(max_orders=2)
+    for n in range(5):
+        idx.feed(_rec("order_intent", {
+            "client_order_id": f"M{n:020d}", "instrument_id": "BTCUSD.MT5", "side": "BUY",
+            "decision_mono_ns": 100 + n, "submit_mono_ns": 110 + n, "timing_origin": "tl_callback_entry",
+        }))
+    assert len(idx._orders) == 2
+
+    buf = io.StringIO()
+    emitter = ConsoleLogEmitter(stream=buf, max_orders=4)
+    day1 = 1798303454000000000  # 2026-12-27 01:44:14 JST
+    day2 = day1 + 24 * 3600 * 1_000_000_000  # 2026-12-28 01:44:14 JST
+    emitter.emit(_rec("lifecycle", {"phase": "started"}, ts=day1, obs=day1))
+    emitter.emit(_rec("bar", {"i": "BTCUSD.MT5", "o": "1", "h": "1", "l": "1", "c": "1"}, ts=day1, obs=day1))
+    emitter.emit(_rec("lifecycle", {"phase": "stopped"}, ts=day2, obs=day2))
+    out = buf.getvalue().splitlines()
+    assert out[0] == "── 2026-12-27（东京） ──"
+    assert "运行状态" in out[1] and "K线" not in buf.getvalue()
+    assert out[2] == "── 2026-12-28（东京） ──"
+    assert "运行状态" in out[3]
+
+
+def test_golden_mt5_roundtrip_console_equals_cli_and_matches_reference():
+    from leafquant_monitor.log.cli import show
+
+    ident = {
+        "source": "IC-MT5-DEMO", "strategy_id": "MT5ICSECOND-001", "account_id": "MT5-53177800",
+        "trade_learn": "0.5.9", "nautilus": "2.0.0rc7", "clock_domain": "POSIX_MONOTONIC",
+    }
+    raw_lines = MT5_GOLDEN.read_text().splitlines()
+    run_start = json.dumps({
+        "run": "eca1f9b0d200dcde3a8e6d64bd70089d", "seq": 1, "kind": "run_start",
+        "obs": 1798303450000000000, "p": ident,
+    })
+    lines = [run_start, *raw_lines]
+
+    cli_buf = io.StringIO()
+    show(lines, out=cli_buf)
+
+    console_buf = io.StringIO()
+    emitter = ConsoleLogEmitter(stream=console_buf)
+    for line in lines:
+        emitter.emit(decode_line(line, ident if '"run_start"' not in line else None))
+    emitter.flush()
+
+    assert console_buf.getvalue() == cli_buf.getvalue()
+    rendered_lines = console_buf.getvalue().splitlines()
+    assert rendered_lines[0] == "── 2026-12-27（东京）  MT5ICSECOND-001 / 账户 MT5-53177800 ──"
+    assert "运行开始" in rendered_lines[1] and "来源 IC-MT5-DEMO" in rendered_lines[1] and "TradeLearn 0.5.9" in rendered_lines[1]
+    fill1 = next(l for l in rendered_lines if "订单成交" in l and "M…4819" in l)
+    assert fill1 == "01:44:14.353  订单成交    买入 0.01 BTCUSD.MT5 @49286.45  费用 0.00 USD  订单 M…4819  滑点 0.158 bps / 决策 0.9 / 应答 457.5 / 成交 464.7 ms"
+    fill2 = next(l for l in rendered_lines if "订单成交" in l and "M…0820" in l)
+    assert fill2 == "01:44:15.367  订单成交    卖出 0.01 BTCUSD.MT5 @49269.02  费用 0.00 USD  订单 M…0820  滑点 -0.832 bps / 决策 1.8 / 应答 452.9 / 成交 459.4 ms"
+    assert any("成交明细" in l and "—（开仓）" in l and "M…4819" in l and "1767212063" not in l for l in rendered_lines)
+    assert any("成交明细" in l and "-0.17 USD" in l and "毛盈亏 -0.17" in l and "M…0820" in l and "1767212079" not in l for l in rendered_lines)
+    for forbidden in (">>> [", "|-- [", "MARKET_HEALTH", "not_applicable", "NO_LIQUIDITY_SIDE", "-0.0 ", "【", "持仓 2196279264"):
+        assert forbidden not in console_buf.getvalue()

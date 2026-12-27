@@ -242,7 +242,7 @@ def test_rebalance_batch_records_decode_render_and_terminals_need_outcome(tmp_pa
     batch = [r for r in records if r.kind == "rebalance_batch"]
     assert [r.payload["phase"] for r in batch] == ["started", "selling", "completed"]
     assert batch[1].payload["orders"] == ["C-1", "C-2"] and batch[2].payload["status"] == "partial"
-    assert render_record(batch[0]).text.startswith("【调仓批次】")
+    assert render_record(batch[0]).text.split()[1] == "调仓批次" and "\n" not in render_record(batch[0]).text
     with pytest.raises(InvalidRecord, match="outcome_id"):
         logger.log_rebalance("B2", "aborted", status="failed", reason="gateway down")
         decoder.feed(recorder.lines[-1])
