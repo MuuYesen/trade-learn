@@ -4,7 +4,7 @@ import importlib
 from typing import Any
 
 
-from tradelearn.engine import analyzers, feeds, indicators, observers, sizers, stores
+from tradelearn.engine import analyzers, feeds, fillers, indicators, observers, sizers, stores
 from tradelearn.engine.analyzer import Analyzer
 from tradelearn.engine.base import TimeFrame
 from tradelearn.engine.cerebro import Cerebro, OptReturn
@@ -76,6 +76,7 @@ __all__ = [
     "TimeFrame",
     "Analyzer",
     "feeds",
+    "fillers",
     "indicators",
     "ind",
     "analyzers",
