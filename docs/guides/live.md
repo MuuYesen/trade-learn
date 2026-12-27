@@ -281,3 +281,29 @@ cerebro.broker.setrisk(
 风控在运行本机执行并写交易日志。启用风控时，保持本地日志开启，远端发送可以独立关闭。若回测只有 OHLCV，按报价年龄或点差设限会因缺少双边价格或精度而拒单。需验证原生执行细节时使用官方 Nautilus 离线回放。
 
 启用实盘日志时，启动校验要求执行网关实现风控读取、准入及拒单清理接口，并要求策略已绑定 `monitor_logger`。配置 `setrisk` 时必须启用本地日志，缺少所需接口会在策略启动时列出。
+
+## 执行算法：TWAP
+
+按时间等分拆单，沿用 Backtrader 的下单写法，参数名与 Nautilus 原生 TWAP 一致。
+
+```python
+cerebro.broker.setexecution("twap", horizon_secs=300, interval_secs=30)   # 默认，作用于独立 Market 单
+self.buy(size=100)                                                         # 继承默认
+self.buy(size=100, execution="twap", horizon_secs=120)                     # 显式 TWAP，未给的参数取默认
+self.buy(size=100, execution="twap", horizon_secs=120, interval_secs=20)
+self.buy(size=100, execution=None)                                         # 此笔不拆
+cerebro.broker.setexecution(None)                                          # 清除默认
+```
+
+规则取自 Nautilus 2.0.0rc7 原生 `TwapAlgorithm`：
+
+- 片数 `n = floor(horizon_secs / interval_secs)`，每片 `总量 / n` 按品种数量小数位向零取整，余量作为额外一片放在 `n × interval_secs` 时刻，首片立即释放，最后一片是父单本体。
+- 每片经 Nautilus 风控；子单被拒绝、撤销或过期时，若父单尚未交出，其未成交量回补到父单。
+- 撤销父单只停止尚未释放的片，已经发出的子单各自成交或终止。
+- 每片数量小于最小数量或数量增量时整笔直接提交，不拆。
+
+只支持独立 Market 单。限价、止损、括号、OCO 和延迟发送的订单传 `execution="twap"` 会报错；Broker 默认只作用于独立 Market 单，其它订单类型不受影响。参数缺失、`horizon_secs < interval_secs`、非有限或非正数、与原生 `exec_algorithm_id` 同时给出，下单前报错，不会静默忽略。
+
+实盘由 `NautilusStore` 在启动 Node 时向官方节点注册 Python 版 `TWAP` 算法（`tradelearn_runtime.exec_algorithms`）。拆单计划只有一份实现（`tradelearn.core.execution_algo.plan_twap`），回测和实盘共用。下单时若算法尚未进入运行状态，TradeLearn 在送出前报错，因为 Nautilus 对尚未运行的算法会静默丢弃指令。同一个父单只在 `TradeLearn` 日志里记一次策略信号与风控检查，每个子单发送前写一条 `order_intent`，其 `details` 带父单 ID、序号和计划偏移，并继承父单的 `trace_id`。`setrisk` 的仓位、敞口和每日笔数按父单检查一次；`max_order_rate`、`max_notional_per_order` 由 Nautilus 对每个实际发出的子单检查。
+
+回测状态：当前回测 broker 对 TWAP 明确报 `NotImplementedError`，拆单撮合随回测成本批次落地后开放。
