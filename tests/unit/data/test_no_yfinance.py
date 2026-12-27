@@ -9,4 +9,5 @@ def test_legacy_query_package_is_removed() -> None:
     package = repo_root / "tradelearn" / "query"
 
     assert not (package / "query.py").exists() and not (package / "tec").exists()
-    assert sorted(p.name for p in package.glob("*.py")) == ["__init__.py", "_client.py", "_restricted.py"]
+    names = sorted(p.name for p in package.glob("*.py"))
+    assert names == ["__init__.py", "_client.py", "_restricted.py"]
