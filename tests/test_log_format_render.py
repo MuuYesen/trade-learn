@@ -533,3 +533,82 @@ def test_render_float_noise_cleanup_and_signal_precision():
     for row in sample_signals:
         assert "999999" not in row.text and "0000000" not in row.text
     assert "fast 47112.73  slow 47113.77" in sample_signals[0].body
+
+
+def test_mt5_native_rejection_and_fatal_stop_agree_at_every_log_exit():
+    from leafquant_monitor.log.cli import show
+    from leafquant_monitor.log.render import render_lines
+
+    # Reason strings from the real MT5 segment, with synthetic event identities.
+    identity = {"source": "MT5", "strategy_id": "test", "account_id": "test",
+                "trade_learn": "0.5.9", "nautilus": "2.0.0rc7", "clock_domain": "POSIX_MONOTONIC"}
+    events = [
+        ("run_start", identity),
+        ("order_rejected", {
+            "type": "OrderRejected", "client_order_id": "C1", "instrument_id": "BTCUSD.MT5",
+            "event_id": "e1", "ts_event": T0, "ts_init": T0, "reason": "MT5 rejected the order (10019)",
+        }),
+        ("lifecycle", {"phase": "fatal_stop", "reason": "order rejected"}),
+    ]
+    lines = [json.dumps({"kind": kind, "run": "r", "seq": seq, "obs": T0, "p": payload})
+             for seq, (kind, payload) in enumerate(events, 1)]
+    rows = render_lines(lines)
+    assert "原因 资金不足（10019）" in rows[1].text
+    assert "熔断停机" in rows[2].text and "原因 订单被拒" in rows[2].text
+
+    console = io.StringIO()
+    emitter = ConsoleLogEmitter(stream=console)
+    for line in lines:
+        emitter.emit(decode_line(line, identity))
+    emitter.flush()
+    cli = io.StringIO()
+    show(lines, out=cli)
+    assert console.getvalue() == cli.getvalue()
+    assert cli.getvalue().splitlines()[1:] == [row.text for row in rows]
+    raw = io.StringIO()
+    show(lines, out=raw, raw=True)
+    assert raw.getvalue().splitlines() == lines
+
+
+def test_broker_reason_codes_and_unknown_details():
+    from leafquant_monitor.log import reason_text
+
+    for raw, expected in (
+        ("MT5 10004", "重新报价（10004）"),
+        ("MT5 10030", "无效的订单成交方式（10030）"),
+        ("MT5 10046", "禁止对冲持仓（10046）"),
+        ("TRADING_BAD_VOLUME: below lot minimum", "无效的交易量（below lot minimum）"),
+        ("NOT_ENOUGH_MONEY", "资金不足"),
+        ("IBKR 201: insufficient equity", "订单被拒（201：insufficient equity）"),
+        ("IBKR 110", "价格不符合最小变动单位（110）"),
+        ("IB reports Inactive after a venue notice", "收到券商通知后，订单状态为未激活"),
+        ("Order rejected - Reason: restricted for this account", "订单被拒（restricted for this account）"),
+        ("MT5 rejected the order (10005)", "MT5 rejected the order（10005）"),
+        ("IBKR 10019: broker detail", "broker detail（10019）"),
+        ("NEW_VENUE_CODE: broker detail", "broker detail（NEW_VENUE_CODE）"),
+        ("NEW_VENUE_CODE", "NEW_VENUE_CODE"),
+        ("free-form: broker detail", "free-form: broker detail"),
+    ):
+        assert reason_text(raw) == expected
+    rejected = _rec("order_rejected", {"reason": "110", "instrument_id": "ES.IBKR"})
+    assert "原因 价格不符合最小变动单位（110）" in render_record(rejected).text
+    ambiguous = _rec("order_rejected", {"reason": "110", "instrument_id": "ES.TEST"})
+    assert "原因 110" in render_record(ambiguous).text
+
+
+def test_lifecycle_and_local_risk_reasons_use_the_shared_translation():
+    lifecycle = render_record(_rec("lifecycle", {
+        "phase": "halted", "state": "reduce_only", "reason": "abnormal_exit: RuntimeError",
+    })).text
+    assert "已停止交易 只减仓" in lifecycle
+    assert "异常退出（RuntimeError）" in lifecycle
+    risk = render_record(_rec("risk_check", {
+        "passed": False, "reason": "max_orders_per_day: 6 / 5",
+    })).text
+    assert "不通过" in risk and "每日订单数上限（6 / 5）" in risk
+    assert "原因 提交订单失败（ValueError）" in render_record(_rec("exception", {
+        "message": "submission failed (ValueError)",
+    })).text
+    assert "总回撤 0.20 / 0.10" in render_record(_rec("risk_check", {
+        "passed": False, "reason": "总回撤 0.20 / 0.10",
+    })).text

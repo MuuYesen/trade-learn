@@ -51,6 +51,8 @@ tradelearn logs -f                   # 持续读取新写入的行
 tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradelearn/nautilus）
 ```
 
+控制台、`tradelearn logs` 和 Ledger 共用同一份原因映射。已知的券商拒单、生命周期和本地风控原因显示中文，例如 MT5 的 `10019` 显示为「资金不足（10019）」。未知代码带有原文时显示「原文（代码）」，只有代码时保留代码。`--raw` 可查看原始 JSONL。
+
 上面那条成交渲染后：
 
 ```
