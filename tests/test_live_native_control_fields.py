@@ -28,7 +28,7 @@ def submit_fields(kind,fields,host=None):
     (bt.Order.Stop,{'trigger_type':'LAST_PRICE'},'trigger_type','LAST_PRICE'),
     (bt.Order.StopLimit,{'trigger_type':'BID_ASK'},'trigger_type','BID_ASK'),
     (bt.Order.Limit,{'emulation_trigger':'BID_ASK'},'emulation_trigger','BID_ASK'),
-    (bt.Order.Limit,{'exec_algorithm_id':'TWAP','exec_algorithm_params':{'horizon_secs':'60','interval_secs':'5'}},'exec_algorithm_id','TWAP'),
+    (bt.Order.Limit,{'exec_algorithm_id':'VWAP','exec_algorithm_params':{'horizon_secs':'60','interval_secs':'5'}},'exec_algorithm_id','VWAP'),
 ])
 def test_typed_field_compiles_to_actual_native_factory_and_recovery(kind,fields,attribute,expected):
     host,request,native=submit_fields(kind,fields)
@@ -47,7 +47,7 @@ def test_typed_field_compiles_to_actual_native_factory_and_recovery(kind,fields,
     ({'emulation_trigger':'NOT_A_TRIGGER'},'emulation'),
     ({'exec_algorithm_id':True},'algorithm'),
     ({'exec_algorithm_params':{'interval_secs':'5'}},'algorithm'),
-    ({'exec_algorithm_id':'TWAP','exec_algorithm_params':{'interval_secs':5}},'algorithm'),
+    ({'exec_algorithm_id':'VWAP','exec_algorithm_params':{'interval_secs':5}},'algorithm'),
 ])
 def test_invalid_typed_control_is_rejected_before_submitted_or_submit(fields,match):
     host=native_host()
@@ -74,7 +74,7 @@ def test_display_precision_is_checked_without_rounding_or_quantity_change():
     ('exec_algorithm_params',{'horizon_secs':'60','interval_secs':'9'}),
 ])
 def test_native_recovery_rejects_each_changed_admission_field(field,bad):
-    fields=dict(display_qty=.05,trigger_type='LAST_PRICE',emulation_trigger='BID_ASK',exec_algorithm_id='TWAP',exec_algorithm_params={'horizon_secs':'60','interval_secs':'5'})
+    fields=dict(display_qty=.05,trigger_type='LAST_PRICE',emulation_trigger='BID_ASK',exec_algorithm_id='VWAP',exec_algorithm_params={'horizon_secs':'60','interval_secs':'5'})
     host,request,native=submit_fields(bt.Order.StopLimit,fields)
     proof=_native_route_proof(native,{'position_id':None})
     assert field in proof
@@ -84,7 +84,7 @@ def test_native_recovery_rejects_each_changed_admission_field(field,bad):
 
 def test_native_control_proof_roundtrips_in_existing_intent_journal(tmp_path):
     from tradelearn_runtime.intents import IntentJournal
-    host,request,native=submit_fields(bt.Order.Limit,dict(display_qty=.05,emulation_trigger='BID_ASK',exec_algorithm_id='TWAP',exec_algorithm_params={'horizon_secs':'60','interval_secs':'5'}))
+    host,request,native=submit_fields(bt.Order.Limit,dict(display_qty=.05,emulation_trigger='BID_ASK',exec_algorithm_id='VWAP',exec_algorithm_params={'horizon_secs':'60','interval_secs':'5'}))
     proof=_native_route_proof(native,{'position_id':None})
     journal=IntentJournal(tmp_path/'intents.sqlite',identity='FIELDS-TEST')
     try:

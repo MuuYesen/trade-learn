@@ -149,6 +149,10 @@ class Backtest:
         self._sizer_spec = (FixedSize, {})
         self.broker = RustBroker(cash=cash, commission=commission, match_mode=match_mode)
         self.broker.configure_matching(trade_on_close=self.trade_on_close)
+        self.broker.execution_unavailable_reason = (
+            "Lite does not support execution algorithms (TWAP); use the Engine "
+            "(tradelearn.engine) with cerebro.broker.setexecution(...) or execution= on the order"
+        )
         self.broker.set_storage(self._storage)
         self.analyzers = {}
         self.runtime_config = BacktestRuntimeConfig.from_owner(self)

@@ -87,6 +87,10 @@ class FakeNode:
     def __init__(self, events, error=None):
         self.events, self.error = events, error
         self.actor = None
+        self.exec_algorithms = []
+
+    def add_exec_algorithm(self, algorithm):
+        self.exec_algorithms.append(algorithm)
 
     def add_strategy(self, actor):
         self.actor = actor
@@ -153,9 +157,10 @@ def test_sync_run_rejects_existing_event_loop_without_side_effects(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize('logged', [False, True, 'plain'])
+@pytest.mark.parametrize('logged', [False, True, 'plain', 'risk_sizing'])
 def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monkeypatch, logged):
-    if logged:
+    risk_sizing = logged == 'risk_sizing'
+    if logged and not risk_sizing:
         pytest.importorskip('tradelearn._rust')
     from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
     from nautilus_trader.model import AccountType, OmsType, Money, Currency, Bar, BarType, Price, Quantity
@@ -165,15 +170,17 @@ def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monk
     bar_type = BarType.from_str('BTCUSDT.BINANCE-1-MINUTE-LAST-EXTERNAL')
     native = BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
     from nautilus_trader.execution import FixedFeeModel
-    native.add_venue(instrument.id.venue, OmsType.NETTING, AccountType.CASH,
-                     [Money(10000, Currency.from_str('USDT'))],
-                     fee_model=FixedFeeModel(Money(0, Currency.from_str('USDT'))))
+    currency = Currency.from_str('USDT')
+    native.add_venue(instrument.id.venue, OmsType.NETTING, AccountType.MARGIN if risk_sizing else AccountType.CASH,
+                     [Money(10000, currency)], base_currency=currency if risk_sizing else None,
+                     fee_model=FixedFeeModel(Money(0, currency)))
     native.add_instrument(instrument)
     native.add_data([Bar(bar_type, Price.from_str('10.00'), Price.from_str('10.00'),
                          Price.from_str('10.00'), Price.from_str('10.00'), Quantity.from_str('1.000000'),
                          i * 60_000_000_000, i * 60_000_000_000) for i in range(1, 4)])
     calls = []
     stopped = []
+    native_sizes = []
     class Business(TradeLogStrategy if logged is True else bt.Strategy):
         params = (('period', 2),)
         def __init__(self, label):
@@ -182,23 +189,42 @@ def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monk
             calls.append(('start',))
         def next(self):
             calls.append(('next', self.data.close[0]))
+            if risk_sizing and len(self.data) == 1:
+                terms = self.broker.getinstrument(self.data)
+                assert terms["settlement_currency"] == "USDT"
+                with pytest.raises(TypeError):
+                    terms["size_increment"] = 1
+                self.buy()
             if len(self.data) == 2:
                 engine.runstop()
         def stop(self):
             calls.append(('stop',))
-    a = store(tmp_path)
+    a = store(tmp_path, account_provider='native') if risk_sizing else store(tmp_path)
     engine = bt.Cerebro()
     engine.setbroker(a.getbroker())
     engine.adddata(_as_feed(a.getdata(bar_type)))
     engine.addstrategy(Business, 'hello', period=3)
+    if risk_sizing:
+        engine.addsizer(bt.sizers.RiskSizer, stop=8.0)
     class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
         def add_strategy(self, actor):
             self.actor = actor
             native.add_strategy(actor)
         def handle(self):
             return SimpleNamespace(stop=lambda: stopped.append(True))
         async def run_async(self):
-            native.run()
+            if risk_sizing:
+                native.run(end=60_000_000_000, streaming=True)
+                # Let the existing persistence worker admit the first bar's order.
+                await asyncio.gather(*tuple(self.actor._tasks))
+                native.run(start=120_000_000_000, streaming=True)
+                native_sizes.extend(order.quantity.as_decimal() for order in native.cache.orders())
+                native.end()
+            else:
+                native.run()
         def dispose(self):
             nonlocal native
             try:
@@ -209,7 +235,14 @@ def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monk
                 self.actor = None
                 native = None
     monkeypatch.setattr(a, '_build_node', ReplayNode)
-    [business] = engine.run(monitor=True) if logged == 'plain' else (engine.run(monitor=False) if logged is False else engine.run())
+    if risk_sizing or logged is False:
+        [business] = engine.run(monitor=False)
+    elif logged == 'plain':
+        [business] = engine.run(monitor=True)
+    else:
+        [business] = engine.run()
+    if risk_sizing:
+        assert native_sizes == [50]
     assert native is None, 'fixture retained its unsendable simulator'
     assert business.broker is a.getbroker()
     assert isinstance(business.broker, NautilusBroker)
@@ -219,7 +252,7 @@ def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monk
     assert stopped == [True]
     assert [item[0] for item in a.get_notifications()] == ['STARTING', 'RUNNING', 'STOPPED']
 
-    if logged:
+    if logged and not risk_sizing:
         assert business.monitor_logger is a._host.logger
         assert business.monitor_config.context['run_id'] == a._host.logger.run_id
     else:
@@ -243,6 +276,7 @@ def test_tradelog_strategy_no_super_has_generated_local_context(tmp_path, monkey
     async def run():
         # Constructing the real Runtime exercises the unchanged param metaclass
         # and observer assembly; no broker or network calls are made.
+        a.getbroker().bind_gateway(node.actor)
         node.actor.frontend = StrategyRuntime(
             node.actor._business_cls, feeds={'BTCUSDT.BINANCE': 'bar'},
             broker=a.getbroker(), parameters=node.actor._parameters)
@@ -387,6 +421,7 @@ def test_engine_monitor_assembles_one_logger_and_joins_sender(tmp_path, monkeypa
     engine = engine_for(a, Business, period=3)
     node = FakeNode([])
     async def run():
+        a.getbroker().bind_gateway(node.actor)
         node.actor.frontend = StrategyRuntime(
             node.actor._business_cls, feeds={'BTCUSDT.BINANCE': 'bar'},
             broker=a.getbroker(), parameters=node.actor._parameters)
@@ -428,3 +463,12 @@ def test_private_factories_are_not_accepted_by_official_store(tmp_path):
         NautilusStore(official.config,
             data_factories={'BINANCE': object()}, exec_factories=official.exec_factories,
             state_dir=tmp_path)
+
+
+def test_risk_sizer_requires_account_provider_before_building_node(tmp_path, monkeypatch):
+    a = store(tmp_path)
+    engine = engine_for(a)
+    engine.addsizer(bt.sizers.RiskSizer, stop=8)
+    monkeypatch.setattr(a, "_build_node", lambda: pytest.fail("missing provider reached node build"))
+    with pytest.raises(ValueError, match="RiskSizer requires an authoritative account provider"):
+        engine.run(monitor=False)

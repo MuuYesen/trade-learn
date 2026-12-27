@@ -62,6 +62,7 @@ def test_actual_native_configured_calendar_replay_matches_fixed_bt(tmp_path,monk
     engine.add_timer(bt.timer.SESSION_END,strats=True,marker='end')
     engine.addstrategy(build(bt,rows,notices))
     class ReplayNode:
+        def add_exec_algorithm(self,algorithm):n.add_exec_algorithm(algorithm)
         def add_strategy(self,actor):self.actor=actor;n.add_strategy(actor)
         def handle(self):return NS(stop=lambda:None)
         async def run_async(self):n.run()

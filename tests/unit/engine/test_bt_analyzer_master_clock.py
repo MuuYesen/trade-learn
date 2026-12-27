@@ -34,7 +34,7 @@ def reference(analyzer):
 @pytest.mark.parametrize('analyzer', ['Returns', 'SharpeRatio'])
 def test_late_secondary_source_uses_monotonic_master_clock_for_periods(analyzer):
     state = {'value': 100.0}
-    broker = SimpleNamespace(getvalue=lambda: state['value'], fundmode=False)
+    broker = SimpleNamespace(_validate_risk_startup=lambda owner: None, getvalue=lambda: state['value'], fundmode=False)
     runtime = StrategyRuntime(tl.Strategy, feeds={'A': 'bar', 'B': 'bar'}, broker=broker)
     engine = tl.Cerebro(stdstats=False)
     engine.addanalyzer(getattr(tl.analyzers, analyzer),

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from tradelearn.core.errors import ConfigurationError
+from tradelearn.core.local_risk import RiskLimits
 
 DEFAULT_MLFLOW_TRACKING_URI = "sqlite:///mlflow.db"
 DEFAULT_DATA_CACHE_DIR = Path("./data")
@@ -24,6 +25,7 @@ class TradelearnConfig:
     log_level: str = DEFAULT_LOG_LEVEL
     data_offline: bool = False
     cache_ttl_seconds: int | None = None
+    risk: RiskLimits = RiskLimits()
 
 
 def load_config(
@@ -41,6 +43,7 @@ def load_config(
         "log_level": DEFAULT_LOG_LEVEL,
         "data_offline": False,
         "cache_ttl_seconds": None,
+        "risk": {},
     }
     if include_user:
         _merge_yaml(values, Path.home() / ".tradelearn" / "config.yaml")
@@ -49,12 +52,17 @@ def load_config(
     if config_path is not None:
         _merge_yaml(values, Path(config_path))
     _merge_env(values, os.environ if env is None else env)
+    try:
+        risk = RiskLimits(**values["risk"])
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError(f"Invalid risk configuration: {exc}") from exc
     return TradelearnConfig(
         mlflow_tracking_uri=str(values["mlflow_tracking_uri"]),
         data_cache_dir=Path(values["data_cache_dir"]),
         log_level=str(values["log_level"]),
         data_offline=bool(values["data_offline"]),
         cache_ttl_seconds=_optional_int(values["cache_ttl_seconds"], "cache_ttl_seconds"),
+        risk=risk,
     )
 
 
@@ -66,7 +74,7 @@ def _merge_yaml(values: dict[str, Any], path: Path) -> None:
         import yaml
     except ImportError as exc:
         raise ConfigurationError(
-            "Reading YAML configuration requires trade-learn[research] (PyYAML)"
+            "Reading YAML configuration requires PyYAML"
         ) from exc
     try:
         loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -79,12 +87,14 @@ def _merge_yaml(values: dict[str, Any], path: Path) -> None:
 
 def _merge_mapping(values: dict[str, Any], data: Mapping[str, Any], path: Path) -> None:
     """Validate supported sections and merge their normalized fields into resolved values."""
-    allowed_top = {"mlflow", "data", "log_level"}
+    allowed_top = {"mlflow", "data", "log_level", "risk"}
     for key in data:
         if key not in allowed_top:
             raise ConfigurationError(f"Unknown config key {key!r} in {path}")
     if "log_level" in data:
         values["log_level"] = data["log_level"]
+    if "risk" in data and data["risk"] is not None:
+        values["risk"].update(_mapping(data["risk"], "risk", path))
     if "mlflow" in data:
         mlflow = _mapping(data["mlflow"], "mlflow", path)
         _reject_unknown(mlflow, {"tracking_uri"}, "mlflow", path)

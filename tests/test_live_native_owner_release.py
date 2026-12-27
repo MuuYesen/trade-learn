@@ -73,6 +73,9 @@ def test_real_native_node_dispose_releases_actor_even_with_business_result_retai
         engine.addstrategy(bt.Strategy)
         captured=[]
         class Node:
+            def add_exec_algorithm(self, algorithm):
+                native.add_exec_algorithm(algorithm)
+
             def add_strategy(self, actor):
                 captured.append(weakref.ref(actor))
                 native.add_strategy(actor)

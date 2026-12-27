@@ -560,12 +560,65 @@ class TradeLogStrategy(Strategy):
         # fill, also for strategies without bars.
         self.logger.register_instrument(self._instrument_metadata(order))
         dispatch = dict(nautilus_api_entry_mono_ns=public_anchor[0], nautilus_api_entry_utc_ns=public_anchor[1])
-        self.logger.log_order_intent(request, dispatch=dispatch, decision=self.logger.take_tl_entry(),
+        from tradelearn.core.local_risk import record_risk
+
+        decision, signal, signal_quote, risk = self.logger._take_tl_order(order.client_order_id)
+        trace = None
+        reference = self.logger._take_order_reference(order.client_order_id)
+        parent_id = getattr(order, 'parent_order_id', None)
+        if parent_id is not None:
+            trace = self.logger._order_traces.get(str(parent_id))
+        if trace is None and signal is not None:
+            from tradelearn.backtest.order_observation import quote_mid
+
+            signal['instrument_id'] = request['instrument_id']
+            signal['mid_price'] = quote_mid(signal_quote)
+            metadata = self._instrument_metadata(order) or {}
+            signal['currency'] = metadata.get('quote_currency')
+            trace = self.logger.signal(
+                signal,
+                observed_ts_ns=(decision or {}).get('observed_ts_ns', public_anchor[1]),
+                observed_mono_ns=(decision or {}).get('observed_mono_ns', public_anchor[0]),
+            )
+        if trace is not None or reference is not None:
+            self.logger.bind_order(order.client_order_id, trace, reference=reference)
+        if risk is not None:
+            record_risk(self.logger, risk, order.client_order_id, trace_id=trace, now_ns=public_anchor[1])
+        self.logger.log_order_intent(request, dispatch=dispatch, decision=decision,
                                      observed_ts_ns=public_anchor[1], observed_mono_ns=public_anchor[0])
         quote = None if self._monitor_cache is None else self._monitor_cache.quote(order.instrument_id)
         if quote is not None:  # the strategy's own latest quote; none in the cache = nothing written, nothing guessed
             self.logger.log_market_quote(client_order_id=order.client_order_id, instrument_id=order.instrument_id,
                                          quote=quote, observed_ts_ns=public_anchor[1], observed_mono_ns=public_anchor[0])
+
+    @property
+    def child_intent_sink(self):
+        """Writer the Store hands to TL execution algorithms: one ``order_intent`` per released child."""
+        return self
+
+    def before_submit(self, child, primary, *, seq, offset_ns):
+        """``order_intent`` of an algorithm-released child, written BEFORE it reaches the risk engine.
+
+        The release is timer driven, so there is no strategy decision entry: the record keeps the SDK submit
+        clock as its origin and inherits the parent's ``trace_id`` through ``bind_order``.
+        """
+        anchor = self._observe(lambda: (self._event_monotonic_ns(), self._wall_ns()))
+        public_anchor = self._observe(lambda: (self._event_monotonic_ns(), self._wall_ns()))
+        request = self._intent_request(child, anchor)
+        if request is None or not public_anchor:
+            return
+        parent_cid = str(primary.client_order_id)
+        trace = self.logger._order_traces.get(parent_cid)
+        if trace is not None:
+            self.logger.bind_order(child.client_order_id, trace)
+            request['trace_id'] = trace
+        self.logger.register_instrument(self._instrument_metadata(child))
+        dispatch = dict(nautilus_api_entry_mono_ns=public_anchor[0], nautilus_api_entry_utc_ns=public_anchor[1])
+        self.logger.log_order_intent(
+            request, dispatch=dispatch,
+            details=dict(exec_spawn_id=parent_cid, exec_algorithm_id=str(child.exec_algorithm_id),
+                         spawn_seq=int(seq), planned_offset_ns=int(offset_ns)),
+            observed_ts_ns=public_anchor[1], observed_mono_ns=public_anchor[0])
 
     def _before_native_submission(self,order,position_id=None,client_id=None,params=None):
         """Executor preflight; exceptions block dispatch and are never observer-isolated."""
