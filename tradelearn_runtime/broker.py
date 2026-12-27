@@ -676,6 +676,14 @@ class NautilusBroker(_RiskBroker):
         self._check_thread()
         return self.gateway.position(getattr(data,'_symbol',data._name))
 
+    def getinstrument(self, data):
+        """Read the existing execution host's instrument facts for a bound feed."""
+        self._check_thread()
+        getter = getattr(self.gateway, "instrument_facts", None)
+        if not callable(getter):
+            raise ValueError("native instrument facts are unavailable")
+        return getter(getattr(data, "_symbol", data._name))
+
     def getcommissioninfo(self, data):
         """Return the BT sizing policy; fills retain their native reported fees."""
         self._check_thread()

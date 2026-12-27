@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 from collections import OrderedDict
 from dataclasses import asdict
+from types import MappingProxyType
 
 import sys
 
@@ -433,6 +434,34 @@ class _RuntimeBridge(RiskGateway):
         """The native clock's current UTC ns (the domain of order events and quote ts_init)."""
         clock=getattr(self,'_callback_clock',None)
         return int((clock if clock is not None else self.clock).timestamp_ns())
+
+    def instrument_facts(self, symbol):
+        """Project the bound native instrument facts used for pre-order sizing."""
+        from nautilus_trader.model import Cfd, CurrencyPair, Equity, FuturesContract
+
+        instrument_id = self._instrument_ids.get(symbol)
+        if instrument_id is None:
+            raise ValueError(f"unbound instrument: {symbol}")
+        instrument = _RuntimeBridge._read_cache(self).instrument(instrument_id)
+        if instrument is None:
+            raise ValueError(f"native instrument unavailable: {symbol}")
+        settlement = getattr(instrument, "settlement_currency", None)
+        if settlement is None and isinstance(instrument, (Cfd, CurrencyPair, Equity, FuturesContract)):
+            # rc7 exposes only quote_currency for these types, whose native
+            # settlement_currency implementations return that same currency.
+            settlement = instrument.quote_currency
+
+        minimum = instrument.min_quantity
+        maximum = instrument.max_quantity
+        return MappingProxyType({
+            "size_increment": instrument.size_increment.as_decimal(),
+            "min_quantity": minimum.as_decimal() if minimum is not None else None,
+            "max_quantity": maximum.as_decimal() if maximum is not None else None,
+            "settlement_currency": str(settlement) if settlement is not None else None,
+            "multiplier": instrument.multiplier.as_decimal(),
+            "is_inverse": instrument.is_inverse,
+            "is_quanto": instrument.is_quanto,
+        })
 
     def native_positions(self,symbol,owned_only=True):
         """Open native positions of the instrument as ``[(position_id, 'LONG'|'SHORT', Decimal quantity)]``.
