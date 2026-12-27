@@ -237,3 +237,15 @@ def test_setexecution_set_clear_and_started_guard():
 
 def test_native_params_are_round_trip_text():
     assert ExecutionSpec("twap", 0.3, 0.1).native_params() == {"horizon_secs": "0.3", "interval_secs": "0.1"}
+
+
+def test_backtest_broker_never_silently_ignores_twap():
+    from tradelearn.backtest.broker import RustBroker
+
+    broker = RustBroker()
+    broker.setexecution("twap", horizon_secs=60, interval_secs=20)
+    with pytest.raises(NotImplementedError, match="TWAP slicing"):
+        broker._submit(None, None, 1, 1.0, execution="twap", horizon_secs=60, interval_secs=20)
+    with pytest.raises(NotImplementedError, match="TWAP slicing"):
+        broker._submit(None, None, 1, 1.0)  # the broker default applies to a standalone Market order
+    assert "execution" in RustBroker._order_control_keys

@@ -239,6 +239,7 @@ def run_backtest(cerebro: Any) -> list[Any]:
     )
     if isinstance(broker, RustBroker):
         broker._risk_started = True
+        broker._execution_started = True
     try:
         return _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_context)
     except BaseException as error:
@@ -247,6 +248,7 @@ def run_backtest(cerebro: Any) -> list[Any]:
     finally:
         if isinstance(broker, RustBroker):
             broker._risk_started = False
+            broker._execution_started = False
             logger = broker._backtest_signal_log
             broker._backtest_signal_log = None
             if logger is not None:

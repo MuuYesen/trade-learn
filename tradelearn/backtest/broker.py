@@ -26,6 +26,7 @@ from tradelearn.backtest.models import ExecutedInfo, Order, Position, Trade, _no
 from tradelearn.backtest.strategy import Strategy as CoreStrategy
 from tradelearn.core.broker_events import BrokerEventPump
 from tradelearn.core.costs import FixedSlippage, PercentSlippage
+from tradelearn.core.execution_algo import EXECUTION_CONTROL_KEYS, ExecutionBroker, resolve_order_execution
 from tradelearn.core.local_risk import (
     Exposure, RiskLimits, _RiskBroker, decimal_fact, order_exposures, quote_metrics, record_risk,
 )
@@ -38,11 +39,12 @@ if TYPE_CHECKING:
     from tradelearn.backtest.strategy import Strategy
 
 
-class RustBroker(_RiskBroker):
+class RustBroker(_RiskBroker, ExecutionBroker):
     """Proxy for the high-performance Rust backtesting engine."""
 
     _RUST_MATCH_MODES = {"exact", "smart"}
     _supports_event_clock = True
+    _order_control_keys = EXECUTION_CONTROL_KEYS
 
     def __init__(
         self,
@@ -1089,6 +1091,12 @@ class RustBroker(_RiskBroker):
     ) -> Order:
         """Core submission entry point called by Strategy.buy/sell."""
         rust_order_type(exectype or Order.Market)
+        execution = resolve_order_execution(
+            self._execution_default, kwargs,
+            standalone_market=(exectype or Order.Market) == Order.Market and kwargs.get("parent") is None
+            and kwargs.get("oco") is None and bool(kwargs.get("transmit", True)))
+        if execution is not None:
+            raise NotImplementedError("TWAP slicing is not available in this backtest broker yet")
         if 'post_only' in kwargs:
             if type(kwargs['post_only']) is not bool:
                 raise TypeError('post_only must be boolean')
