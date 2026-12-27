@@ -334,6 +334,9 @@ def test_golden_mt5_roundtrip_console_equals_cli_and_matches_reference():
 
 def test_signal_and_risk_check_rendering_and_precision(tmp_path):
     from leafquant_monitor.logger import MonitorSettings, TradeLogger
+    from tests.windows_private_directory import make_private_test_directory
+
+    make_private_test_directory(tmp_path)
 
     sig_line = render_record(_rec("signal", {
         "trace_id": "t1", "side": "BUY", "instrument_id": "BTCUSD.MT5",

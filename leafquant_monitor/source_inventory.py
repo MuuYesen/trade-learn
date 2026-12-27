@@ -5,7 +5,7 @@ TRANSPORT_MODULES = ('__init__.py', 'sqs_transport.py', 'source_file_contract.py
                      'source_file_sender.py', 'archive_receipt_client.py', 'filesystem.py')
 # The reader side (Monitor, Batcher, Ledger) decodes through ``leafquant_monitor.log``. The package reads its format
 # description (format.json) at import, so that data file belongs to the closure as much as the modules do.
-LOG_MODULES = ('__init__.py', 'decode.py', 'declared.py', 'render.py', 'timing.py', 'format.json')
+LOG_MODULES = ('__init__.py', 'decode.py', 'declared.py', 'execution.py', 'render.py', 'timing.py', 'format.json')
 
 
 # The adapter descriptors (schema, reader and the official descriptors) are read by ``source_file_contract``.
