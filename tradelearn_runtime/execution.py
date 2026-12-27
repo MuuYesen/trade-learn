@@ -344,7 +344,7 @@ class _RuntimeBridge(RiskGateway):
         self.frontend_broker._monitoring = self._monitor_enabled
         self.frontend_broker._validate_risk_gateway()
         limits = self.frontend_broker._risk_limits
-        if limits.max_daily_loss is not None or limits.max_orders_per_day is not None:
+        if limits.observes_equity or limits.max_orders_per_day is not None:
             self.frontend_broker._order_risk().bind(self.intent_journal)
         self.frontend=StrategyRuntime(self._business_cls,feeds=self._feeds,
                                    broker=self.frontend_broker,parameters=self._parameters,
@@ -487,7 +487,7 @@ class _RuntimeBridge(RiskGateway):
         return dict(bid=float(bid),ask=float(ask),mid=float((bid+ask)/2),ts_event=int(tick.ts_event),ts_init=int(tick.ts_init))
 
     def on_strategy_quote(self,quote):
-        if self.frontend is not None and self.frontend_broker is not None and self.frontend_broker._risk_limits.max_daily_loss is not None:
+        if self.frontend is not None and self.frontend_broker is not None and self.frontend_broker._risk_limits.observes_equity:
             self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         symbol=next((s for s,bound in self._instrument_ids.items() if bound==quote.instrument_id),None)
         if symbol is None or self._feeds.get(symbol)!='tick':
@@ -550,7 +550,7 @@ class _RuntimeBridge(RiskGateway):
 
     def _on_bar_check(self,symbol,event):
         if self._stopping or self.frontend.failed:return
-        if self.frontend_broker._risk_limits.max_daily_loss is not None:
+        if self.frontend_broker._risk_limits.observes_equity:
             self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         import pandas as pd
         self._bar_check_timers.pop(symbol,None)
@@ -582,7 +582,7 @@ class _RuntimeBridge(RiskGateway):
 
     def on_strategy_bar(self,bar):
         if self._stopping or self.frontend.failed:return
-        if self.frontend_broker is not None and self.frontend_broker._risk_limits.max_daily_loss is not None:
+        if self.frontend_broker is not None and self.frontend_broker._risk_limits.observes_equity:
             self.frontend_broker._observe_risk_day(self.native_now_ns(), self._risk_account())
         import pandas as pd
         try:

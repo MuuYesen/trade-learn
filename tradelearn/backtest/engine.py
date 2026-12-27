@@ -433,7 +433,7 @@ def _run_backtest_runtime(cerebro, runtime, runtime_config, bind_strategy_contex
     end_terminal_order_suppression = (
         getattr(broker, "end_terminal_order_suppression", None) if broker else None
     )
-    has_daily_loss = isinstance(broker, RustBroker) and broker._risk_limits.max_daily_loss is not None
+    has_daily_loss = isinstance(broker, RustBroker) and broker._risk_limits.observes_equity
 
     def observe_risk_day(i):
         if has_daily_loss:

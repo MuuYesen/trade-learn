@@ -303,9 +303,19 @@ class NautilusBroker(_RiskBroker):
             raise RuntimeError('live monitoring requires monitor_logger on strategy')
         self._risk_validated = True
 
+    def reset_drawdown(self):
+        """Release the max_drawdown breaker and restart the peak from the current equity."""
+        account = self.gateway._risk_account()
+        equity = None if account.get('stale') else decimal_fact(account.get('equity'))
+        now_ns = self.gateway.native_now_ns()
+        state, reason = self._order_risk().reset_drawdown(equity)
+        self.owner.monitor_logger.log_lifecycle(
+            'risk_state', state=state, reason=reason, observed_ts_ns=now_ns,
+        )
+
     def _observe_risk_day(self, now_ns, account):
         risk = self._order_risk()
-        if risk.limits.max_daily_loss is None:
+        if not risk.limits.observes_equity:
             return
         equity = None if account.get('stale') else decimal_fact(account.get('equity'))
         _, transition = risk.observe(now_ns=now_ns, equity=equity)

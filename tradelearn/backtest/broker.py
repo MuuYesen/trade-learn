@@ -303,7 +303,7 @@ class RustBroker(_RiskBroker):
                 raise ValueError('unknown, repeated or conflicting native cash acknowledgement')
             seen.add(cid)
             if kind=='add':
-                if self._risk_limits.max_daily_loss is not None:
+                if self._risk_limits.observes_equity:
                     self._order_risk().add_cash_flow(decimal_fact(amount))
                 if not self._fundval:raise ValueError('native cash flow requires a nonzero prior fund unit')
                 shares+=amount/self._fundval
@@ -1234,8 +1234,19 @@ class RustBroker(_RiskBroker):
             )
         return logger
 
+    def reset_drawdown(self, owner):
+        """Release the max_drawdown breaker and restart the peak from the current equity.
+
+        Call from the strategy with itself as owner: ``self.broker.reset_drawdown(self)``.
+        """
+        now_ns = self._stamp_to_ns(self._submission_datetime(owner, None))
+        state, reason = self._order_risk().reset_drawdown(decimal_fact(self.getvalue()))
+        logger = self._backtest_order_log(owner)
+        if logger is not None:
+            logger.log_lifecycle('risk_state', state=state, reason=reason, observed_ts_ns=now_ns)
+
     def _observe_simulated_risk_day(self, owner, now_ns):
-        if self._risk_limits.max_daily_loss is not None:
+        if self._risk_limits.observes_equity:
             _, transition = self._order_risk().observe(
                 now_ns=now_ns, equity=decimal_fact(self.getvalue()),
             )
