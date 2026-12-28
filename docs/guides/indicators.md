@@ -13,7 +13,7 @@
 | `tradelearn.indicators.tdx` | MyTT 固定提交 71 个函数，基础函数与组合分列 | 67 项：39 个基础算子、28 个组合 | 对照真实固定 MyTT 批量源码，修正旧 TL 简化公式/暖机/舍入/单位；CONST/RET/TOPRANGE/LOWRANGE 不合格 |
 | KunQuant | 0.1.12 实包：Alpha101 注册82项，Alpha158默认配置158个特征；没有Alpha191 | macOS arm64 定向修正产物通过真实23项原生资格；内部显式产物接口 | 按用户最新决定直接采用所提供的101/158口径，不适配旧TL排名，不自建或更名Alpha191；平台、编译配置、表达式及产物SHA必须匹配 |
 
-完整逐项输入、参数、输出、暖机、拒绝原因在源码 [capabilities.json](../../tradelearn/indicators/capabilities.json)。上游版本、提交、文件摘要及 Alpha101 缺项见[本轮固定来源记录](../../../../../docs/参考资料/paseo-session-records/20261112-two-goals/TL2/upstream-source-inventory.json)。公共支持按已测 profile 解释，不代表所有参数组合、全部上游函数、Linux 或现役策略已验收。上游更多能力继续逐项适配，TDX 的 CONST 使用未来最终值，RET 是非序列标量访问器，TOPRANGE/LOWRANGE 的全历史搜索尚无合格有界状态，均不公开。TDX 输入条件限定非缺失布尔值，REF/DIFF 拒绝负数未来引用；批量空输入统一返回空结果，规范化上游 DMA/CROSS/XSII 的空输入缺陷。
+完整逐项输入、参数、输出、暖机、拒绝原因在源码 [capabilities.json](../../tradelearn/indicators/capabilities.json)。公共支持按已测 profile 解释，不代表所有参数组合、全部上游函数、Linux 或现役策略已验收。上游更多能力继续逐项适配，TDX 的 CONST 使用未来最终值，RET 是非序列标量访问器，TOPRANGE/LOWRANGE 的全历史搜索尚无合格有界状态，均不公开。TDX 输入条件限定非缺失布尔值，REF/DIFF 拒绝负数未来引用；批量空输入统一返回空结果，规范化上游 DMA/CROSS/XSII 的空输入缺陷。
 
 TA-Lib 使用 `TA-Lib==0.8.3`，TV 使用 `pynesys-pynecore==6.13.3`，安装配置由项目依赖入口维护。0.6.8 的数组末值 stream 接口被明确拒绝。旧 PyneCore 的 function_isolation 不可继续使用，当前接入固定 6.13.3 的 instance_state 状态向量私有接口；升级必须重新验收。
 
@@ -134,8 +134,8 @@ python -m pytest tests/unit/indicators -q
 
 套件包含完整固定 TA-Lib 范围的参考批量/前缀/常量/前导 NaN/非默认参数检查，TV 批流/隔离/缺失/重放，固定 MyTT 的 67 项普通/NaN/常量/逐前缀与空输入对照，及旧 TL 公式迁移反例，显式锚定与因果枢轴，自定义事件图、无 PTA 导入和真实 Engine/Lite 接入。代表性 9 个指标各推进 50,000 次，比较 10,000 与 50,000 次工作状态占用并禁止调用 batch；不据此宣传整库恒定时间、全库内存或端到端交易性能。
 
-2026-11-12 定向修正后的六个 TS/STREAM 原生库已编译，真实23项数值/常量/并列/恢复/身份/容量测试通过；收据见[原生运行记录](../../../../../docs/参考资料/paseo-session-records/20261112-two-goals/TL2/NATIVE-CAUSAL-V2-RECEIPT.json)。这覆盖本次固定 macOS arm64、float64、8个真实合成资产及所记录编译配置，不能外推其他平台或所有参数。旧 skip-list 长窗口位置差异及全局 no_skip_list 分位数编译失败保留为历史反例，不复用其旧二进制。
+2026-11-12 定向修正后的六个 TS/STREAM 原生库已编译，真实23项数值/常量/并列/恢复/身份/容量测试通过。这覆盖本次固定 macOS arm64、float64、8个真实合成资产及所记录编译配置，不能外推其他平台或所有参数。旧 skip-list 长窗口位置差异及全局 no_skip_list 分位数编译失败保留为历史反例，不复用其旧二进制。
 
-最终整合、wheel安装和平台限制见[整合记录](../../../../../docs/参考资料/paseo-session-records/20261112-two-goals/TL-INTEGRATION/STATUS.json)；四个明确排除的 MyTT 函数、Linux/Windows原生图、所有参数组合、公开发布或生产自然数据仍未获资格。
+四个明确排除的 MyTT 函数、Linux/Windows原生图、所有参数组合、公开发布或生产自然数据仍未获资格。
 
 固定 PyneCore 6.13.3 要求 Python 3.11+；Python 3.10 的基础安装不提供 TV 指标，不能以 TA/TDX 或批量回退冒充。CI 在 3.10 显式列出不可用的 TV 案例，仍执行 TA/TDX 容量与基础核心；3.11+ 缺少已声明 PyneCore 则直接失败。此范围不等同所有 Python/平台已通过。
