@@ -1211,7 +1211,7 @@ mod schema_tests {
     use std::time::Duration;
 
     fn drive(schema: Option<&str>, name: &str) -> (String, String) {
-        let dir = std::env::temp_dir().join(format!("lq-schema-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tl-schema-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap(); }
@@ -1249,7 +1249,7 @@ mod schema_tests {
 
     #[test]
     fn an_unknown_schema_is_refused() {
-        let dir = std::env::temp_dir().join(format!("lq-schema-{}-unknown", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tl-schema-{}-unknown", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         assert!(Recorder::new_windowed_with_schema(dir.to_str().unwrap().into(), 8, 4096, 1 << 20, Duration::from_secs(300), "other.v1").is_err());
         let _ = fs::remove_dir_all(&dir);
