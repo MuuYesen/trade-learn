@@ -124,6 +124,7 @@ store = NautilusStore(config, data_factories=data_factories, exec_factories=exec
 | `getbroker()` | 返回该实例唯一的 `NautilusBroker`；启动时直接绑定 ExecutionHost，无 Store 逐笔转发。启动前读取现金/持仓显式失败。 |
 | `account_provider(cache, portfolio)` | 可选，沿用执行桥已有权威账户投影；涉及现金/权益读取时需要提供合格投影，缺失即拒绝，不推测余额等于权益。使用资格由具体来源验收。 |
 | `state_dir` | 本地状态根目录；按 trader/account/strategy 身份摘要隔离意图与日志。意图复用现有 `IntentJournal` 的独占锁与恢复检查，不是第二订单账本。重启须保留状态并完成原生订单核对，不能清空目录解除未知订单阻断。 |
+| `NautilusStore(..., routed_execution=(name, client_config, routing))` | 当官方执行适配器的品种 venue 与账户 venue 不同时，由调用方提供官方 `RoutingConfig`。此时 `LiveNodeConfig.exec_clients` 留空，`exec_factories` 提供同名工厂。Store 将执行客户端和路由一次注册到原生 builder，账户绑定仍取同一客户端配置。 |
 | `NautilusStore(..., buffer_capacity=512, logging=None)` | 传递已有 Runtime 滚动容量；策略参数和 `addsizer()` 沿用原入口。 |
 | `stop()` / `engine.runstop()` | 请求 NA handle 停止；`run()` 负责等待退出、停止同一 Runtime、drain 持久化任务、dispose Node 并关闭本地日志。异常清理保留主异常。 |
 | `get_notifications()` | 消费本实例状态队列，返回 `(message, args, kwargs)`：`STARTING`、Runtime 成功启动后的 `RUNNING`、`STOPPED` 或 `FAILED`。这是 Store 生命周期状态，不是券商连接/重连成功证明。 |
