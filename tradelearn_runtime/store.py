@@ -77,7 +77,8 @@ class NautilusStore:
 
     def __init__(self, config=None, *, adapter=None, data_factories=None,
                  exec_factories=None, strategy_config=None,
-                 state_dir=None, account_provider=None, buffer_capacity=512, logging=None, **adapter_parameters):
+                 state_dir=None, account_provider=None, buffer_capacity=512, logging=None,
+                 routed_execution=None, **adapter_parameters):
         if type(buffer_capacity) is not int or buffer_capacity < 2:
             raise ValueError("buffer_capacity must be an integer at least two")
         self.buffer_capacity = buffer_capacity
@@ -98,7 +99,7 @@ class NautilusStore:
         if independent:
             if (data_factories is not None or exec_factories is not None
                     or strategy_config is not None or state_dir is not None
-                    or account_provider is not None):
+                    or account_provider is not None or routed_execution is not None):
                 raise ValueError('independent adapter config owns native assembly parameters')
             from tradelearn_runtime._adapters import resolve
             binding = resolve(adapter)(config, **adapter_parameters)
@@ -131,19 +132,27 @@ class NautilusStore:
         self._configure_native(config, data_factories=data_factories,
             exec_factories=exec_factories, strategy_config=strategy_config,
             state_dir=state_dir or '.tradelearn/nautilus', account_provider=account_provider,
-            account_id=account_id, independent=independent)
+            account_id=account_id, independent=independent, routed_execution=routed_execution)
 
     def _configure_native(self, config, *, data_factories, exec_factories,
                           strategy_config, state_dir, account_provider,
-                          account_id, independent):
-        from nautilus_trader.live import LiveNodeConfig
+                          account_id, independent, routed_execution):
+        from nautilus_trader.live import LiveNodeConfig, RoutingConfig
         from nautilus_trader.config import StrategyConfig
         from nautilus_trader.model import StrategyId
         if not isinstance(config, LiveNodeConfig):
             raise TypeError('official LiveNodeConfig required')
-        if len(config.exec_clients) != 1:
+        execution_clients = config.exec_clients
+        if routed_execution is not None:
+            if execution_clients:
+                raise ValueError('routed_execution owns the execution client registration')
+            name, client_config, routing = routed_execution
+            if not isinstance(routing, RoutingConfig):
+                raise TypeError('official RoutingConfig required')
+            execution_clients = {name: client_config}
+        if len(execution_clients) != 1:
             raise ValueError('one native execution account per Store required')
-        execution = next(iter(config.exec_clients.values()))
+        execution = next(iter(execution_clients.values()))
         configured_account = getattr(execution, 'account_id', None)
         if configured_account is not None:
             if account_id is not None and str(account_id) != str(configured_account):
@@ -155,7 +164,7 @@ class NautilusStore:
         account_id = AccountId(str(account_id))
         if not config.data_clients:
             raise ValueError('native data client configuration required')
-        if set(data_factories) != set(config.data_clients) or set(exec_factories) != set(config.exec_clients):
+        if set(data_factories) != set(config.data_clients) or set(exec_factories) != set(execution_clients):
             raise ValueError('native factory keys must match client configuration keys')
         if not independent:
             self._validate_official_factories(data_factories, exec_factories)
@@ -173,6 +182,7 @@ class NautilusStore:
         self.account_id = str(account_id)
         self.data_factories = dict(data_factories)
         self.exec_factories = dict(exec_factories)
+        self._routed_execution = routed_execution
         self.account_provider = account_provider
         self._state_root = Path(state_dir).resolve()
         self._trader_id = str(config.trader_id)
@@ -423,6 +433,9 @@ class NautilusStore:
         builder = LiveNodeBuilder.from_config(
             name, self.config, data_factories=self.data_factories, exec_factories=self.exec_factories,
         )
+        if self._routed_execution is not None:
+            name, client_config, routing = self._routed_execution
+            builder.add_exec_client(name, self.exec_factories[name], client_config, routing=routing)
         limits = self._broker._risk_limits
         if self._engine is None:
             if limits.max_notional_per_order is not None:
