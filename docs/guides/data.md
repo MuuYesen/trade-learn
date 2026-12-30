@@ -191,6 +191,9 @@ Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取�
 
 [Tushare 指数权重](https://tushare.pro/document/2?doc_id=96) · [申万历史成分](https://tushare.pro/document/2?doc_id=335) · [每日指标](https://tushare.pro/document/2?doc_id=32)
 
+`SharadarProvider.fetch_all(years=5, benchmark="SPY")` 返回研究所需的原始 SEP、SFP、TICKERS、SP500 和 ACTIONS 表。批量导出按 SP500 历史成员裁剪，SFP 仅保留基准。
+`fetch_daily(day, window_start=..., years=5, benchmark="SPY")` 返回当日 SP500、成员 TICKERS、基准 SFP 及整窗 SEP。整窗重新读取会纳入供应商对 `closeadj` 的回溯修订。未发布日返回空的成员表。
+
 ### SPY 与行业基金持仓
 
 安装 `trade-learn[us-market-data]`。通过 `market_data_provider` 获取，构造时可指定私有缓存目录。日线与复权价格由 `SharadarProvider` 提供，本节不涉及。
