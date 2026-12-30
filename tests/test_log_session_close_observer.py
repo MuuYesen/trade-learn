@@ -122,6 +122,19 @@ def test_benchmark_request_never_ends_in_the_future():
     # an old close day keeps its full +-2 day window
     assert benchmark_window("2026-12-10", now) == (
         datetime(2026, 12, 8, tzinfo=timezone.utc), datetime(2026, 12, 12, tzinfo=timezone.utc))
+    assert benchmark_window("2026-12-23", now)[0] <= datetime(2026, 12, 21, tzinfo=timezone.utc)
+
+
+def test_benchmark_request_spans_whole_days_so_the_adapter_sends_no_seconds_segment():
+    # 2026-12-30 close, asked 06:21 JST on 12-31 (= 12-30 21:21Z): IB answers a plain days request with the 12-30 bar
+    # (close 729.61); a days+seconds split of the span is what the Nautilus IB adapter turns into a rejected request
+    from datetime import datetime, timedelta, timezone
+    from leafquant_monitor.log.session_close_observer import benchmark_window
+    now = datetime(2026, 12, 30, 21, 21, 7, 654321, tzinfo=timezone.utc)
+    for moment in (now, now + timedelta(hours=9), datetime(2026, 12, 31, 14, 30, tzinfo=timezone.utc)):
+        start, end = benchmark_window("2026-12-30", moment)
+        assert end <= moment and (end - start) % timedelta(days=1) == timedelta(0)
+        assert start <= datetime(2026, 12, 28, tzinfo=timezone.utc)   # still covers the close day -2 days
 
 
 def test_a_missing_benchmark_is_asked_for_again_within_minutes_and_a_restart_asks_at_once(tmp_path):
