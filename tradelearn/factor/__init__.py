@@ -23,6 +23,7 @@ from tradelearn.factor.risk_estimation import (
     estimate_risk_model,
     estimate_specific_risk,
 )
+from tradelearn.factor.risk_extension import add_alpha_factor, add_statistical_factors
 from tradelearn.factor.risk_model import FactorRiskModel, PerformanceAttribution
 from tradelearn.factor.risk_validation import (
     bias_statistics,
@@ -47,6 +48,8 @@ __all__ = [
     "MultiPeriodFactorAnalyzer",
     "FactorRiskModel",
     "RISK_HORIZONS",
+    "add_alpha_factor",
+    "add_statistical_factors",
     "bias_statistics",
     "bias_summary",
     "estimate_factor_covariance",

@@ -110,3 +110,12 @@ predicted_vs_realized(table, block=21)    # 预测与实现波动逐块对照
 预测日 `d` 只用 `d` 之前的因子收益与残差。标准化收益 `z = 组合收益 / 预测波动`，偏差统计为窗口内 `z` 的标准差，校准良好时接近 1（大于 1 表示低估风险）；`bias_summary` 给出各组合、各窗口的分位数、落入 95% 区间 `1 ± 1.96/√(2·window)` 的比例和大于 1 的比例。随机组合和给定持仓（传入日期 × 标的的权重表，主动风险传入 `权重 − 基准权重`）走同一接口。回放脚本见 `scripts/risk_model_replay.py`。
 
 偏差统计还可加 `robust=True`（四分位距 / 1.349，少数尾部日不会拉高），`forecast_table(..., factor_returns=...)` 额外给出 `z_factor` 与 `z_specific`，`bias_summary(table, window, column="z_specific")` 看偏差来自共同风险还是特异风险，`largest_deviations(table, 5)` 列出最极端的预测日。标准差口径与稳健口径相差很大时，偏差来自少数尾部事件而非系统性偏低。
+
+<a id="portfolio-optimizer"></a>
+## 组合权重优化器与可选风险因子
+
+`tradelearn.portfolio.optimize_portfolio` 在 `FactorRiskModel` 上求解指数增强权重（市场无关，美股与日股共用；求解器 cvxpy/Clarabel，`research` extra 直接依赖 cvxpy 与 clarabel）。目标：最大化 `alpha·主动权重 − risk_aversion·持有期主动方差 − turnover_cost·|w − 当前持仓|₁`；约束：预算 1、只做多、个股上限 `max_weight`/`max_active_weight`、年化跟踪误差上限、`industry:*` 主动权重带、风格主动暴露带、持股数上限 `max_names`（两阶段：先松弛求解，保留最大的 N 只再求解）。约束不可行时按「风格带 → 行业带 → 跟踪误差」顺序放松并记入 `relaxed`（`on_infeasible="raise"` 则报错）。全部默认值在函数签名里，可覆盖。
+
+`alpha` 是持有期（到下次调仓）预期收益；只有打分时用 `alpha_from_scores(scores, model, ic=0.05, horizon=5)`（`ic × 个股波动 × 标准分`）。
+
+风险模型看不见 alpha 因子时，优化器会过度押注它：`add_alpha_factor` 把 alpha 分数作为附加风险因子（因子收益＝残差对标准化分数的逐日截面斜率，方差用 EWMA 估计）；`add_statistical_factors` 对回归残差做 PCA 取 1–3 个统计因子，针对主题尾部日低估。两者只用预测日之前的历史，互为补充：前者覆盖「自己押的因子」，后者覆盖「模型看不见的共同主题」。

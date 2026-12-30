@@ -8,7 +8,7 @@ import pytest
 
 from tradelearn.ml.causal import CausalSelector
 from tradelearn.research.derive import SymbolicFeatureGenerator
-from tradelearn.research.portfolio import Allocator, Constraints, RiskfolioWeight, TopK
+from tradelearn.research.portfolio import Allocator, Constraints, MinVarianceWeight, TopK
 
 
 def test_symbolic_real_expression_artifact_and_restore():
@@ -42,12 +42,12 @@ def test_symbolic_real_expression_artifact_and_restore():
     assert artifact["candidate_capture"] == "complete"
 
 
-def test_real_riskfolio_allocator_and_constraints():
-    pytest.importorskip("riskfolio")
+def test_real_min_variance_allocator_and_constraints():
+    pytest.importorskip("cvxpy")
     rng = np.random.default_rng(7)
     returns = pd.DataFrame(rng.normal(0, 0.01, (40, 3)), columns=list("ABC"))
     allocator = Allocator(
-        select=TopK(3), weight=RiskfolioWeight(gross=0.9), constrain=Constraints(max_weight=0.8)
+        select=TopK(3), weight=MinVarianceWeight(gross=0.9), constrain=Constraints(max_weight=0.8)
     )
     weights = allocator.build(pd.Series({"A": 3.0, "B": 2.0, "C": 1.0}), returns=returns)
     assert weights.sum() == pytest.approx(0.9)

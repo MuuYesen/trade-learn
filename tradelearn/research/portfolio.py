@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Hashable, Mapping, Sequence
-from importlib import import_module
 from typing import Any, Protocol, runtime_checkable
 
 import pandas as pd
@@ -447,7 +446,7 @@ class Allocator:
         _record_allocator_step(self)
         with suspend_tracking():
             selected = self.select.select(scores)
-            if isinstance(self.weight, RiskfolioWeight):
+            if isinstance(self.weight, MinVarianceWeight):
                 weights = self.weight.allocate(
                     selected, returns=returns, previous_weights=previous_weights
                 )
@@ -458,10 +457,10 @@ class Allocator:
             if self.constrain is not None:
                 weights = self.constrain.apply(weights)
             if (
-                isinstance(self.weight, RiskfolioWeight)
+                isinstance(self.weight, MinVarianceWeight)
                 and abs(weights.abs().sum() - self.weight.gross) > 1e-8
             ):
-                raise ValueError("constraints violate Riskfolio target gross")
+                raise ValueError("constraints violate MinVarianceWeight target gross")
         return pd.Series(weights, dtype="float64", name="weight")
 
     def get_params(self) -> dict[str, Any]:
@@ -489,84 +488,19 @@ def _record_allocator_step(builder: Allocator) -> None:
         run.record_step("Allocator", "portfolio", builder.get_params())
 
 
-class RiskfolioOptimizer:
-    """Optional Riskfolio-Lib portfolio optimizer wrapper."""
+class MinVarianceWeight:
+    """Long-only minimum-variance allocation from historical returns.
 
-    def __init__(
-        self,
-        *,
-        model: str = "Classic",
-        rm: str = "MV",
-        obj: str = "Sharpe",
-        rf: float = 0.0,
-        risk_aversion: float = 0.0,
-        hist: bool = True,
-        method_mu: str = "hist",
-        method_cov: str = "hist",
-        **kwargs: Any,
-    ) -> None:
-        self.model = model
-        self.rm = rm
-        self.obj = obj
-        self.rf = float(rf)
-        self.risk_aversion = float(kwargs.pop("l", risk_aversion))
-        self.hist = bool(hist)
-        self.method_mu = method_mu
-        self.method_cov = method_cov
-        self.kwargs = dict(kwargs)
-
-    def optimize(self, returns: pd.DataFrame) -> pd.Series:
-        """Return optimized target weights from a returns matrix."""
-        riskfolio = _import_optional(
-            "riskfolio",
-            package="Riskfolio-Lib",
-        )
-        portfolio = riskfolio.Portfolio(returns=returns.astype("float64"))
-        portfolio.assets_stats(method_mu=self.method_mu, method_cov=self.method_cov)
-        result = portfolio.optimization(
-            model=self.model,
-            rm=self.rm,
-            obj=self.obj,
-            rf=self.rf,
-            l=self.risk_aversion,
-            hist=self.hist,
-            **self.kwargs,
-        )
-        return _weights_series(result)
-
-    def get_params(self) -> dict[str, Any]:
-        """Return serializable optimizer parameters for tracking."""
-        params = {
-            "type": type(self).__name__,
-            "model": self.model,
-            "rm": self.rm,
-            "obj": self.obj,
-            "rf": self.rf,
-            "risk_aversion": self.risk_aversion,
-            "hist": self.hist,
-            "method_mu": self.method_mu,
-            "method_cov": self.method_cov,
-        }
-        params.update(self.kwargs)
-        return params
-
-
-class RiskfolioWeight:
-    """Riskfolio-backed long-only minimum-variance allocation.
-
-    Scores select assets only. Returns must be a strictly historical finite
-    matrix; no expected return, transaction-cost or turnover model is inferred.
+    The no-alpha, no-benchmark special case of ``tradelearn.portfolio.optimize_portfolio``
+    (``tradelearn.portfolio.min_variance_weights``). Scores select assets only. Returns must be
+    a strictly historical finite matrix; no expected return, transaction-cost or turnover
+    model is inferred.
     """
 
-    def __init__(
-        self, *, objective: str = "min_variance", covariance: str = "historical", gross: float = 1.0
-    ) -> None:
-        if objective != "min_variance" or covariance != "historical":
-            raise ValueError("supported objective/covariance: min_variance/historical")
+    def __init__(self, *, gross: float = 1.0) -> None:
         if not math.isfinite(gross) or gross <= 0:
             raise ValueError("gross must be positive and finite")
-        self.objective, self.covariance, self.gross = objective, covariance, float(gross)
-        self.optimizer = RiskfolioOptimizer(obj="MinRisk", rm="MV", method_cov="hist")
+        self.gross = float(gross)
 
     def allocate(
         self,
@@ -576,84 +510,40 @@ class RiskfolioWeight:
         previous_weights: pd.Series | None = None,
     ) -> pd.Series:
         if returns is None:
-            raise ValueError("RiskfolioWeight requires explicit historical returns")
+            raise ValueError("MinVarianceWeight requires explicit historical returns")
         if previous_weights is not None:
             raise ValueError(
                 "previous_weights requires an explicit turnover/cost model; unsupported"
             )
         if isinstance(selected, pd.Series) and isinstance(selected.index, pd.MultiIndex):
-            raise ValueError("RiskfolioWeight requires one decision cross section")
+            raise ValueError("MinVarianceWeight requires one decision cross section")
         symbols = [str(x) for x in selected]
         if not symbols or len(set(symbols)) != len(symbols):
-            raise ValueError("RiskfolioWeight requires nonempty unique selected assets")
+            raise ValueError("MinVarianceWeight requires nonempty unique selected assets")
         frame = returns.loc[:, symbols].astype(float)
         if len(frame) < 2 or frame.isna().any().any() or not frame.map(math.isfinite).all().all():
             raise ValueError("returns require at least two complete finite observations")
-        result = self.optimizer.optimize(frame)
+        from tradelearn.portfolio import min_variance_weights
+
+        result = min_variance_weights(frame)
         if (
             set(result.index) != set(symbols)
-            or result.index.has_duplicates
             or not result.map(math.isfinite).all()
             or (result < 0).any()
             or abs(result.sum() - 1.0) > 1e-5
         ):
-            raise ValueError("Riskfolio returned an invalid or infeasible solution")
+            raise ValueError("optimizer returned an invalid or infeasible solution")
         return (result * self.gross).rename("weight")
 
     def get_params(self) -> dict[str, Any]:
-        return {
-            "type": type(self).__name__,
-            "objective": self.objective,
-            "covariance": self.covariance,
-            "gross": self.gross,
-        }
-
-
-def _import_optional(module: str, *, package: str):
-    extra = "research"
-    try:
-        imported = import_module(module)
-    except ImportError as exc:
-        raise ImportError(
-            f"{package} is required for this feature. Install with "
-            f"`pip install trade-learn[{extra}]` or `pip install {package}`."
-        ) from exc
-    if imported is None:
-        raise ImportError(
-            f"{package} is required for this feature. Install with "
-            f"`pip install trade-learn[{extra}]` or `pip install {package}`."
-        )
-    return imported
-
-
-def _weights_series(result: Any) -> pd.Series:
-    if isinstance(result, pd.DataFrame):
-        if "weights" in result.columns:
-            series = result["weights"]
-        elif "weight" in result.columns:
-            series = result["weight"]
-        elif result.shape[1] == 1:
-            series = result.iloc[:, 0]
-        else:
-            raise ValueError("Riskfolio result DataFrame must contain one weight column")
-    elif isinstance(result, pd.Series):
-        series = result
-    elif isinstance(result, Mapping):
-        series = pd.Series(result)
-    else:
-        raise TypeError("Riskfolio optimizer returned unsupported weight output")
-    series = series.astype("float64")
-    series.index = series.index.astype(str)
-    series.name = "weight"
-    return series
+        return {"type": type(self).__name__, "gross": self.gross}
 
 
 __all__ = [
     "Constraint",
     "Constraints",
     "EqualWeight",
-    "RiskfolioOptimizer",
-    "RiskfolioWeight",
+    "MinVarianceWeight",
     "Selector",
     "TopK",
     "Allocator",
