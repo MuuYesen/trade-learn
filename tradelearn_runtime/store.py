@@ -406,7 +406,8 @@ class NautilusStore:
         logger = getattr(getattr(self, '_host', None), 'logger', None)
         if logger is not None:
             record_stop(logger, error)
-        elif not getattr(self, '_monitor_disabled', False) and not getattr(error, '_lq_stop_recorded', False):
+        elif (not getattr(self, '_monitor_disabled', False) and not getattr(error, '_lq_stop_recorded', False)
+              and not getattr(error, '_lq_no_stop_record', False)):
             # The run failed before its host (and logger) existed: the same log, opened just for this record.
             try:
                 if record_run_event(self._monitor_settings(), 'run_failed', error):
@@ -556,7 +557,13 @@ class NautilusStore:
             if self._remote_monitor is not None:
                 from leafquant_monitor.bootstrap import MonitorBindingUnavailable
                 try:
-                    monitor, sender_factory = self._remote_monitor.bind(monitor)
+                    try:
+                        monitor, sender_factory = self._remote_monitor.bind(monitor)
+                    except MonitorBindingUnavailable:
+                        raise
+                    except Exception as denied:
+                        denied._lq_no_stop_record = True  # a refused monitor leaves no local state, not even a stop record
+                        raise
                 except MonitorBindingUnavailable:
                     # A queue ACK cannot establish archive authority. Keep the
                     # same native recorder locally, without a remote sender.
