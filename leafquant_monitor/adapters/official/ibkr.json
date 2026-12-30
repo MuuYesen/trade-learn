@@ -49,12 +49,12 @@
   "funds_shape": {
     "cash_balance": true,
     "margin_account": true,
-    "unrealized_pnl": false
+    "unrealized_pnl": true
   },
   "has_deal_history": false,
   "margin_breakdown": {
-    "initial": false,
-    "maintenance": false,
+    "initial": true,
+    "maintenance": true,
     "order": false,
     "position": false
   },
