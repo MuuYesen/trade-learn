@@ -7,8 +7,7 @@ from tradelearn.research.portfolio import (
     Allocator,
     Constraints,
     EqualWeight,
-    RiskfolioOptimizer,
-    RiskfolioWeight,
+    MinVarianceWeight,
     TopK,
 )
 from tradelearn.research.run import (
@@ -42,6 +41,4 @@ __all__ = [
     "validation",
 ]
 
-__all__ += ["Allocator", "TopK", "EqualWeight", "Constraints", "RiskfolioOptimizer"]
-
-__all__ += ["RiskfolioWeight"]
+__all__ += ["Allocator", "TopK", "EqualWeight", "Constraints", "MinVarianceWeight"]

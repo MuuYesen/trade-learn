@@ -114,7 +114,7 @@ predicted_vs_realized(table, block=21)    # 预测与实现波动逐块对照
 <a id="portfolio-optimizer"></a>
 ## 组合权重优化器与可选风险因子
 
-`tradelearn.portfolio.optimize_portfolio` 在 `FactorRiskModel` 上求解指数增强权重（市场无关，美股与日股共用；求解器 cvxpy/Clarabel，随 `research` extra 的 Riskfolio-Lib 安装，不新增依赖）。目标：最大化 `alpha·主动权重 − risk_aversion·持有期主动方差 − turnover_cost·|w − 当前持仓|₁`；约束：预算 1、只做多、个股上限 `max_weight`/`max_active_weight`、年化跟踪误差上限、`industry:*` 主动权重带、风格主动暴露带、持股数上限 `max_names`（两阶段：先松弛求解，保留最大的 N 只再求解）。约束不可行时按「风格带 → 行业带 → 跟踪误差」顺序放松并记入 `relaxed`（`on_infeasible="raise"` 则报错）。全部默认值在函数签名里，可覆盖。
+`tradelearn.portfolio.optimize_portfolio` 在 `FactorRiskModel` 上求解指数增强权重（市场无关，美股与日股共用；求解器 cvxpy/Clarabel，`research` extra 直接依赖 cvxpy 与 clarabel）。目标：最大化 `alpha·主动权重 − risk_aversion·持有期主动方差 − turnover_cost·|w − 当前持仓|₁`；约束：预算 1、只做多、个股上限 `max_weight`/`max_active_weight`、年化跟踪误差上限、`industry:*` 主动权重带、风格主动暴露带、持股数上限 `max_names`（两阶段：先松弛求解，保留最大的 N 只再求解）。约束不可行时按「风格带 → 行业带 → 跟踪误差」顺序放松并记入 `relaxed`（`on_infeasible="raise"` 则报错）。全部默认值在函数签名里，可覆盖。
 
 `alpha` 是持有期（到下次调仓）预期收益；只有打分时用 `alpha_from_scores(scores, model, ic=0.05, horizon=5)`（`ic × 个股波动 × 标准分`）。
 

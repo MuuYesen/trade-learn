@@ -7,8 +7,8 @@ risk model, alpha and benchmark from the caller.
 
 Units: ``alpha`` is the expected return over the holding period until the next rebalance and the
 risk model is daily, so ``horizon`` (sessions between rebalances) scales the variance to the same
-period. ``max_tracking_error`` is annualized. The solver is cvxpy (Clarabel), shipped with the
-``research`` extra through Riskfolio-Lib; it is imported lazily.
+period. ``max_tracking_error`` is annualized. The solver is cvxpy (Clarabel), a direct
+``research`` extra dependency; it is imported lazily.
 """
 
 from __future__ import annotations
@@ -65,9 +65,9 @@ def alpha_from_scores(
 
 
 def optimize_portfolio(
-    alpha: pd.Series,
+    alpha: pd.Series | None,
     risk_model: FactorRiskModel,
-    benchmark: pd.Series,
+    benchmark: pd.Series | None,
     current: pd.Series | None = None,
     *,
     date=None,
@@ -91,10 +91,14 @@ def optimize_portfolio(
     ----------
     alpha
         Expected return per symbol over the holding period (see ``alpha_from_scores``).
+        ``None`` means no view: with ``benchmark=None`` too this is the minimum-variance
+        portfolio (see ``min_variance_weights``).
     risk_model, date
         Covariance, specific risk and exposures; ``date`` selects dated exposures.
     benchmark
-        Benchmark weights; renormalized over the symbols the model covers.
+        Benchmark weights; renormalized over the symbols the model covers. ``None`` means
+        no benchmark: risk is total (not active) risk and the candidates are the symbols of
+        ``alpha`` (or of the model when ``alpha`` is ``None``).
     current
         Current weights for the turnover cost; ``None`` means no cost.
     risk_aversion
@@ -123,9 +127,15 @@ def optimize_portfolio(
     if on_infeasible not in ("relax", "raise"):
         raise ValueError("on_infeasible must be 'relax' or 'raise'")
     exposure = _exposure_slice(risk_model.exposures, date)
-    symbols = alpha.dropna().index.intersection(exposure.dropna(how="all").index)
-    symbols = symbols.union(benchmark[benchmark > 0].index.intersection(exposure.index))
-    dropped = [str(s) for s in alpha.dropna().index.difference(symbols)]
+    covered = exposure.dropna(how="all").index
+    if alpha is None and benchmark is None:
+        alpha_index = covered
+    else:
+        alpha_index = alpha.dropna().index if alpha is not None else pd.Index([])
+    symbols = alpha_index.intersection(covered)
+    if benchmark is not None:
+        symbols = symbols.union(benchmark[benchmark > 0].index.intersection(exposure.index))
+    dropped = [str(s) for s in alpha_index.difference(symbols)]
     if len(symbols) == 0:
         raise ValueError("no symbol has both alpha/benchmark and risk-model exposure")
     x = exposure.reindex(symbols).fillna(0.0)
@@ -139,11 +149,14 @@ def optimize_portfolio(
         if risk_model.specific_var is not None
         else pd.Series(0.0, index=symbols)
     )
-    bench = benchmark.reindex(symbols).fillna(0.0).clip(lower=0.0)
-    if bench.sum() <= 0:
-        raise ValueError("benchmark has no weight on the covered symbols")
-    bench = bench / bench.sum()
-    a_vec = alpha.reindex(symbols).fillna(0.0)
+    if benchmark is None:
+        bench = pd.Series(0.0, index=symbols)
+    else:
+        bench = benchmark.reindex(symbols).fillna(0.0).clip(lower=0.0)
+        if bench.sum() <= 0:
+            raise ValueError("benchmark has no weight on the covered symbols")
+        bench = bench / bench.sum()
+    a_vec = alpha.reindex(symbols).fillna(0.0) if alpha is not None else bench * 0.0
     cur = None
     if current is not None:
         cur = current.reindex(symbols).fillna(0.0).to_numpy()
@@ -242,6 +255,37 @@ def optimize_portfolio(
         relaxed=relaxed,
         dropped=dropped,
     )
+
+
+def min_variance_weights(
+    returns: pd.DataFrame,
+    *,
+    max_weight: float = 1.0,
+    solver: str = "CLARABEL",
+) -> pd.Series:
+    """Long-only minimum-variance weights (sum 1) from the sample covariance of ``returns``.
+
+    The special case of ``optimize_portfolio`` without alpha, benchmark or constraints beyond
+    the budget: the "risk model" is the historical covariance with identity exposures.
+    ``returns`` is date by symbol, complete and finite.
+    """
+    names = returns.columns
+    cov = pd.DataFrame(np.atleast_2d(np.cov(returns.to_numpy(float), rowvar=False)), names, names)
+    model = FactorRiskModel(pd.DataFrame(np.eye(len(names)), index=names, columns=names), cov)
+    result = optimize_portfolio(
+        None,
+        model,
+        None,
+        max_weight=max_weight,
+        max_tracking_error=None,
+        industry_band=None,
+        style_band=None,
+        turnover_cost=0.0,
+        min_weight=0.0,
+        on_infeasible="raise",
+        solver=solver,
+    )
+    return result.weights.reindex(returns.columns).fillna(0.0)
 
 
 def _cvxpy():

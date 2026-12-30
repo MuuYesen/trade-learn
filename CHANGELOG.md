@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+#### Removed
+- **接口变更（破坏性）**：删除 Riskfolio-Lib 依赖及 `tradelearn.research.RiskfolioWeight`、`RiskfolioOptimizer`（含 `tradelearn.research.portfolio` 同名入口），不留别名。迁移：`research.RiskfolioWeight(gross=g)` → `research.MinVarianceWeight(gross=g)`（`Allocator.build(scores, returns=…)` 用法不变，仍是只做多、历史协方差的最小方差，拒绝 `previous_weights`）；直接调用优化器 → `tradelearn.portfolio.min_variance_weights(returns)`，需要 alpha/基准/约束时用 `tradelearn.portfolio.optimize_portfolio`（最小方差即其 `alpha=None, benchmark=None` 的特例）。`RiskfolioOptimizer(model=..., rm=...)` 的其他风险度量/目标（Sharpe、CVaR 等）不再提供。
+- `research`/`ci` extra 去掉 `Riskfolio-Lib`，改为直接依赖 `cvxpy>=1.6`、`clarabel>=0.10`；`tradelearn doctor` 组件检查同步。
+
 #### Added
 - `tradelearn.portfolio.optimize_portfolio`（均值-方差指数增强优化器，约束含跟踪误差、个股/行业/风格带、持股数上限）与 `alpha_from_scores`；`tradelearn.factor.add_statistical_factors`（残差 PCA 统计因子）、`add_alpha_factor`（alpha 分数作附加风险因子）。见 `docs/guides/factor.md#portfolio-optimizer`。
 - 停机/不下单原因由 TradeLearn 统一写入交易日志（只用现有记录类型，格式不变）：`NautilusStore.run` 任何未捕获异常（节点起不来、恢复失败、取钥/连接失败等）写一条 `exception`（`operation`、`category`、`reason_code`、人话 `reason`、`detail`/`attempts`/`elapsed_s` 等关键参数，不含凭据）并写 `lifecycle` `stopped`（reason=reason_code）；run 开始前就失败时用同一本地日志目录补写。`NautilusStore.stop(reason=…)` 写 `lifecycle` `stop`。运行之外（取钥、自检、重试上限退出）用 `leafquant_monitor.run_events.record_run_event(settings, operation, error, **facts)`；`record_stop(logger, error)` 供运行内使用。均不抛出，不改变原异常。`cerebro.run` 开始前的配置类异常（含重复身份、被拒绝的监控选项）同入口写入；`monitor=False` 不写。

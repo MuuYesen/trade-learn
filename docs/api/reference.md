@@ -65,7 +65,7 @@
 
 ### [`tradelearn.research`](reference/research.md)
 
-`Pipeline`, `FeatureBuilder`, `FeatureSet`, `ModelScorer`, `ResearchResult`, `ResearchRun`, `ResearchStep`, `Transformer`, `current_run`, `derive`, `explore`, `portfolio`, `preprocess`, `split`, `split_bars`, `time_split`, `tracked`, `Allocator`, `TopK`, `EqualWeight`, `Constraints`, `RiskfolioOptimizer`, `RiskfolioWeight`
+`Pipeline`, `FeatureBuilder`, `FeatureSet`, `ModelScorer`, `ResearchResult`, `ResearchRun`, `ResearchStep`, `Transformer`, `current_run`, `derive`, `explore`, `portfolio`, `preprocess`, `split`, `split_bars`, `time_split`, `tracked`, `Allocator`, `TopK`, `EqualWeight`, `Constraints`, `MinVarianceWeight`
 
 ### [`tradelearn.integrations.search`](reference/search.md)
 

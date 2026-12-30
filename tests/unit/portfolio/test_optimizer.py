@@ -174,3 +174,13 @@ def test_statistical_and_alpha_factor_extend_model(world):
     assert "alpha" in ext2.factor_cov.index
     r = optimize_portfolio(alpha, ext2, bench)
     assert r.weights.sum() == pytest.approx(1.0)
+
+
+def test_min_variance_special_case_matches_closed_form():
+    from tradelearn.portfolio import min_variance_weights
+
+    rng = np.random.default_rng(5)
+    returns = pd.DataFrame(rng.normal(0, 0.01, (120, 3)) * [1.0, 2.0, 3.0], columns=list("ABC"))
+    weights = min_variance_weights(returns)
+    inverse = np.linalg.solve(np.cov(returns.to_numpy(), rowvar=False), np.ones(3))
+    assert weights.to_numpy() == pytest.approx(inverse / inverse.sum(), abs=1e-4)

@@ -49,7 +49,7 @@ def run_components(bars, *, train_end, validation_end):
         [research.preprocess.StandardScaler(columns=["return", "momentum", "symbolic_1"])]
     )
     allocator = research.Allocator(
-        select=research.TopK(2), weight=research.RiskfolioWeight(gross=0.8)
+        select=research.TopK(2), weight=research.MinVarianceWeight(gross=0.8)
     )
     with research.ResearchRun("optional-components") as run:
         for name, component in (

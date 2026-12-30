@@ -71,7 +71,7 @@ python -m examples.research.index_enhance_engine_pipeline --data 'bars/*.parquet
 
 ## 可选研究组件
 
-`Allocator/TopK/EqualWeight/Constraints/RiskfolioWeight`从research facade导出，唯一实现在portfolio。`RiskfolioWeight(objective='min_variance', covariance='historical', gross=.9)`通过`allocator.build(scores, returns=historical_returns)`接RiskfolioOptimizer；returns须在决策前可得、样本完整且有限。当前仅支持单截面、long-only最小方差；不把score当期望收益。缺数据、非法解、不可行归一化明确失败；previous_weights尚无成本/换手模型，会明确拒绝，不能据此声称已约束换手。
+`Allocator/TopK/EqualWeight/Constraints/MinVarianceWeight`从research facade导出，唯一实现在portfolio。`MinVarianceWeight(gross=.9)`通过`allocator.build(scores, returns=historical_returns)`调用`tradelearn.portfolio.min_variance_weights`（即`optimize_portfolio`无alpha、无基准的特例，历史样本协方差）；带alpha/基准/跟踪误差/行业带的指数增强直接用`optimize_portfolio`（见[因子指南](factor.md#portfolio-optimizer)）；returns须在决策前可得、样本完整且有限。当前仅支持单截面、long-only最小方差；不把score当期望收益。缺数据、非法解、不可行归一化明确失败；previous_weights尚无成本/换手模型，会明确拒绝，不能据此声称已约束换手。
 
 `SymbolicFeatureGenerator.fit(train, columns=[...], target='label')`训练后，`transform`不读label。`to_dict()`给出已选表达式、输入顺序/dtype、训练范围、填补值、每一代全部候选（在上游剪枝之前快照）；不是自动转Rust/无依赖表达式。精确恢复保存拟合对象并保gplearn依赖。gplearn 0.4.3通过每代种群append边界捕获表达式和fitness；真实依赖测试核全量候选与恢复一致性，后续上游版本需重新验收。
 
@@ -96,7 +96,7 @@ Optuna保留独立`OptunaSearch/OptunaBacktestSearch`和原生trial建议接口�
 
 独立MLflow在完成后调用：`tradelearn.integrations.mlflow.log(result_or_engine_strategies, research_result=result, ...)`，不重跑或默认上传行情/模型。ModelRegistry继续独立，发布和部署显式进行；本地模板不隐式注册或加载远端Production模型。
 
-可选组件完整示例见[components.py](../../examples/research/components.py)：同一成熟分区连接符号生成、显式因果筛选、每步columns的预处理、原生Optuna试验、模型/Scorer、Riskfolio以及单/多期限多因子时间序列评价；保完整候选/全部trial/失败状态，Test不参与选型。小预算只证明接口与时间边界，不代表策略经济有效性。真实依赖测试覆盖PC和FCI、符号恢复及组合求解。
+可选组件完整示例见[components.py](../../examples/research/components.py)：同一成熟分区连接符号生成、显式因果筛选、每步columns的预处理、原生Optuna试验、模型/Scorer、最小方差组合以及单/多期限多因子时间序列评价；保完整候选/全部trial/失败状态，Test不参与选型。小预算只证明接口与时间边界，不代表策略经济有效性。真实依赖测试覆盖PC和FCI、符号恢复及组合求解。
 
 
 2026-11-12 恢复接线：Factor/DataExplorer 的完成结果缓存按输入值/索引/列/dtype/来源属性、组件配置及内部计算版本失效；返回独立表格快照。HTML 图按需单独缓存，Excel-only 不构建 HTML 图。因子标量保单位、不可计算原因和样本覆盖；多期限/多因子保各自命名空间。独立 `history.window` 与权重查询优先内部 `_decision_datetime`，外部对象可兼容旧时钟方法；不把 BT 日期序数当共同决策时间。旧 ML 独立脚本仅通过显式 FeatureFeed 声明训练所选额外 Lines 接新 Engine，研究算法不变。优化入口见[现行搜索](optimization.md)。
