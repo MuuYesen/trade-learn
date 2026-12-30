@@ -64,3 +64,46 @@ Alpha101/Alpha191 的加权滚动窗口保留 NumPy 参考计算的求和顺序�
 - `estimate_style_model(..., as_of=..., return_date=..., lookback=60)` 一次返回标记为收益日的 `(date, symbol)` 暴露和日度因子收益；`as_of` 必须是上一基准交易日。拼接日结果后可交给 `PerformanceAttribution` 计算每日因子与残差贡献。
 
 调用归因前校验所有实际持仓和基准持仓的暴露覆盖。活跃贡献用组合和基准各自的每日贡献相减，再对指定区间调用 `carino_link`。
+
+<a id="risk-model-estimation"></a>
+
+## 风险模型估计
+
+`FactorRiskModel` 只做给定参数的风险计算；协方差与特异风险由 `tradelearn.factor.risk_estimation` 估计，输出直接构造 `FactorRiskModel`（日频），市场无关，美股与日股共用。输入是风格模型每日产出的因子收益、个股残差与暴露（见上节）。
+
+```python
+from tradelearn.factor import estimate_risk_model
+
+model = estimate_risk_model(factor_returns, residuals, exposures, cap, horizon="long")
+model.portfolio_risk(weights)          # 日波动
+model.active_risk(weights, benchmark)  # 日跟踪误差
+```
+
+- `factor_returns`：日期 × 因子；某日无成员的因子（缺失）按 0 计。`residuals`：`(date, symbol)` Series 或日期 × 标的表。`exposures`：预测当日的标的 × 因子暴露，含 `industry:*` 虚拟变量；`cap`：同日市值代理。历史只含预测日之前已知的数据。
+- 因子协方差 `estimate_factor_covariance`：波动与相关分开用 EWMA 半衰期，两者都做 Newey-West 自相关修正（Bartlett 核，滞后数可调）；相关矩阵做特征值下限修复保证正定；收益不去均值。暂不含特征因子调整与波动状态调整，将来在 `_factor_covariance` 之后追加。
+- 特异风险 `estimate_specific_risk`：个股残差 EWMA 方差；向「同行业 × 市值分桶」组内平均波动做收缩，强度 `n_eff/(n_eff+prior_observations)`；组内样本少于 `min_group_size` 退到行业，再退到全体；无残差的标的取组值；波动下限为截面中位数的 `floor_ratio`（默认 0.3）。
+- 默认参数（`RISK_HORIZONS`，单位交易日；是起点，以偏差统计校验为准，不是调优常数）：
+
+| 档位 | 波动半衰期 | 相关半衰期 | Newey-West 滞后 | 特异半衰期 |
+|---|---|---|---|---|
+| short（持有 1–20 日） | 42 | 126 | 2 | 42 |
+| long（持有 ≥20 日） | 84 | 252 | 5 | 126 |
+
+  依据：波动半衰期取持有期的约 2–4 倍以跟上当前波动水平；相关系数个数约为 K(K+1)/2（K≈17），需要更长记忆，EWMA 有效样本约为 2.9 个半衰期，故相关半衰期不低于 126；滞后数覆盖日度因子收益的短期自相关（short 2 日，long 约一周）。
+
+### 偏差统计校验
+
+`tradelearn.factor` 内的校验工具回答「预测风险是否与事后实现相符」：
+
+```python
+from tradelearn.factor import (rolling_model_builder, random_portfolios,
+                               forecast_table, bias_summary, predicted_vs_realized)
+
+build = rolling_model_builder(factor_returns, residuals, exposures_panel, cap_panel, horizon="long")
+portfolios = random_portfolios(eligible, count=20, names=50, benchmark=benchmark_weights)
+table = forecast_table(build, asset_returns, portfolios, forecast_dates)
+bias_summary(table, window=150)           # 滚动偏差统计的分布
+predicted_vs_realized(table, block=21)    # 预测与实现波动逐块对照
+```
+
+预测日 `d` 只用 `d` 之前的因子收益与残差。标准化收益 `z = 组合收益 / 预测波动`，偏差统计为窗口内 `z` 的标准差，校准良好时接近 1（大于 1 表示低估风险）；`bias_summary` 给出各组合、各窗口的分位数、落入 95% 区间 `1 ± 1.96/√(2·window)` 的比例和大于 1 的比例。随机组合和给定持仓（传入日期 × 标的的权重表，主动风险传入 `权重 − 基准权重`）走同一接口。回放脚本见 `scripts/risk_model_replay.py`。
