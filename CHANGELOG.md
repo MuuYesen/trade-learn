@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 #### Added
+- 账户快照每个持仓带 `ext.positions[*].unrealized_pnl`：与同条 `mark_price` 同一标记价算出（`Position.unrealized_pnl`），无标记价或币种与估值不同则不写；与其他行情推算字段一样不单独触发写快照。
 - `log_rebalance(..., targets=)`：`rebalance_batch` 的 `started` 可带 `targets`（标的 → 计划权重，取自当次计划原值、不重算），读方据此得到真实的目标权重（此前只有目标股数，复盘只能由股数反算，目标必然等于实际）。可选字段，旧日志不受影响。
 
 #### Removed

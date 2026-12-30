@@ -832,7 +832,7 @@ class TradeLogger:
     # make an otherwise unchanged account look changed, or a quiet account is written at every monitor tick. Real account,
     # position and order changes (the venue's AccountState, quantities, open orders) still write at once; the 60 s heartbeat
     # still writes the latest marks.
-    _MARK_DERIVED = {'account': ('balance', 'unrealized_pnl'), 'positions': ('mark_price',)}
+    _MARK_DERIVED = {'account': ('balance', 'unrealized_pnl'), 'positions': ('mark_price', 'unrealized_pnl')}
 
     @classmethod
     def _snapshot_fingerprint(cls, state, position_reports, order_reports, ext, complete):

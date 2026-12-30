@@ -113,8 +113,10 @@ def test_each_position_carries_the_cache_mark_price_mid_else_last_and_none_when_
     instrument = NS(make_price=lambda price: price, notional_value=lambda qty, price: value)
     marks = {("A.X", PriceType.MID): "101.5", ("B.X", PriceType.LAST): "55.25"}
     cache = NS(instrument=lambda name: instrument, price=lambda name, kind: marks.get((name, kind)))
-    positions = [NS(instrument_id=name, quantity=2, avg_px_open=100, id=name) for name in ("A.X", "B.X", "C.X")]
+    pnl = lambda price: NS(currency=NS(code="USD"), as_decimal=lambda: (Decimal(price) - 100) * 2)
+    positions = [NS(instrument_id=name, quantity=2, avg_px_open=100, id=name, unrealized_pnl=pnl) for name in ("A.X", "B.X", "C.X")]
     got = open_price_valuation(cache, positions, observed_ns=7)["positions"]
+    assert got["A.X"]["unrealized_pnl"] == "3.0" and got["B.X"]["unrealized_pnl"] == "-89.50" and "unrealized_pnl" not in got["C.X"]
     assert got["A.X"]["mark_price"] == "101.5" and got["B.X"]["mark_price"] == "55.25"
     assert "mark_price" not in got["C.X"]  # no mark: nothing written, never guessed
 
@@ -140,7 +142,8 @@ def test_outside_the_session_the_last_trade_is_the_mark_not_the_wide_mid():
     instrument = NS(make_price=lambda price: price, notional_value=lambda qty, price: value)
     marks = {("A.X", PriceType.MID): "101.5", ("A.X", PriceType.LAST): "98.0", ("B.X", PriceType.MID): "50.0"}
     cache = NS(instrument=lambda name: instrument, price=lambda name, kind: marks.get((name, kind)))
-    positions = [NS(instrument_id=name, quantity=2, avg_px_open=100, id=name) for name in ("A.X", "B.X")]
+    pnl = lambda price: NS(currency=NS(code="USD"), as_decimal=lambda: Decimal("0"))
+    positions = [NS(instrument_id=name, quantity=2, avg_px_open=100, id=name, unrealized_pnl=pnl) for name in ("A.X", "B.X")]
     open_now = open_price_valuation(cache, positions, observed_ns=7)["positions"]
     closed = open_price_valuation(cache, positions, observed_ns=7, prefer_last=True)["positions"]
     assert open_now["A.X"]["mark_price"] == "101.5" and closed["A.X"]["mark_price"] == "98.0"

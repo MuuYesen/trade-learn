@@ -75,12 +75,6 @@ def _mark(cache, instrument_id, prefer_last):
     return cache.price(instrument_id, order[0]) or cache.price(instrument_id, order[1])
 
 
-def mark_price(cache, instrument_id, prefer_last=False):
-    """The cache's latest mark of a position's instrument as text, or None: no request, no guess."""
-    price = _mark(cache, instrument_id, prefer_last)
-    return None if price is None else str(price)
-
-
 def open_price_valuation(cache, positions, *, observed_ns, prefer_last=False):
     """Retain available per-position values. An incomplete or mixed-currency book has no gross exposure."""
     from decimal import Decimal
@@ -95,10 +89,14 @@ def open_price_valuation(cache, positions, *, observed_ns, prefer_last=False):
         code, value = notional.currency.code, notional.as_decimal()
         currencies.add(code)
         total += value
+        mark = _mark(cache, position.instrument_id, prefer_last)
+        pnl = None if mark is None else position.unrealized_pnl(mark)
         valuations[str(position.instrument_id)] = {
             'market_value': format(value, 'f'), 'valuation': {'method': 'open_price', 'ccy': code, 'ts': observed_ns},
             'avg_price': str(avg), 'position_id': str(getattr(position, 'id', '') or '') or None,
-            'mark_price': mark_price(cache, position.instrument_id, prefer_last)}
+            'mark_price': None if mark is None else str(mark),
+            # the same mark as mark_price; only in the currency the position is valued in
+            'unrealized_pnl': format(pnl.as_decimal(), 'f') if pnl is not None and pnl.currency.code == code else None}
     out = dict(positions=valuations) if valuations else {}
     if len(valuations) == len(positions) and len(currencies) <= 1:
         out['gross_exposure'] = dict(value=format(total, 'f'), method='open_price', ts=observed_ns,
