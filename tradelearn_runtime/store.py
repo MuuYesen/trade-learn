@@ -690,6 +690,16 @@ class NautilusStore:
         sys.stderr.flush()
 
     def _run_cerebro(self, engine, run_kwargs):
+        """Entry of ``cerebro.run``: a failure before the run starts (bad configuration, duplicate identity, refused
+        monitor options) is written to the same local trading log as any other stop reason, then raised."""
+        try:
+            return self._run_cerebro_checked(engine, run_kwargs)
+        except BaseException as error:
+            if run_kwargs.get('monitor') is not False:  # monitor=False: nothing is written
+                self._record_stop(error)
+            raise
+
+    def _run_cerebro_checked(self, engine, run_kwargs):
         run_kwargs = dict(run_kwargs)
         remote = run_kwargs.pop('monitor', None)
         if isinstance(remote, dict):
@@ -717,7 +727,9 @@ class NautilusStore:
         except RuntimeError:
             pass
         else:
-            raise RuntimeError('Cerebro.run requires a thread without a running event loop')
+            misuse = RuntimeError('Cerebro.run requires a thread without a running event loop')
+            misuse._lq_no_stop_record = True  # a rejected call has no side effects, not even a stop record
+            raise misuse
         if remote is False:
             self._monitor_disabled = True  # explicit opt-out: nothing is written or sent
         elif remote is None:

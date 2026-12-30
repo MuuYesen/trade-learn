@@ -8,7 +8,7 @@
 ## [Unreleased]
 
 #### Added
-- 停机/不下单原因由 TradeLearn 统一写入交易日志（只用现有记录类型，格式不变）：`NautilusStore.run` 任何未捕获异常（节点起不来、恢复失败、取钥/连接失败等）写一条 `exception`（`operation`、`category`、`reason_code`、人话 `reason`、`detail`/`attempts`/`elapsed_s` 等关键参数，不含凭据）并写 `lifecycle` `stopped`（reason=reason_code）；run 开始前就失败时用同一本地日志目录补写。`NautilusStore.stop(reason=…)` 写 `lifecycle` `stop`。运行之外（取钥、自检、重试上限退出）用 `leafquant_monitor.run_events.record_run_event(settings, operation, error, **facts)`；`record_stop(logger, error)` 供运行内使用。均不抛出，不改变原异常。
+- 停机/不下单原因由 TradeLearn 统一写入交易日志（只用现有记录类型，格式不变）：`NautilusStore.run` 任何未捕获异常（节点起不来、恢复失败、取钥/连接失败等）写一条 `exception`（`operation`、`category`、`reason_code`、人话 `reason`、`detail`/`attempts`/`elapsed_s` 等关键参数，不含凭据）并写 `lifecycle` `stopped`（reason=reason_code）；run 开始前就失败时用同一本地日志目录补写。`NautilusStore.stop(reason=…)` 写 `lifecycle` `stop`。运行之外（取钥、自检、重试上限退出）用 `leafquant_monitor.run_events.record_run_event(settings, operation, error, **facts)`；`record_stop(logger, error)` 供运行内使用。均不抛出，不改变原异常。`cerebro.run` 开始前的配置类异常（含重复身份、被拒绝的监控选项）同入口写入；`monitor=False` 不写。
 
 ## [0.5.9] - 2026-12-25
 
