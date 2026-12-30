@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 import asyncio
 import json
+import logging
 
 from .execution import create_execution_host  # validates optional dependency/version
 from .broker import NautilusBroker
@@ -384,10 +385,35 @@ class NautilusStore:
             result.append(self._notifications.popleft())
         return result
 
-    def stop(self):
-        """Request native shutdown; run() owns the awaited drain and disposal."""
+    def stop(self, reason=None):
+        """Request native shutdown; run() owns the awaited drain and disposal. ``reason`` (e.g. the session window
+        closed) is written to the trading log as the stop's lifecycle reason."""
+        if reason is not None:
+            logger = getattr(getattr(self, '_host', None), 'logger', None)
+            if logger is not None:
+                try:
+                    logger.log_lifecycle('stop', reason=str(reason)[:200])
+                except Exception:
+                    logging.getLogger(__name__).warning('stop reason could not be written to the trading log', exc_info=False)
         if self._handle is not None:
             self._handle.stop()
+
+    def _record_stop(self, error):
+        """The abnormal end of the run as one standard ``exception`` record (why it stopped / did not trade)."""
+        if isinstance(error, (KeyboardInterrupt, GeneratorExit)):
+            return
+        from leafquant_monitor.run_events import record_run_event, record_stop
+        logger = getattr(getattr(self, '_host', None), 'logger', None)
+        if logger is not None:
+            record_stop(logger, error)
+        elif (not getattr(self, '_monitor_disabled', False) and not getattr(error, '_lq_stop_recorded', False)
+              and not getattr(error, '_lq_no_stop_record', False)):
+            # The run failed before its host (and logger) existed: the same log, opened just for this record.
+            try:
+                if record_run_event(self._monitor_settings(), 'run_failed', error):
+                    error._lq_stop_recorded = True
+            except Exception:
+                logging.getLogger(__name__).warning('stop reason could not be written to the trading log', exc_info=False)
 
     def _validate(self, engine, run_kwargs):
         if self._used:
@@ -525,20 +551,19 @@ class NautilusStore:
         elif self._local_monitor or self._remote_monitor is not None or issubclass(strategy_cls, TradeLogStrategy):
             if 'monitor_config' in parameters or getattr(strategy_cls, 'monitor_config', None) is not None:
                 raise ValueError('Store owns monitoring context; custom monitor_config is unsupported')
-            from leafquant_monitor import MonitorSettings
             from leafquant_monitor.tradelearn import TradeLogConfig
-            declared = getattr(self, '_monitor_declaration', None) or {}
-            monitor = MonitorSettings(
-                source=declared.get('source') or self._descriptor_source(),
-                strategy_id=(declared.get('strategy_id') or getattr(self, '_default_strategy_id', None)
-                             or str(self.strategy_config.strategy_id)),
-                account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
-                framework_strategy_id=str(self.strategy_config.strategy_id), framework_account_id=self.account_id)
+            monitor = self._monitor_settings()
             first_log_run = not Path(monitor.state_dir).exists()
             if self._remote_monitor is not None:
                 from leafquant_monitor.bootstrap import MonitorBindingUnavailable
                 try:
-                    monitor, sender_factory = self._remote_monitor.bind(monitor)
+                    try:
+                        monitor, sender_factory = self._remote_monitor.bind(monitor)
+                    except MonitorBindingUnavailable:
+                        raise
+                    except Exception as denied:
+                        denied._lq_no_stop_record = True  # a refused monitor leaves no local state, not even a stop record
+                        raise
                 except MonitorBindingUnavailable:
                     # A queue ACK cannot establish archive authority. Keep the
                     # same native recorder locally, without a remote sender.
@@ -632,6 +657,17 @@ class NautilusStore:
             context['environment'] = 'paper' if str(self.config.environment).lower() == 'sandbox' else 'live'
         return host
 
+    def _monitor_settings(self):
+        """The one definition of this Store's trading-log identity and local directory."""
+        from leafquant_monitor import MonitorSettings
+        declared = getattr(self, '_monitor_declaration', None) or {}
+        return MonitorSettings(
+            source=declared.get('source') or self._descriptor_source(),
+            strategy_id=(declared.get('strategy_id') or getattr(self, '_default_strategy_id', None)
+                         or str(self.strategy_config.strategy_id)),
+            account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
+            framework_strategy_id=str(self.strategy_config.strategy_id), framework_account_id=self.account_id)
+
     def _descriptor_source(self):
         """The log ``source`` of this Store's account: the ``source`` of its adapter descriptor (never guessed from
         the account id text). An account without a descriptor must declare ``source`` in ``run(monitor={...})``."""
@@ -714,6 +750,7 @@ class NautilusStore:
                 result = [runtime.strategy] if runtime is not None else []
         except BaseException as error:
             primary = error
+            self._record_stop(error)
             self._notifications.append(('FAILED', (), {}))
             raise
         finally:
@@ -769,6 +806,7 @@ class NautilusStore:
             return [self._host.frontend.strategy] if self._host.frontend is not None else []
         except BaseException as error:
             primary = error
+            self._record_stop(error)
             raise
         finally:
             retry = getattr(self, '_binding_retry', None)

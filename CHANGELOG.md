@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Added
+- 停机/不下单原因由 TradeLearn 统一写入交易日志（只用现有记录类型，格式不变）：`NautilusStore.run` 任何未捕获异常（节点起不来、恢复失败、取钥/连接失败等）写一条 `exception`（`operation`、`category`、`reason_code`、人话 `reason`、`detail`/`attempts`/`elapsed_s` 等关键参数，不含凭据）并写 `lifecycle` `stopped`（reason=reason_code）；run 开始前就失败时用同一本地日志目录补写。`NautilusStore.stop(reason=…)` 写 `lifecycle` `stop`。运行之外（取钥、自检、重试上限退出）用 `leafquant_monitor.run_events.record_run_event(settings, operation, error, **facts)`；`record_stop(logger, error)` 供运行内使用。均不抛出，不改变原异常。
+
 ## [0.5.9] - 2026-12-25
 
 `[tl-store]` extra 钉到 `tl-store==0.2.8`（描述符删除 `own_business_days`/`detail_views`/`equity_returns`）。以下为本版内容：
