@@ -258,7 +258,9 @@ class SharadarProvider:
         anchor = numbers["closeadj" if adjust == "post" else "close"]
         prices = {column: numbers[column] for column in ("open", "high", "low")}
         if adjust == "post":
-            prices = {column: anchor * (value / numbers["close"]) for column, value in prices.items()}
+            prices = {
+                column: anchor * (value / numbers["close"]) for column, value in prices.items()
+            }
         raw = pd.DataFrame(
             {
                 "timestamp": numbers.index,
