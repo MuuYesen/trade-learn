@@ -20,15 +20,12 @@ from .session_close import SessionClose, session_close_payload
 def benchmark_window(day, now):
     """The ``(start, end)`` of the daily-bar request for the session ``day`` (ISO date) when the clock reads ``now``.
 
-    Nautilus refuses a window that ends after now ("end was > now"), so the end is the close day + 2 days clipped to
-    ``now`` (floored to the microsecond). The start is moved back so the span is a whole number of days (at least
-    three, covering the close day -2 days): the IB adapter splits any other span into a days request plus a
-    sub-day *seconds* request, which IB rejects for 1-day bars and which can drop the answer."""
+    A window that reaches ``now`` has no end (``None``): with an explicit end IB leaves out the bar of the day the
+    end falls on (SPY 2026-12-30 asked at 21:36Z returned 12-28 and 12-29 only), while an open end returns it
+    (ts_event 2026-12-30T23:59:59.999999999Z, close 729.61). An older close day keeps its +-2 day window."""
     moment = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
-    end = min(moment + timedelta(days=2), now)
-    span = end - (moment - timedelta(days=2))
-    days = -(-span // timedelta(days=1))
-    return end - timedelta(days=days), end
+    end = moment + timedelta(days=2)
+    return moment - timedelta(days=2), (None if end >= now else end)
 
 
 class SessionCloseObserver:

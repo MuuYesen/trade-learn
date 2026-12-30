@@ -111,30 +111,18 @@ def test_a_close_rewritten_after_a_crash_before_its_receipt_gets_a_higher_rev(tm
     assert [p.get("rev", 0) for p in out][:2] == [0, 1]
 
 
-def test_benchmark_request_never_ends_in_the_future():
-    from datetime import datetime, timezone
+def test_benchmark_request_has_no_end_when_the_window_reaches_now():
+    # IB 2026-12-30 SPY: an explicit end of 12-30 21:36Z returned 12-28 and 12-29 only (no 12-30 bar); end omitted
+    # returned the 12-30 bar (ts_event 12-30T23:59:59.999999999Z, close 729.61)
+    from datetime import datetime, timedelta, timezone
     from leafquant_monitor.log.session_close_observer import benchmark_window
-    now = datetime(2026, 12, 23, 6, 0, 30, 123456, tzinfo=timezone.utc)
-    for day in ("2026-12-23", "2026-12-22"):  # close day is today / yesterday: +2 days would be in the future
+    now = datetime(2026, 12, 30, 21, 36, 57, 123456, tzinfo=timezone.utc)
+    for day in ("2026-12-30", "2026-12-29"):
         start, end = benchmark_window(day, now)
-        assert end <= now and start < end
-    assert benchmark_window("2026-12-23", now)[1] == now
+        assert end is None and start == datetime.fromisoformat(day).replace(tzinfo=timezone.utc) - timedelta(days=2)
     # an old close day keeps its full +-2 day window
     assert benchmark_window("2026-12-10", now) == (
         datetime(2026, 12, 8, tzinfo=timezone.utc), datetime(2026, 12, 12, tzinfo=timezone.utc))
-    assert benchmark_window("2026-12-23", now)[0] <= datetime(2026, 12, 21, tzinfo=timezone.utc)
-
-
-def test_benchmark_request_spans_whole_days_so_the_adapter_sends_no_seconds_segment():
-    # 2026-12-30 close, asked 06:21 JST on 12-31 (= 12-30 21:21Z): IB answers a plain days request with the 12-30 bar
-    # (close 729.61); a days+seconds split of the span is what the Nautilus IB adapter turns into a rejected request
-    from datetime import datetime, timedelta, timezone
-    from leafquant_monitor.log.session_close_observer import benchmark_window
-    now = datetime(2026, 12, 30, 21, 21, 7, 654321, tzinfo=timezone.utc)
-    for moment in (now, now + timedelta(hours=9), datetime(2026, 12, 31, 14, 30, tzinfo=timezone.utc)):
-        start, end = benchmark_window("2026-12-30", moment)
-        assert end <= moment and (end - start) % timedelta(days=1) == timedelta(0)
-        assert start <= datetime(2026, 12, 28, tzinfo=timezone.utc)   # still covers the close day -2 days
 
 
 def test_a_missing_benchmark_is_asked_for_again_within_minutes_and_a_restart_asks_at_once(tmp_path):
@@ -179,3 +167,18 @@ def test_an_empty_first_answer_right_after_the_close_is_filled_by_the_early_retr
         obs.poll(clock["now"])
     assert [(p.get("rev", 0), "benchmark" in p) for p in out] == [(0, False), (1, True)]
     assert len(asked) >= 2                                 # more than the single request the old schedule made
+
+
+def test_spy_probe_bars_map_to_their_session_days_and_12_30_is_729_61():
+    # the IB answers of 2026-12-31 06:37 JST (SPYDIAG): ts_event is the IB date's 23:59:59.999999999Z
+    from types import SimpleNamespace
+    from leafquant_monitor.strategy import TradeLogStrategy
+    me = SimpleNamespace(
+        monitor_benchmark_instrument="SPY=STK.SMART",
+        _monitor_close_observer=SimpleNamespace(timezone="America/New_York"),
+        _monitor_benchmark_closes={}, _wall_ns=lambda: 1)
+    for ts, close in ((1798502399999999999, "738.58"), (1798588799999999999, "736.27"), (1798675199999999999, "729.61")):
+        bar = SimpleNamespace(bar_type=SimpleNamespace(instrument_id="SPY=STK.SMART"), ts_event=ts, close=close)
+        TradeLogStrategy._capture_benchmark(me, bar)
+    assert {d: v["close"] for d, v in me._monitor_benchmark_closes.items()} == {
+        "2026-12-28": "738.58", "2026-12-29": "736.27", "2026-12-30": "729.61"}
