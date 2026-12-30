@@ -8,6 +8,7 @@ from importlib import import_module
 
 __all__ = [
     "annual_risk",
+    "qualified_return_day",
     "pnl_totals",
     "win_rate_from_counts",
     "daily_win_rate",
@@ -64,6 +65,7 @@ __all__ = [
 _MODULES = {
     "annual_risk": "annualized",
     "pnl_totals": "exact",
+    "qualified_return_day": "exact",
     "win_rate_from_counts": "exact",
     "daily_win_rate": "exact",
     "payoff_ratio_from_totals": "exact",
