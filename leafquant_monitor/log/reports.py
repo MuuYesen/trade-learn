@@ -6,6 +6,8 @@ Import of ``nautilus_trader`` is deferred so the decoder/renderer stay usable wi
 """
 from __future__ import annotations
 
+import re
+
 from .emit import without_nulls
 
 
@@ -49,31 +51,41 @@ def account_state_dict(account_state):
     return state
 
 
+def account_balance(state):
+    """Select one native balance: the stated base currency, or an unambiguous sole balance."""
+    base = state.get('base_currency')
+    balances = state.get('balances') or ()
+    matches = balances if base in (None, 'None') else [
+        balance for balance in balances if isinstance(balance, dict) and balance.get('currency') == base]
+    if matches and isinstance(matches[0], dict) and all(balance == matches[0] for balance in matches):
+        currency = matches[0].get('currency')
+        if isinstance(currency, str) and re.fullmatch(r'[A-Z]{3,8}', currency):
+            return matches[0]
+    return None
+
+
 def open_price_valuation(cache, positions, *, observed_ns):
-    """``ext`` (gross exposure + per-position valuation, ``method=open_price``) from the node cache, the same for every
-    adapter: each open position's notional at its average open price (quantity x avg_px_open x multiplier, the
-    instrument's own ``notional_value``). Returns None when any position lacks an instrument or an open price, or the
-    notionals are in different currencies: a missing value is never replaced by a guess."""
+    """Retain available per-position values. An incomplete or mixed-currency book has no gross exposure."""
     from decimal import Decimal
-    valuations, total, ccy = {}, Decimal(0), None
+
+    valuations, total, currencies = {}, Decimal(0), set()
     for position in positions:
         instrument = cache.instrument(position.instrument_id)
         avg = getattr(position, 'avg_px_open', None)
         if instrument is None or avg is None:
-            return None
+            continue
         notional = instrument.notional_value(position.quantity, instrument.make_price(avg))
-        code = notional.currency.code
-        if ccy not in (None, code):
-            return None
-        ccy = code
-        value = notional.as_decimal()
+        code, value = notional.currency.code, notional.as_decimal()
+        currencies.add(code)
         total += value
         valuations[str(position.instrument_id)] = {
             'market_value': format(value, 'f'), 'valuation': {'method': 'open_price', 'ccy': code, 'ts': observed_ns},
             'avg_price': str(avg), 'position_id': str(getattr(position, 'id', '') or '') or None}
-    return without_nulls({'gross_exposure': {'value': format(total, 'f'), 'method': 'open_price', 'ccy': ccy,
-                                             'ts': observed_ns},
-                          'positions': valuations or None})
+    out = dict(positions=valuations) if valuations else {}
+    if len(valuations) == len(positions) and len(currencies) <= 1:
+        out['gross_exposure'] = dict(value=format(total, 'f'), method='open_price', ts=observed_ns,
+                                     ccy=next(iter(currencies), None))
+    return without_nulls(out) or None
 
 
 def unrealized_from_marks(cache, positions, currency):
@@ -93,18 +105,11 @@ def unrealized_from_marks(cache, positions, currency):
     return total
 
 
-def account_scalars(state, unrealized=None):
-    """``ext.account`` of the standard ``AccountState`` dict (base-currency balance): equity=total, margin_used=locked,
-    available_margin=free; with ``unrealized`` (marks, see ``unrealized_from_marks``) also unrealized_pnl and the cash
-    ``balance`` = equity - unrealized. ``None`` when the state has no balance. What the standard state and marks do
-    not give is absent, never guessed."""
-    balances = state.get('balances') or []
-    base = next((b for b in balances if b.get('currency') == state.get('base_currency')), None) or (balances[0] if balances else None)
-    if base is None:
-        return None
-    scalars = dict(equity=base['total'], margin_used=base['locked'], available_margin=base['free'])
+def account_scalars(balance, unrealized=None):
+    """Account amounts from the selected native balance; wallet balance needs unrealized PnL."""
+    scalars = dict(equity=balance['total'], margin_used=balance['locked'], available_margin=balance['free'])
     if unrealized is not None:
         from decimal import Decimal
         scalars['unrealized_pnl'] = format(unrealized, 'f')
-        scalars['balance'] = format(Decimal(base['total']) - unrealized, 'f')
+        scalars['balance'] = format(Decimal(balance['total']) - unrealized, 'f')
     return scalars

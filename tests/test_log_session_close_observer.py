@@ -40,12 +40,11 @@ def test_stale_account_state_waits_instead_of_claiming_the_close(tmp_path):
     assert obs.poll(utc(18, 1)) is False and out == []
 
 
-def test_on_time_close_waits_for_the_declared_benchmark_late_close_does_not(tmp_path):
-    obs, out, requested, clock = _observer(tmp_path, account_ts=lambda now: ns(now), declared=True)
-    assert obs.poll(utc(18, 1)) is False and requested == ['2026-11-27'] and out == []
-    clock['now'] = utc(18, 16)  # window over: the late sample may omit the unobtainable benchmark
-    assert obs.poll(utc(18, 16)) is True
-    assert out[0][1]['late_sample'] is True and 'benchmark' not in out[0][1]
+def test_on_time_account_close_is_emitted_before_requesting_the_benchmark(tmp_path):
+    obs, out, requested, _ = _observer(tmp_path, account_ts=ns, declared=True)
+    assert obs.poll(utc(18, 1)) is True and requested == ['2026-11-27']
+    assert len(out) == 1 and 'late_sample' not in out[0][1] and 'benchmark' not in out[0][1]
+    assert obs.poll(utc(18, 16)) is False and len(out) == 1
 
 
 def test_benchmark_is_recorded_when_it_has_arrived(tmp_path):
@@ -56,14 +55,14 @@ def test_benchmark_is_recorded_when_it_has_arrived(tmp_path):
 
 def test_a_late_benchmark_and_its_final_revision_are_written_as_higher_revs(tmp_path):
     out, requested = [], []
-    clock = {"now": utc(18, 16)}
+    clock = {"now": utc(18, 1)}
     bench = {"value": None}
     obs = SessionCloseObserver(
         "XNYS", tmp_path, emit=lambda kind, payload, **kw: out.append((kind, payload)),
         account_scalars=lambda: (dict(equity="100", ccy="USD"), ns(clock["now"])),
         benchmark_close=lambda day: bench["value"], request_benchmark=requested.append, clock=lambda: clock["now"])
-    assert obs.poll(clock["now"]) is True                       # late close without its benchmark: rev 0
-    assert out[0][1]["late_sample"] is True and "benchmark" not in out[0][1] and "rev" not in out[0][1]
+    assert obs.poll(clock["now"]) is True
+    assert "late_sample" not in out[0][1] and "benchmark" not in out[0][1] and "rev" not in out[0][1]
     clock["now"] = utc(18, 40)
     bench["value"] = dict(instrument_id="SPX.CBOE", close="7302.84", source="request_bars")   # an early value
     obs.poll(clock["now"])
@@ -72,7 +71,8 @@ def test_a_late_benchmark_and_its_final_revision_are_written_as_higher_revs(tmp_
     obs.poll(clock["now"])
     revs = [(p.get("rev", 0), p.get("benchmark", {}).get("close")) for _, p in out]
     assert revs == [(0, None), (1, "7302.84"), (2, "7301.33")]  # readers take the greatest rev
-    assert requested and all(day == "2026-11-27" for day in requested)  # re-requested while the day may still change
+    assert requested and all(day == "2026-11-27" for day in requested)
+    assert all(p["account"] == out[0][1]["account"] and "late_sample" not in p for _, p in out)
     clock["now"] = utc(19, 21)
     obs.poll(clock["now"])
     assert len(out) == 3                                        # unchanged value: nothing more is written

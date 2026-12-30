@@ -55,3 +55,32 @@ def test_the_session_close_currency_is_the_real_balance_currency_not_the_string_
 
     scalars, clock = _close_scalars_of(_multi_currency_state())
     assert scalars["ccy"] == "USD" and scalars["equity"] == "1006710.02" and clock == 1
+
+
+def test_close_uses_the_base_amount_and_currency_from_the_same_native_row():
+    from nautilus_trader.core import UUID4
+    from nautilus_trader.model import AccountBalance, AccountState, AccountType, Currency, Money
+    from leafquant_monitor.strategy import _close_scalars_of
+
+    eur, usd = Currency.from_str("EUR"), Currency.from_str("USD")
+    balances = [AccountBalance(Money(200, eur), Money(50, eur), Money(150, eur)),
+                AccountBalance(Money(1000, usd), Money(100, usd), Money(900, usd))]
+    event = AccountState(ACCOUNT, AccountType.MARGIN, balances, [], True, UUID4(), 1, 1, usd)
+    assert _close_scalars_of(event) == (dict(equity="1000.00", margin_used="100.00", available_margin="900.00", ccy="USD"), 1)
+    event = AccountState(ACCOUNT, AccountType.MARGIN, balances, [], True, UUID4(), 1, 1, None)
+    assert _close_scalars_of(event) is None
+
+
+def test_one_unvalued_position_does_not_erase_the_individually_valued_position():
+    from decimal import Decimal
+    from leafquant_monitor.log.reports import open_price_valuation
+
+    value = NS(currency=NS(code="USD"), as_decimal=lambda: Decimal("200"))
+    instrument = NS(make_price=lambda price: price, notional_value=lambda qty, price: value)
+    cache = NS(instrument=lambda name: instrument if name == "AAPL.NASDAQ" else None)
+    positions = [NS(instrument_id=name, quantity=2, avg_px_open=100, id=key)
+                 for name, key in [("AAPL.NASDAQ", "p1"), ("MSFT.NASDAQ", "p2")]]
+    result = open_price_valuation(cache, positions, observed_ns=7)
+    assert "gross_exposure" not in result
+    assert result["positions"] == {"AAPL.NASDAQ": dict(
+        market_value="200", valuation=dict(method="open_price", ccy="USD", ts=7), avg_price="100", position_id="p1")}

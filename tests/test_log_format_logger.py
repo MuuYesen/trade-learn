@@ -278,4 +278,6 @@ def test_an_ibkr_shaped_state_without_base_currency_still_writes_ext_account(tmp
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert snap.ext["account"] == dict(equity="1006609.47", margin_used="1344.99", available_margin="1005264.48")
+    assert snap.payload["positions"]["complete"] and len(snap.payload["positions"]["reports"]) == 1
+    assert "gross_exposure" not in snap.ext and "positions" not in snap.ext
     logger.close()
