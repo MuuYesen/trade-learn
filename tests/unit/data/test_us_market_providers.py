@@ -1,8 +1,6 @@
 """Offline contract checks for State Street SPY and sector-fund holdings."""
 
-from datetime import date, timedelta
 from io import BytesIO
-from types import SimpleNamespace
 
 import pandas as pd
 import pytest
