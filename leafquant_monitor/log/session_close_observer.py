@@ -5,7 +5,7 @@ declared, the benchmark's official daily close obtained through the standard bar
 Pure logic over callables, so it is testable without a node: the strategy supplies the account snapshot, the benchmark
 lookup and the emit function. Timing follows the legacy rules (spec #late-close-sample-20261216): on time within 15
 minutes after the close, late samples with back-off until the next session opens, ``late_sample`` marked, no native PnL
-on a late sample, and an on-time close is not sealed without the declared benchmark while the window is open.
+on a late sample. An eligible account close is emitted immediately; a later benchmark is a revision.
 """
 from __future__ import annotations
 
@@ -94,10 +94,6 @@ class SessionCloseObserver:
         benchmark = None
         if self._benchmark is not None:
             benchmark = self._benchmark(session.day.isoformat())
-            if benchmark is None:
-                self._request(session.day.isoformat())
-                if not session.late:
-                    return False  # an on-time close is not sealed without its declared benchmark while in the window
         payload = session_close_payload(session, account=scalars, benchmark=benchmark, snapshot_seq=self.seq)
         previous = self._rev_path(payload['trade_date'])
         rev = 0
@@ -110,8 +106,9 @@ class SessionCloseObserver:
             payload = dict(payload, rev=rev)
         self._emit('session_close', payload, ts=account_ns)
         if self._benchmark is not None or rev:
+            requested = self._now if benchmark is not None else self._now - timedelta(seconds=self.REREQUEST)
             item = dict(payload={k: v for k, v in payload.items() if k != 'rev'}, rev=rev, written=benchmark,
-                        ts=account_ns, requested=self._now, deadline=session.next_open_at)
+                        ts=account_ns, requested=requested, deadline=session.next_open_at)
             self._tracked[payload['trade_date']] = item
             self._persist(payload['trade_date'], item)
         return True

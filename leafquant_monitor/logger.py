@@ -792,10 +792,10 @@ class TradeLogger:
         # The same for every adapter: positions valued at their open price; unrealized (and so the cash balance) from
         # the cache marks. What cannot be known is absent.
         ext = reports.open_price_valuation(cache, positions, observed_ns=observed_ts_ns)
-        base = state.get('base_currency')
-        scalars = reports.account_scalars(state, reports.unrealized_from_marks(cache, positions, base))
-        if scalars is not None:
-            ext = dict(ext or {}, account=scalars)
+        balance = reports.account_balance(state)
+        if balance is not None:
+            unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'])
+            ext = dict(ext or {}, account=reports.account_scalars(balance, unrealized))
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
         # report_id/ts_init are fresh per sample and must not make an unchanged account look changed
         def stable(rows):

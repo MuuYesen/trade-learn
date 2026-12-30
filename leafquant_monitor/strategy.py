@@ -39,14 +39,10 @@ def _close_scalars_of(event):
     the base currency or else the balance currency; the string 'None' (Nautilus' rendering of a missing one) is never a currency."""
     from .log import reports
     state = reports.account_state_dict(event)
-    scalars = reports.account_scalars(state)
-    if scalars is None:
+    balance = reports.account_balance(state)
+    if balance is None:
         return None
-    scalars['ccy'] = state.get('base_currency') or next(
-        (b['currency'] for b in state['balances'] if b.get('currency') and b['currency'] != 'None'), None)
-    if not scalars.get('ccy') or scalars['ccy'] == 'None':
-        return None  # no real account currency: the close is not written (never the string 'None')
-    return scalars, state['ts_event']
+    return dict(reports.account_scalars(balance), ccy=balance['currency']), state['ts_event']
 
 
 class TradeLogStrategy(Strategy):
