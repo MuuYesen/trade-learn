@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Fixed
+- `account_snapshot` 不再因部分成交的未平订单丢失：`OrderStatusReport.to_dict` 在订单带 `avg_px` 时返回 Decimal，JSON 序列化失败使该时刻整条快照被丢弃（IBKR 首单日成交期间 8 次）；订单/持仓报告现经 `public_value`（Decimal 写成文本，与同报告其它价格一致）。监控 tick 的失败日志补上操作名（`account_snapshot`、`query_account`、`cancel_monitor_timer`），不再是 `operation=None`。
+
 #### Removed
 - **接口变更（破坏性）**：删除 Riskfolio-Lib 依赖及 `tradelearn.research.RiskfolioWeight`、`RiskfolioOptimizer`（含 `tradelearn.research.portfolio` 同名入口），不留别名。迁移：`research.RiskfolioWeight(gross=g)` → `research.MinVarianceWeight(gross=g)`（`Allocator.build(scores, returns=…)` 用法不变，仍是只做多、历史协方差的最小方差，拒绝 `previous_weights`）；直接调用优化器 → `tradelearn.portfolio.min_variance_weights(returns)`，需要 alpha/基准/约束时用 `tradelearn.portfolio.optimize_portfolio`（最小方差即其 `alpha=None, benchmark=None` 的特例）。`RiskfolioOptimizer(model=..., rm=...)` 的其他风险度量/目标（Sharpe、CVaR 等）不再提供。
 - `research`/`ci` extra 去掉 `Riskfolio-Lib`，改为直接依赖 `cvxpy>=1.6`、`clarabel>=0.10`；`tradelearn doctor` 组件检查同步。

@@ -257,7 +257,7 @@ class TradeLogStrategy(Strategy):
             settings = self.logger.settings
             self.query_account(AccountId(settings.framework_account_id or settings.account_id))
         except Exception as exc:
-            self._observation_error(exc)
+            self._observation_error(exc, 'query_account')
 
     def _close_account_scalars(self):
         """Closing account scalars of the official cache and the clock of the state they come from, or None."""
@@ -331,7 +331,7 @@ class TradeLogStrategy(Strategy):
             if self._monitor_clock is not None and self._monitor_timer in self._monitor_clock.timer_names():
                 self._monitor_clock.cancel_timer(self._monitor_timer)
         except Exception as exc:
-            self._observation_error(exc)
+            self._observation_error(exc, 'cancel_monitor_timer')
 
     def on_start(self):
         self._start_monitor()
@@ -390,7 +390,7 @@ class TradeLogStrategy(Strategy):
                 # Atomic snapshot of the official cache; written only on change plus the 60 s heartbeat.
                 self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed)
             except Exception as exc:
-                self._observation_error(exc)
+                self._observation_error(exc, 'account_snapshot')
         self._observe(self._poll_session_close, observed)
         self._observe(self._market_summary, observed)
 

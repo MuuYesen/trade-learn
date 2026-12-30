@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from ..snapshots import public_value
 from .emit import without_nulls
 
 
@@ -22,7 +23,7 @@ def position_report(position, *, account_id, ts_init):
         account_id=account_id, instrument_id=position.instrument_id, position_side=position.side,
         quantity=position.quantity, ts_last=position.ts_last, ts_init=ts_init,
         venue_position_id=getattr(position, 'id', None), avg_px_open=getattr(position, 'avg_px_open', None))
-    return without_nulls(PositionStatusReport.to_dict(report))
+    return public_value(without_nulls(PositionStatusReport.to_dict(report)))  # JSON-safe: to_dict may carry Decimal
 
 
 def order_report(order, *, account_id, ts_init):
@@ -35,7 +36,9 @@ def order_report(order, *, account_id, ts_init):
         ts_accepted=getattr(order, 'ts_accepted', None) or order.ts_init, ts_last=order.ts_last, ts_init=ts_init,
         client_order_id=order.client_order_id, price=getattr(order, 'price', None),
         trigger_price=getattr(order, 'trigger_price', None), avg_px=getattr(order, 'avg_px', None))
-    return without_nulls(OrderStatusReport.to_dict(report))
+    # to_dict returns a Decimal ``avg_px`` once an open order is partly filled; a Decimal is not JSON: it is written as text
+    # like every other price of the report. Without this the whole snapshot of that moment was dropped.
+    return public_value(without_nulls(OrderStatusReport.to_dict(report)))
 
 
 def account_state_dict(account_state):

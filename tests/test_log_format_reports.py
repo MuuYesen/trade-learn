@@ -84,3 +84,21 @@ def test_one_unvalued_position_does_not_erase_the_individually_valued_position()
     assert "gross_exposure" not in result
     assert result["positions"] == {"AAPL.NASDAQ": dict(
         market_value="200", valuation=dict(method="open_price", ccy="USD", ts=7), avg_price="100", position_id="p1")}
+
+
+def _partly_filled_order(avg_px):
+    from types import SimpleNamespace as NS
+    from nautilus_trader.model import ClientOrderId, InstrumentId, OrderSide, OrderStatus, OrderType, Price, Quantity, TimeInForce, VenueOrderId
+    return NS(instrument_id=InstrumentId.from_str("BXP.SMART"), venue_order_id=VenueOrderId("V1"), side=OrderSide.BUY,
+              order_type=OrderType.LIMIT, time_in_force=TimeInForce.DAY, status=OrderStatus.PARTIALLY_FILLED,
+              quantity=Quantity.from_str("245"), filled_qty=Quantity.from_str("100"), ts_accepted=1, ts_init=1, ts_last=2,
+              client_order_id=ClientOrderId("O-1"), price=Price.from_str("63.98"), trigger_price=None, avg_px=avg_px)
+
+
+@pytest.mark.parametrize("avg_px", [63.98, 63.97])
+def test_order_report_of_a_partly_filled_open_order_is_json_serialisable(avg_px):
+    import json
+
+    report = order_report(_partly_filled_order(avg_px), account_id=ACCOUNT, ts_init=3)
+    json.dumps(report, allow_nan=False)  # a Decimal avg_px used to drop the whole account_snapshot of that moment
+    assert report["avg_px"] == str(avg_px) and report["price"] == "63.98"
