@@ -195,7 +195,7 @@ Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取�
 
 安装 `trade-learn[us-market-data]`。两类数据分别通过 `market_data_provider` 获取，构造时可指定私有缓存目录。
 
-- `market_data_provider("ssga", cache_root=...)` 的 `refresh()` 下载官网当前工作簿并返回文件内标注的持仓日期。`snapshot(date)` 和 `members_on(date)` 读取当日归档，缺档时抛出 `FileNotFoundError`。`index_weights("SPY", start, end)` 返回区间内已归档的观测，权益权重按合计归一为 1。行业映射到 GICS 一级。Sector 缺失时 `security_industry` 返回 `None`，调用方仍需核验覆盖。官网入口提供最新文件，历史日期依靠逐日归档。持仓日期与文件发布时间可能不同，做事前决策时以实际取数时间为准。工作簿及持仓缓存限个人自用。
+- `market_data_provider("ssga", cache_root=...)` 的 `refresh()` 下载 SPY 和 11 只 Select Sector SPDR 的官网工作簿，归档前核对 12 个持仓日期一致。`snapshot(date)` 和 `members_on(date)` 读取当日归档，缺档时抛出 `FileNotFoundError`。`index_weights("SPY", start, end)` 返回区间内已归档的观测，权益权重按合计归一为 1。每只 SPY 成分的 GICS 一级行业取自同日所属的行业 ETF。行业 ETF 独有的持仓不纳入 SPY 权重，重复归类会报错。未匹配的成分查询 `security_industry` 时返回 `None`，可用 `snapshot(date)` 核验成分和权重覆盖。官网入口提供最新文件，历史日期依靠逐日归档。持仓日期与文件发布时间可能不同，做事前决策时以实际取数时间为准。工作簿及持仓缓存限个人自用。
 - `market_data_provider("ibkr", client=..., cache_root=...)` 使用已连接的 `ib_async.IB` 客户端请求标准 TWS 历史数据。通过 `contracts={symbol: contract}` 指定有歧义的 SMART 合约。常规美股时段以 XNYS 交易日历为准，日线时间戳为交易日期的 UTC 午夜。请求范围以已上市且有数据的交易日为前提，缺失交易日会报错。若网关将历史成交量配置为整手，调用方需传 `volume_multiplier=100`，默认值 1 对应股。
 - `security_daily(..., adjust="none")` 取 TRADES（拆股调整），`amount` 为收盘价乘 IBKR 报告成交量的美元成交额代理。`adjust="post"` 和 `index_daily_close` 取 ADJUSTED_LAST（含分红，锚定到券商当前数据）。该模式遵循 IBKR 的空结束时间要求，通过本地过滤限制请求返回的日期。历史复权锚与请求结束日可能不同。复权序列的成交额使用独立 TRADES 数据计算。
 - `prefetch(symbols, start, end, adjust=...)` 串行填充缓存。TRADES 首次回填按最长一年一段写盘。后续仅请求缺口和重叠日期，发现重叠值修订时重取已缓存区间。两种口径分别存储。每个 IBKR 历史连接使用一个 Provider 实例，避免并行任务共同消耗历史请求限额。

@@ -11,18 +11,18 @@ import pandas as pd
 
 from tradelearn.data.cache import _write_parquet_atomically
 
-_GICS = {
-    "energy": ("10", "Energy"),
-    "materials": ("15", "Materials"),
-    "industrials": ("20", "Industrials"),
-    "consumer discretionary": ("25", "Consumer Discretionary"),
-    "consumer staples": ("30", "Consumer Staples"),
-    "health care": ("35", "Health Care"),
-    "financials": ("40", "Financials"),
-    "information technology": ("45", "Information Technology"),
-    "communication services": ("50", "Communication Services"),
-    "utilities": ("55", "Utilities"),
-    "real estate": ("60", "Real Estate"),
+_SECTOR_FUNDS = {
+    "XLE": ("10", "Energy"),
+    "XLB": ("15", "Materials"),
+    "XLI": ("20", "Industrials"),
+    "XLY": ("25", "Consumer Discretionary"),
+    "XLP": ("30", "Consumer Staples"),
+    "XLV": ("35", "Health Care"),
+    "XLF": ("40", "Financials"),
+    "XLK": ("45", "Information Technology"),
+    "XLC": ("50", "Communication Services"),
+    "XLU": ("55", "Utilities"),
+    "XLRE": ("60", "Real Estate"),
 }
 _COLUMNS = ["date", "symbol", "weight", "l1_code", "l1_name"]
 
@@ -32,76 +32,91 @@ class SSGASPYProvider:
 
     ENDPOINT = (
         "https://www.ssga.com/library-content/products/fund-data/etfs/us/"
-        "holdings-daily-us-en-spy.xlsx"
+        "holdings-daily-us-en-{fund}.xlsx"
     )
 
     def __init__(self, *, cache_root, transport=None):
         self._archive = Path(cache_root) / "ssga-spy"
         self._transport = transport or self._download
 
-    def _download(self):
+    def _download(self, fund):
         """Download the current workbook from State Street."""
         import requests
 
-        response = requests.get(self.ENDPOINT, timeout=60)
+        response = requests.get(self.ENDPOINT.format(fund=fund.lower()), timeout=60)
         response.raise_for_status()
         return response.content
 
     def refresh(self):
-        """Fetch today's published workbook, archive it and return its actual holdings date."""
-        from openpyxl import load_workbook
-
-        with io.BytesIO(self._transport()) as payload:
-            workbook = load_workbook(payload, read_only=True, data_only=True)
-            try:
-                frame = self._parse(workbook["holdings"].values)
-            finally:
-                workbook.close()
-
-        day = frame["date"].iat[0]
+        """Archive a date-matched set of SPY and all eleven sector funds."""
+        day, weights = self._holdings("SPY")
         if day.date() > pd.Timestamp.now(tz="America/New_York").date():
             raise ValueError("SPY holdings date is in the future")
+
+        sectors = {}
+        for fund, sector in _SECTOR_FUNDS.items():
+            sector_day, equity_weights = self._holdings(fund)
+            if sector_day != day:
+                raise ValueError(
+                    f"{fund} holdings date {sector_day.date()} differs from SPY {day.date()}"
+                )
+            for symbol in weights.keys() & equity_weights.keys():
+                if symbol in sectors:
+                    raise ValueError(f"SPY ticker {symbol} appears in multiple sector funds")
+                sectors[symbol] = sector
+
+        total = sum(weights.values())
+        frame = pd.DataFrame(
+            (
+                (day, symbol, weights[symbol] / total, *sectors.get(symbol, (None, None)))
+                for symbol in sorted(weights)
+            ),
+            columns=_COLUMNS,
+        )
         _write_parquet_atomically(frame, self._path(day))
         return day
 
+    def _holdings(self, fund):
+        """Read one XLSX into its effective date and equity weights."""
+        from openpyxl import load_workbook
+
+        with io.BytesIO(self._transport(fund)) as payload:
+            workbook = load_workbook(payload, read_only=True, data_only=True)
+            try:
+                return self._parse(fund, workbook["holdings"].values)
+            finally:
+                workbook.close()
+
     @staticmethod
-    def _parse(rows):
-        """Validate and normalize the SPY equity rows."""
+    def _parse(fund, rows):
+        """Validate the fund, as-of date, and weights without relying on the Sector column."""
         metadata = {}
         for row in rows:
-            if row[0] == "Name" and {"Ticker", "Weight", "Sector"}.issubset(row):
-                ticker_col, weight_col, sector_col = (
-                    row.index(name) for name in ("Ticker", "Weight", "Sector")
-                )
+            if row[0] == "Name" and {"Ticker", "Weight"}.issubset(row):
+                ticker_col, weight_col = (row.index(name) for name in ("Ticker", "Weight"))
                 break
             if row[0] in ("Ticker Symbol:", "Holdings:") and isinstance(row[1], str):
                 metadata[row[0]] = row[1]
         else:
-            raise ValueError("SPY holdings workbook has no expected column header")
+            raise ValueError(f"{fund} holdings workbook has no expected column header")
 
-        if metadata.get("Ticker Symbol:") != "SPY":
-            raise ValueError("SSGA workbook does not identify SPY")
+        if metadata.get("Ticker Symbol:") != fund:
+            raise ValueError(f"SSGA workbook does not identify {fund}")
         day = pd.Timestamp(datetime.strptime(metadata.get("Holdings:", ""), "As of %d-%b-%Y"))
-        records = []
+        weights = {}
         for row in rows:
-            symbol, weight, sector = row[ticker_col], row[weight_col], row[sector_col]
-            if symbol is None and weight is None:
-                continue  # Blank rows and the footer.
+            symbol, weight = row[ticker_col], row[weight_col]
             if symbol is None or str(symbol).strip() in ("", "-"):
-                continue  # Aggregate cash or other holdings without an equity ticker.
+                continue  # Cash, blank rows, and the footer.
             symbol = str(symbol).strip().upper().replace(" ", ".")
             weight = float(weight)
-            if not math.isfinite(weight) or weight < 0:
-                raise ValueError("Invalid SPY equity weight")
-            code, name = _GICS.get(str(sector).strip().casefold(), (None, None))
-            records.append((day, symbol, weight, code, name))
+            if not math.isfinite(weight) or weight < 0 or symbol in weights:
+                raise ValueError(f"Invalid {fund} equity weight or duplicate ticker")
+            weights[symbol] = weight
 
-        frame = pd.DataFrame(records, columns=_COLUMNS)
-        total = frame["weight"].sum()
-        if not 95 <= total <= 105 or frame["symbol"].duplicated().any():
-            raise ValueError("Invalid SPY equity weight total or duplicate ticker")
-        frame["weight"] /= total
-        return frame.sort_values("symbol", ignore_index=True)
+        if not 95 <= sum(weights.values()) <= 105:
+            raise ValueError(f"Invalid {fund} equity weight total")
+        return day, weights
 
     def _path(self, day):
         """Locate a snapshot by holdings date."""
