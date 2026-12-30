@@ -312,3 +312,8 @@ cerebro.broker.setexecution(None)                                          # 清
 回测：同一份计划（`plan_twap`）在 `RustBroker` 里变成一组内部 Market 切片，策略只看到一个父单。首片按普通 Market 规则在下一根 bar 成交；之后每片的到点时刻是父单创建时刻加 `序号 × interval_secs`，**到点那根 bar 不可成交，严格晚于到点的下一根 bar 才可成交**（`trade_on_close` 下改为到点当根或其后第一根 bar 的收盘）。到点值按数据所处的时钟域换算：BT 日期用同一个 `bt_date_upper_tick` 换算（回放/重采样的投递视图用 IEEE 序数），无 BT 日期的订单直接用数据时钟单位（秒或纳秒）。切片成交累加到父单：父单在累计成交达到目标量前保持 `Partial`，全部成交后只有一次 `Completed`。撤销父单会撤掉尚未成交的切片，已成交部分保留。某个中间切片被终止（如保证金拒绝）时，若最后一片尚未被释放，未成交量并入最后一片（与原生一致）；最后一片已释放则不回补，父单以该终止原因结束并保留已成交部分。
 
 回测拆单需要数据帧 `attrs["instrument_metadata"]` 里的 `size_precision` 和 `size_increment`（可选 `min_quantity`），缺少时直接报错，不猜默认值。`horizon_secs` 短于数据的 K 线周期时退化为整单成交，父单 `order.info["execution_note"]` 写明「时长短于 K 线周期，未体现拆单」。
+
+
+## 停机与不下单原因
+
+任何异常结束（节点起不来、恢复失败、取钥或连接失败、自检失败、重试上限退出）都会在你自己的交易日志里留下一条 `exception` 记录，随后一条 `lifecycle` `stopped`：`operation` 说明在做什么，`category`（network / auth / credential_missing / server / config_mismatch / recovery / unknown）、`reason_code` 和中英文 `reason` 说明为什么，`attempts`、`elapsed_s`、`batch_id` 等给出关键参数；凭据与响应内容不会写入。`tradelearn logs` 与 Sentinel 日志页按“异常 / 运行状态”显示。运行之外的步骤可调用 `leafquant_monitor.run_events.record_run_event(settings, operation, error, **facts)` 写同一种记录。
