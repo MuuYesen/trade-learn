@@ -98,3 +98,16 @@ def test_ssga_rejects_future_reclassification_and_mixed_snapshot_dates(tmp_path)
     assert not (tmp_path / "ssga-spy" / "raw").exists()  # nothing is archived from a rejected set
     with pytest.raises(FileNotFoundError):
         provider.snapshot("2024-03-04")
+
+
+def test_ssga_snapshot_is_rebuilt_from_the_archived_raw_workbooks(tmp_path):
+    """The original xlsx are the source of truth: replaying one day's set reproduces the parsed snapshot."""
+    funds = _workbooks()
+    first = market_data_provider("ssga", cache_root=tmp_path / "a", transport=funds.__getitem__)
+    day = first.refresh()
+    raw = tmp_path / "a" / "ssga-spy" / "raw" / day.date().isoformat()
+    replay = market_data_provider(
+        "ssga", cache_root=tmp_path / "b", transport=lambda fund: (raw / f"{fund}.xlsx").read_bytes()
+    )
+    assert replay.refresh() == day
+    pd.testing.assert_frame_equal(replay.snapshot(day), first.snapshot(day))
