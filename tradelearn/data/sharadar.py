@@ -48,6 +48,7 @@ class SharadarProvider:
         self._sp500 = None
 
     def _get(self, url, *, params=None, headers=None, timeout=60, allow_redirects=False):
+        """Issue one GET through the injected HTTP client."""
         import requests
 
         http = requests if self._http is None else self._http
@@ -64,11 +65,13 @@ class SharadarProvider:
             raise ConnectionError(f"Sharadar request failed: {type(exc).__name__}") from None
 
     def _auth_headers(self):
+        """Return the request headers carrying the API key."""
         if not self._key:
             raise ValueError("Sharadar api_key is required")
         return {"x-api-key": self._key}
 
     def _request(self, route, params):
+        """Request one route and return the decoded JSON body."""
         response = self._get(
             f"{self.ENDPOINT}/{route}",
             headers=self._auth_headers(),
@@ -145,6 +148,7 @@ class SharadarProvider:
 
     @staticmethod
     def _date(value):
+        """Normalize a date-like value to a Timestamp."""
         date = pd.Timestamp(value)
         if pd.isna(date):
             raise ValueError("Invalid Sharadar date")
@@ -154,6 +158,7 @@ class SharadarProvider:
     BATCH_CHARS = 190
 
     def _ticker_batches(self, tickers):
+        """Split tickers into batches within the request length limits."""
         current = []
         for ticker in tickers:
             if current and (
@@ -167,6 +172,7 @@ class SharadarProvider:
             yield ",".join(current)
 
     def _query_batches(self, route, tickers, params, row_limit):
+        """Query a route per ticker batch and concatenate the frames."""
         frames = []
         for batch in self._ticker_batches(tickers):
             frame = self._transport(route, {**params, "ticker": batch})
@@ -217,6 +223,7 @@ class SharadarProvider:
         return frame
 
     def _prices(self, route, symbol, start, end):
+        """Fetch the price rows of one symbol for a date range."""
         start, end = self._date(start), self._date(end)
         if start > end:
             raise ValueError("Sharadar range must be ordered")
@@ -284,6 +291,7 @@ class SharadarProvider:
 
     @staticmethod
     def _ticker(value):
+        """Normalize a ticker symbol to the dotted upper-case form."""
         return re.sub(r"[\s/_-]+", ".", str(value).strip().upper())
 
     def _membership(self):
@@ -390,6 +398,7 @@ class SharadarProvider:
 def read_export_zip(
     content: bytes, table: str = "?", *, keep_tickers: Iterable[str] | None = None
 ) -> pd.DataFrame:
+    """Read one exported table from a zip payload."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
     except zipfile.BadZipFile:
