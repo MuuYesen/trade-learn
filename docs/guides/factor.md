@@ -59,9 +59,10 @@ Alpha101/Alpha191 的加权滚动窗口保留 NumPy 参考计算的求和顺序�
 从 `tradelearn.factor` 导入估计函数。输入形成历史日期索引、标的列的复权收盘矩阵。调用方核验复权锚点、历史股票池和数据可用时点。
 
 - `estimate_market_model(adjusted_close, benchmark_close, as_of=..., required_assets=...)` 用同日区间的有效收益拟合每只标的的市场 beta、alpha 及特异方差。返回可用于 `FactorRiskModel` 的日频参数字典及样本元数据。历史标的覆盖不足时抛出 `InsufficientObservations` 并提供 `counts`。
-- `estimate_style_exposures(adjusted_close, benchmark_close, daily_basic, turnover, as_of=..., lookback=60)` 使用截至该日的市值、账面市值比、区间动量、日收益波动、市场 beta 和平均换手率。市值取对数，价值取市净率的负对数，流动性取换手率加一的对数，各列做截面标准化。`daily_basic` 输入为当日以标的为索引的表，`turnover` 为日期 × 标的矩阵。缺失值在相应因子输出保留。
-- `estimate_style_factor_returns(exposures, asset_returns)` 使用期初暴露和当期实得标的收益做带截距的横截面回归，返回六项因子收益。
-- `estimate_style_model(..., as_of=..., return_date=..., lookback=60)` 一次返回标记为收益日的 `(date, symbol)` 暴露和日度因子收益；`as_of` 必须是上一基准交易日。拼接日结果后可交给 `PerformanceAttribution` 计算每日因子与残差贡献。
+- `estimate_style_exposures(adjusted_close, benchmark_close, cap, amount, industry, as_of=..., horizon="short"|"long", pb=None)` 返回截至该日的暴露表：`market`（恒为 1）、每个行业一列 `industry:<名称>` 虚拟变量，以及风格列。`cap` 是任一正的市值代理（如 SSGA 基准权重或 `approximate_market_cap` 的结果），`amount` 是日期 × 标的成交额，`industry` 是标的到 GICS 一级行业的映射。`horizon` 两档：`short` 为 60 日动量、等权 60 日贝塔与残差波动、以及短期反转（近 21 日收益半衰期 5 日加权取负）；`long` 为 Barra 口径的 12-1 动量（252 日前到 21 日前的对数收益）、半衰期 63 日的 252 日贝塔与残差波动，不含反转。两档通用：规模取 `log(cap)`，流动性取 `log(日均成交额 ÷ cap)`；各风格先按 `cap` 加权中心化（基准暴露约为 0）、等权标准差归一、±3σ 去极值后重新归一；残差波动对贝塔与规模正交，流动性对规模正交，反转对动量正交（√`cap` 加权回归残差再归一）。只有传入含正数的 `pb` 时才有 `value`（负对数市净率），否则该因子不参与，不报错也不填 0。价格窗口不完整的标的，价格类风格保持缺失。
+- `estimate_style_factor_returns(exposures, asset_returns, cap)` 用期初暴露与当期实得收益做 √`cap` 加权最小二乘，含市场截距和全部行业虚拟变量，行业收益按 `cap` 加权和为 0 约束（市场项即 `cap` 加权平均收益），返回 `(因子收益, 个股残差)`。当日无成员的行业因子收益缺失。
+- `estimate_style_model(..., as_of=..., return_date=..., horizon=...)` 一次返回标记为收益日的 `(date, symbol)` 暴露、日度因子收益（市场、行业、风格）和 `(date, symbol)` 个股残差；`as_of` 必须是上一基准交易日。拼接日结果后可交给 `PerformanceAttribution`，残差留给后续风险模型。
+- `approximate_market_cap(close, weights, anchor_date)`：没有历史权重的日期，用锚定日权重与收盘价反推股数并固定，得到 `close × 权重 ÷ 锚定收盘` 的市值代理（权重单位）。不反映锚定日之外的股本变动，须传入拆股调整价。
 
 调用归因前校验所有实际持仓和基准持仓的暴露覆盖。活跃贡献用组合和基准各自的每日贡献相减，再对指定区间调用 `carino_link`。
 
