@@ -13,15 +13,6 @@ resolution-markers = [
 ]
 
 [[package]]
-name = "aeventkit"
-version = "3.0.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/2c/ef/d7243c7634fcd40f8c080d4c606cfd4366b63cfeecb525d2551f16dd5295/aeventkit-3.0.1.tar.gz", hash = "sha256:906f850e18f3f88bb9eb02d1c9296a791ee02fa0db1a3c8568a086289f26145a", size = 33891 }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/41/d5/87ccf8fdbac60797b089f1442efc18f0a660ac6cebeaacf1b0307dac115f/aeventkit-3.0.1-py3-none-any.whl", hash = "sha256:b167b04317b80e4e9163445da44e843114adc74695aef32c515abd75a159efab", size = 37076 },
-]
-
-[[package]]
 name = "aiohappyeyeballs"
 version = "2.6.1"
 source = { registry = "https://pypi.org/simple" }
@@ -237,15 +228,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/f3/f0/19b3696ee8fc3891ea8a9a9e4eff68e914474f461bf55d397c6959661499/alphalens_reloaded-0.5.1.tar.gz", hash = "sha256:e04d84e14dca5d376c41e9762be295b02093db9017645af94d730b4a66755b71", size = 109380 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2c/06/bac91ae6f05e8a95fd7f5ef2ddc9e40911e7f633ae9061cbb68b4dfe068a/alphalens_reloaded-0.5.1-py3-none-any.whl", hash = "sha256:1455c630a8a5822bcbc605c08d6ddab37360f27a317c8b64e936be6bc1d50c66", size = 65095 },
-]
-
-[[package]]
-name = "anest-asyncio"
-version = "2.0.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/be/f4/e7e791f777b60a02baf8134a4d5ae3355a229716004742b7bd38bee40952/anest_asyncio-2.0.0.tar.gz", hash = "sha256:01f09e29bc48e47136319582c33bc07826450f033b285d89e01b271af73f0015", size = 10675 }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/fe/d1/0d0985c664acf9e791ca27c622f7a75fb403d0801f6b888825862cc6713b/anest_asyncio-2.0.0-py3-none-any.whl", hash = "sha256:b9c866b7ca604d93360f579e0bb001f7560ccde06849bd7b0624ff011ffa288b", size = 9110 },
 ]
 
 [[package]]
@@ -2036,22 +2018,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ba/66/a3921783d54be8a6870ac4ccffcd15c4dc0dd7fcce51c6d63b8c63935276/humanize-4.15.0.tar.gz", hash = "sha256:1dd098483eb1c7ee8e32eb2e99ad1910baefa4b75c3aff3a82f4d78688993b10", size = 83599 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c5/7b/bca5613a0c3b542420cf92bd5e5fb8ebd5435ce1011a091f66bb7693285e/humanize-4.15.0-py3-none-any.whl", hash = "sha256:b1186eb9f5a9749cd9cb8565aee77919dd7c8d076161cf44d70e59e3301e1769", size = 132203 },
-]
-
-[[package]]
-name = "ib-async"
-version = "3.1.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "aeventkit" },
-    { name = "anest-asyncio" },
-    { name = "protobuf" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
-    { name = "tzdata" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/c7/22/5419efdf748f51ffc661264f2a9c2c272adba942f718e2f2746456dd4282/ib_async-3.1.0.tar.gz", hash = "sha256:3d8027356d95f6a442ba78967c466aa23b9f19a2d3e455bf400a219ff689fcb4", size = 330555 }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/51/902b8605434e4764036413f0e46666e2f7d3b0b48b0db14fa3460c4391a0/ib_async-3.1.0-py3-none-any.whl", hash = "sha256:6d87d9a4c3b76a8d42cf9bfbb009e0f844cd47849bc9003df7c44af5a1c58900", size = 586273 },
 ]
 
 [[package]]
@@ -5859,9 +5825,6 @@ tl-store = [
     { name = "tl-store", marker = "(python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'AMD64' and sys_platform == 'win32')" },
 ]
 us-market-data = [
-    { name = "exchange-calendars" },
-    { name = "filelock" },
-    { name = "ib-async" },
     { name = "openpyxl" },
     { name = "pyarrow" },
     { name = "requests" },
@@ -5926,10 +5889,7 @@ requires-dist = [
     { name = "certifi", marker = "extra == 'research'", specifier = ">=2026.10.19" },
     { name = "duckdb", marker = "extra == 'research'" },
     { name = "exchange-calendars", marker = "extra == 'nautilus'", specifier = ">=4.5" },
-    { name = "exchange-calendars", marker = "extra == 'us-market-data'", specifier = ">=4.5" },
-    { name = "filelock", marker = "extra == 'us-market-data'", specifier = ">=3.13" },
     { name = "gplearn", marker = "extra == 'research'", specifier = "==0.4.3" },
-    { name = "ib-async", marker = "extra == 'us-market-data'", specifier = ">=3.1,<4" },
     { name = "idna", marker = "extra == 'research'", specifier = ">=3.15,<4" },
     { name = "ipywidgets", marker = "extra == 'research'" },
     { name = "jinja2", marker = "extra == 'research'" },
