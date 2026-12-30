@@ -15,6 +15,7 @@
 - **接口变更（破坏性）**：删除策略类属性 `monitor_long_only_targets` 与 `run_start.long_only_targets`（0.5.7 引入，平台已不读取），写入侧不留别名（策略里设置了该属性的删掉即可）。读取侧把它列为已退役字段（`format.json: retired_fields`）：旧版 TradeLearn 写出的带该键日志照常完整解码，该键忽略。
 
 #### Fixed
+- Sharadar 复权日线（`adjust="post"`）改为各价格 = `closeadj × (价格/close)`：此前 `high×比值` 与 `close=closeadj` 末位舍入不一致时 `close>high`，整个标的报 `Bars OHLC invariant failed`。
 - 账户快照的指纹不再含由行情推算的字段（`ext.account.balance`、`ext.account.unrealized_pnl`、`ext.positions[*].mark_price`）：行情微动不再让静止账户每个监控 tick 写一条快照；真实账户（AccountState）、持仓数量、挂单、开仓价估值变化仍立即写，60 秒心跳照旧（写最新的标记价）。
 - 收盘记录缺基准时，日线基准请求按 30/60/120/300/600 秒早期重试（此前下一次在 30 分钟后，进程在此之前停掉就整天没有基准）；重启恢复未完成的收盘修订时立即请求，不再等 30 分钟。
 - 交易时段外（按声明的交易所日历）持仓标记价与未实现盈亏优先取最新成交价，不再用盘后很宽的买卖中间价。
