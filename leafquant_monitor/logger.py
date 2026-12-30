@@ -476,12 +476,14 @@ class TradeLogger:
         payload = dict(phase=phase, state=state, reason=reason)
         return self._emit('lifecycle', payload, observed_ts_ns=observed_ts_ns)
 
-    def log_rebalance(self, batch_id, phase, *, reason=None, targets_count=None, orders=None, outcome_id=None,
+    def log_rebalance(self, batch_id, phase, *, reason=None, targets_count=None, targets=None, orders=None, outcome_id=None,
                       status=None, observed_ts_ns=None):
         """One rebalance-batch fact (any rebalancing strategy): phase started|selling|buying|completed|aborted. The
         terminal phases need ``outcome_id`` and ``status`` (succeeded|partial|failed); ``orders`` are the
-        client_order_ids sent in this phase."""
+        client_order_ids sent in this phase. ``targets`` (started only): symbol -> planned target weight, as the plan
+        stated it (not recomputed)."""
         payload = dict(batch_id=str(batch_id), phase=phase, reason=reason, targets_count=targets_count,
+                       targets=None if targets is None else {str(k): v for k, v in targets.items()},
                        orders=None if orders is None else [str(o) for o in orders], outcome_id=outcome_id, status=status)
         return self._emit('rebalance_batch', payload, observed_ts_ns=observed_ts_ns, source_ts_ns=observed_ts_ns)
 

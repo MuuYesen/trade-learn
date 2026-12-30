@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Added
+- `log_rebalance(..., targets=)`：`rebalance_batch` 的 `started` 可带 `targets`（标的 → 计划权重，取自当次计划原值、不重算），读方据此得到真实的目标权重（此前只有目标股数，复盘只能由股数反算，目标必然等于实际）。可选字段，旧日志不受影响。
+
 #### Fixed
 - 重启后首次卖出的已实现盈亏不再是 unknown：节点启动时用缓存里每个已开仓位的累计 `realized_pnl` 作 fill_detail 基线（`FillDetailDeriver.seed`，实时仓位事件优先于种子）。
 - 认领对账持仓（`external_order_instrument_ids`）后，对账补造或重放的成交不再写成新成交：`TradeLogger.keeps_reconciled_fill`——已记录过的执行（品种+客户单号+trade_id）与本次运行从未见过的订单所补造的对账成交不写成交记录、也不写 fill_detail；停机期间漏掉的、属于本策略自己订单的真实成交照常记录。
