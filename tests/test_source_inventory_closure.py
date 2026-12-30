@@ -53,6 +53,7 @@ def test_a_package_built_from_the_closure_alone_imports_decodes_and_reads_the_ad
     code = ("import importlib, json, sys\n"
             f"for module in {modules!r}:\n    importlib.import_module(module)\n"
             "from leafquant_monitor.log import Decoder\n"
+            "from leafquant_monitor.log.reports import account_balance  # monitor_core imports it at module top\n"
             "from leafquant_monitor import adapters, source_file_contract\n"
             "kinds = (source_file_contract.storage_content_kind('jsonl'),\n"
             "         source_file_contract.storage_content_kind('ibkr_native_snapshot'),\n"
