@@ -73,8 +73,17 @@ def test_metrics_public_api_matches_documented_inventory() -> None:
         "quantile_exact",
         "win_rate_from_counts",
     }
+    expected_account = {
+        "concentration",
+        "drawdown_episodes",
+        "gross_leverage",
+        "monthly_returns",
+        "one_way_turnover",
+        "rate_bps",
+        "traded_notional_ratio",
+    }
     expected = expected_returns | expected_risk | expected_factor | expected_trade | expected_exact
-    expected |= expected_inference | expected_attribution
+    expected |= expected_inference | expected_attribution | expected_account
 
     assert set(metrics.__all__) == expected
     assert len(metrics.__all__) == len(expected)

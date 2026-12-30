@@ -153,7 +153,7 @@ def test_support_chart_titles_describe_metric_units() -> None:
     """Ambiguous support charts should name the metric they actually plot."""
     assert trade_distribution(_trade_distribution()).title.text == "Closed Trade PnL Distribution"
     assert trade_distribution(_trade_distribution()).xaxis[0].axis_label == "PnL"
-    assert turnover(_transactions(), _positions()).title.text == "Daily Turnover"
+    assert turnover(_transactions(), _positions()).title.text == "Daily Traded Notional / Equity"
     assert daily_volume(_transactions()).title.text == "Daily Fill Volume"
     assert (
         rolling_sharpe(_series("rolling_sharpe"), window=3).title.text == "Rolling Sharpe (3-Bar)"

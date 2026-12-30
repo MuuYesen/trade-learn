@@ -8,11 +8,15 @@
 ## [Unreleased]
 
 #### Added
+- `tradelearn.metrics` 账户与区间指标（仅标准库，Decimal/float 同进同出，分母无效为 `None`）：`rate_bps`、`gross_leverage`、`traded_notional_ratio`、`one_way_turnover`、`drawdown_episodes`、`monthly_returns`、`concentration`，供平台与报告共用。
 - 账户快照每个持仓带 `ext.positions[*].unrealized_pnl`：与同条 `mark_price` 同一标记价算出（`Position.unrealized_pnl`），无标记价或币种与估值不同则不写；与其他行情推算字段一样不单独触发写快照。
 - `log_rebalance(..., targets=)`：`rebalance_batch` 的 `started` 可带 `targets`（标的 → 计划权重，取自当次计划原值、不重算），读方据此得到真实的目标权重（此前只有目标股数，复盘只能由股数反算，目标必然等于实际）。可选字段，旧日志不受影响。
 
 #### Removed
 - **接口变更（破坏性）**：删除策略类属性 `monitor_long_only_targets` 与 `run_start.long_only_targets`（0.5.7 引入，平台已不读取），写入侧不留别名（策略里设置了该属性的删掉即可）。读取侧把它列为已退役字段（`format.json: retired_fields`）：旧版 TradeLearn 写出的带该键日志照常完整解码，该键忽略。
+
+#### Changed
+- 报告的回撤表与月度表改由 `drawdown_episodes`、`monthly_returns` 生成（数值不变），删除 `report.analytics` 的 `top_drawdowns`、`monthly_returns_matrix`；换手图改名「Daily Traded Notional / Equity」（数值不变，它是双边成交额/权益，不是单边换手率）。
 
 #### Fixed
 - Sharadar 复权日线（`adjust="post"`）改为各价格 = `closeadj × (价格/close)`：此前 `high×比值` 与 `close=closeadj` 末位舍入不一致时 `close>high`，整个标的报 `Bars OHLC invariant failed`。

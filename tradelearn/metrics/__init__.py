@@ -7,6 +7,13 @@ retain their normal NumPy/pandas requirements when explicitly imported.
 from importlib import import_module
 
 __all__ = [
+    "rate_bps",
+    "gross_leverage",
+    "traded_notional_ratio",
+    "one_way_turnover",
+    "drawdown_episodes",
+    "monthly_returns",
+    "concentration",
     "annual_risk",
     "qualified_return_day",
     "pnl_totals",
@@ -63,6 +70,13 @@ __all__ = [
 ]
 
 _MODULES = {
+    "rate_bps": "account",
+    "gross_leverage": "account",
+    "traded_notional_ratio": "account",
+    "one_way_turnover": "account",
+    "drawdown_episodes": "account",
+    "monthly_returns": "account",
+    "concentration": "account",
     "annual_risk": "annualized",
     "pnl_totals": "exact",
     "qualified_return_day": "exact",

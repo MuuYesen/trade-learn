@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 import pandas.api.types as pd_types
 
-from tradelearn.report.analytics import monthly_returns_matrix
+from tradelearn.report.analytics import monthly_returns_table
 from tradelearn.report.sections import build_context, collect_excel_sheets
 
 REPORT_SHEETS = [
@@ -116,7 +116,7 @@ def write_excel_report(
                 sheet_name="performance_attr",
                 index=False,
             )
-        monthly_returns_matrix(returns).to_excel(writer, sheet_name="monthly_returns")
+        monthly_returns_table(returns).to_excel(writer, sheet_name="monthly_returns")
         _excel_safe_frame(_drawdowns(reporter)).to_excel(
             writer,
             sheet_name="drawdowns",
