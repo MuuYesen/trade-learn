@@ -178,6 +178,7 @@ _NORMAL_LIFECYCLE_REASONS = frozenset({
     "disposed",
     "released",
     "startup_flatten",
+    "process_stopping",  # the executor's own SIGTERM stop
 })
 
 # Single translation table for all protocol/adapter enums, purposes, statuses, and phases.
@@ -847,6 +848,12 @@ def _format_timing(timing: dict) -> str:
     return " / ".join(parts) + (" ms" if has_ms else "")
 
 
+def _batch_label(batch_id) -> str:
+    """A generated 32-hex batch id reads as its first 8 characters; any other id is shown as written."""
+    text = str(batch_id)
+    return text[:8] if re.fullmatch(r"[0-9a-f]{32}", text) else text
+
+
 def _ccy(value) -> str:
     """A currency as recorded; "" when there is none (producers up to 0.5.x wrote the string ``None``)."""
     return "" if value in (None, "None") else str(value)
@@ -1122,7 +1129,7 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
             fields.append(f"原因 {reason_text(str(p['reason']))}")
         return fields
     if kind == "rebalance_batch":
-        fields = [f"批次 {str(p['batch_id'])[:8]}", _val(p["phase"])]
+        fields = [f"批次 {_batch_label(p['batch_id'])}", _val(p["phase"])]
         if p.get("status"):
             fields.append(f"状态 {_val(p['status'])}")
         if p.get("targets_count") is not None:
