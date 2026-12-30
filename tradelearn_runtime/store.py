@@ -727,7 +727,9 @@ class NautilusStore:
         except RuntimeError:
             pass
         else:
-            raise RuntimeError('Cerebro.run requires a thread without a running event loop')
+            misuse = RuntimeError('Cerebro.run requires a thread without a running event loop')
+            misuse._lq_no_stop_record = True  # a rejected call has no side effects, not even a stop record
+            raise misuse
         if remote is False:
             self._monitor_disabled = True  # explicit opt-out: nothing is written or sent
         elif remote is None:
