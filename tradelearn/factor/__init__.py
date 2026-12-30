@@ -11,6 +11,7 @@ from tradelearn.factor.analyzer import (
 )
 from tradelearn.factor.estimation import (
     InsufficientObservations,
+    approximate_market_cap,
     estimate_market_model,
     estimate_style_exposures,
     estimate_style_factor_returns,
@@ -22,6 +23,7 @@ from tradelearn.metrics.factor import clean_factor_and_forward_returns
 __all__ = [
     "FactorAnalyzer",
     "InsufficientObservations",
+    "approximate_market_cap",
     "estimate_market_model",
     "estimate_style_exposures",
     "estimate_style_factor_returns",
