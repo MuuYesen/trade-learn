@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timezone
 
 from leafquant_monitor.log.session_close_observer import SessionCloseObserver
@@ -172,6 +173,7 @@ def test_an_empty_first_answer_right_after_the_close_is_filled_by_the_early_retr
 def test_spy_probe_bars_map_to_their_session_days_and_12_30_is_729_61():
     # the IB answers of 2026-12-31 06:37 JST (SPYDIAG): ts_event is the IB date's 23:59:59.999999999Z
     from types import SimpleNamespace
+    pytest.importorskip("nautilus_trader")     # the strategy module imports it; the CI matrix runs without the native stack
     from leafquant_monitor.strategy import TradeLogStrategy
     me = SimpleNamespace(
         monitor_benchmark_instrument="SPY=STK.SMART",
