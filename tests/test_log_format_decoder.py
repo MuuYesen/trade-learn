@@ -183,6 +183,21 @@ def test_a_retired_kind_is_skipped_and_counted_not_raised_or_returned():
     assert not set(FORMAT["retired_kinds"]) & set(FORMAT["kinds"])  # a kind is either live or retired
 
 
+def test_a_log_from_an_older_writer_with_a_retired_field_still_decodes_in_full():
+    lines = _lines()
+    old = json.loads(lines[0])
+    assert old["kind"] == "run_start"
+    old["p"]["long_only_targets"] = True
+    decoder, clean = Decoder(), Decoder()
+    records = [decoder.feed(json.dumps(old))] + [decoder.feed(line) for line in lines[1:]]
+    expected = [clean.feed(line) for line in lines]
+    assert [r and (r.kind, r.seq) for r in records] == [r and (r.kind, r.seq) for r in expected]
+    assert not set(FORMAT["retired_fields"]["run_start"]) & set(FORMAT["kinds"]["run_start"]["optional"])  # live or retired
+    old["p"]["never_existed"] = True
+    with pytest.raises(InvalidRecord, match="never_existed: unknown key"):
+        Decoder().feed(json.dumps(old))
+
+
 def test_market_quote_is_a_closed_record_of_the_submit_time_best_bid_ask():
     decoder = Decoder()
     decoder.feed(_lines()[0])

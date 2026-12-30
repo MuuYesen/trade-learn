@@ -60,7 +60,6 @@ class TradeLogStrategy(Strategy):
     monitor_market = None
     monitor_trading_calendar = None
     # True when the strategy's target positions are long-only (presentation fact; None = not declared).
-    monitor_long_only_targets = None
     # The decision clock the strategy declares (positive ns); only the granularity, no strategy parameters.
     monitor_decision_interval_ns = None
     # Expected longest gap between orders in seconds (order-stall alert); None = not declared.
@@ -199,7 +198,6 @@ class TradeLogStrategy(Strategy):
             display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
             trading_calendar=self.monitor_trading_calendar,
             decision_interval_ns=self.monitor_decision_interval_ns,
-            long_only_targets=self.monitor_long_only_targets,
             expected_order_interval_seconds=self.monitor_expected_order_interval_seconds)
         if fields:
             self.logger.writer.update_identity(**fields)
@@ -373,6 +371,21 @@ class TradeLogStrategy(Strategy):
     def _monitor_tick(self, event):
         self._observe(self._emit_monitor_tick, event)
 
+    def _session_is_open(self, observed_ns):
+        """Whether the declared exchange calendar is trading now; without a calendar (or if it cannot say) the session counts as
+        open, which keeps the mid-price marks of continuous markets."""
+        if self.monitor_calendar is None:
+            return True
+        try:
+            import exchange_calendars
+            import pandas as pd
+            calendar = self.__dict__.get('_session_calendar') or exchange_calendars.get_calendar(self.monitor_calendar)
+            self._session_calendar = calendar
+            return bool(calendar.is_open_on_minute(pd.Timestamp(observed_ns, unit='ns', tz='UTC'), ignore_breaks=True))
+        except Exception:
+            logging.getLogger(__name__).warning('exchange calendar could not tell whether the session is open', exc_info=False)
+            return True
+
     def _emit_monitor_tick(self, event):
         observed = self._wall_ns()
         self._observe(self.logger.record, 'heartbeat',
@@ -391,7 +404,8 @@ class TradeLogStrategy(Strategy):
                             self._account_detector().queried(observed, self._account_marker(), period)
                     self._monitor_last_account_ns = observed
                 # Atomic snapshot of the official cache; written only on change plus the 60 s heartbeat.
-                self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed)
+                self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed,
+                                           prefer_last=not self._session_is_open(observed))
             except Exception as exc:
                 self._observation_error(exc, 'account_snapshot')
         self._observe(self._poll_session_close, observed)

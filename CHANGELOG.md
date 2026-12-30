@@ -7,7 +7,13 @@
 
 ## [Unreleased]
 
+#### Removed
+- **接口变更（破坏性）**：删除策略类属性 `monitor_long_only_targets` 与 `run_start.long_only_targets`（0.5.7 引入，平台已不读取），写入侧不留别名（策略里设置了该属性的删掉即可）。读取侧把它列为已退役字段（`format.json: retired_fields`）：旧版 TradeLearn 写出的带该键日志照常完整解码，该键忽略。
+
 #### Fixed
+- 账户快照的指纹不再含由行情推算的字段（`ext.account.balance`、`ext.account.unrealized_pnl`、`ext.positions[*].mark_price`）：行情微动不再让静止账户每个监控 tick 写一条快照；真实账户（AccountState）、持仓数量、挂单、开仓价估值变化仍立即写，60 秒心跳照旧（写最新的标记价）。
+- 收盘记录缺基准时，日线基准请求按 30/60/120/300/600 秒早期重试（此前下一次在 30 分钟后，进程在此之前停掉就整天没有基准）；重启恢复未完成的收盘修订时立即请求，不再等 30 分钟。
+- 交易时段外（按声明的交易所日历）持仓标记价与未实现盈亏优先取最新成交价，不再用盘后很宽的买卖中间价。
 - 重启后首次卖出的已实现盈亏不再是 unknown：节点启动时用缓存里每个已开仓位的累计 `realized_pnl` 作 fill_detail 基线（`FillDetailDeriver.seed`，实时仓位事件优先于种子）。
 - 认领对账持仓（`external_order_instrument_ids`）后，对账补造或重放的成交不再写成新成交：`TradeLogger.keeps_reconciled_fill`——已记录过的执行（品种+客户单号+trade_id）与本次运行从未见过的订单所补造的对账成交不写成交记录、也不写 fill_detail；停机期间漏掉的、属于本策略自己订单的真实成交照常记录。
 - `risk_check` 记录带 `instrument_id`（多标的下可区分是哪一单的检查）；`rebalance_batch` 记录带信封时间戳 `ts`。

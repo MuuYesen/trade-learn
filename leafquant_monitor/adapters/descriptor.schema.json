@@ -483,7 +483,7 @@
       "required": [
         "fill_realized"
       ],
-      "description": "adapter-level review capabilities (SourceCapabilities inputs). Strategy/account/instrument-level facts (long_only_targets, review_settings, deal_contract, native_symbol, instrument_id, currency, multiplier, order reference unit such as BTC) are NOT here: they come from the log/registration",
+      "description": "adapter-level review capabilities (SourceCapabilities inputs). Strategy/account/instrument-level facts (review_settings, deal_contract, native_symbol, instrument_id, currency, multiplier, order reference unit such as BTC) are NOT here: they come from the log/registration",
       "properties": {
         "fill_realized": {
           "type": "boolean",

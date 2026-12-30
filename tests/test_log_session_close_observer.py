@@ -111,14 +111,74 @@ def test_a_close_rewritten_after_a_crash_before_its_receipt_gets_a_higher_rev(tm
     assert [p.get("rev", 0) for p in out][:2] == [0, 1]
 
 
-def test_benchmark_request_never_ends_in_the_future():
-    from datetime import datetime, timezone
+def test_benchmark_request_has_no_end_when_the_window_reaches_now():
+    # IB 2026-12-30 SPY: an explicit end of 12-30 21:36Z returned 12-28 and 12-29 only (no 12-30 bar); end omitted
+    # returned the 12-30 bar (ts_event 12-30T23:59:59.999999999Z, close 729.61)
+    from datetime import datetime, timedelta, timezone
     from leafquant_monitor.log.session_close_observer import benchmark_window
-    now = datetime(2026, 12, 23, 6, 0, 30, 123456, tzinfo=timezone.utc)
-    for day in ("2026-12-23", "2026-12-22"):  # close day is today / yesterday: +2 days would be in the future
+    now = datetime(2026, 12, 30, 21, 36, 57, 123456, tzinfo=timezone.utc)
+    for day in ("2026-12-30", "2026-12-29"):
         start, end = benchmark_window(day, now)
-        assert end <= now and start < end
-    assert benchmark_window("2026-12-23", now)[1] == now
+        assert end is None and start == datetime.fromisoformat(day).replace(tzinfo=timezone.utc) - timedelta(days=2)
     # an old close day keeps its full +-2 day window
     assert benchmark_window("2026-12-10", now) == (
         datetime(2026, 12, 8, tzinfo=timezone.utc), datetime(2026, 12, 12, tzinfo=timezone.utc))
+
+
+def test_a_missing_benchmark_is_asked_for_again_within_minutes_and_a_restart_asks_at_once(tmp_path):
+    from datetime import timedelta
+    out, requested = [], []
+    clock = {"now": utc(18, 1)}
+    bench = {"value": None}
+    def make():
+        return SessionCloseObserver(
+            "XNYS", tmp_path, emit=lambda kind, payload, **kw: out.append(payload),
+            account_scalars=lambda: (dict(equity="100", ccy="USD"), ns(clock["now"])),
+            benchmark_close=lambda day: bench["value"], request_benchmark=requested.append, clock=lambda: clock["now"])
+    obs = make()
+    assert obs.poll(clock["now"]) is True and len(requested) == 1                  # rev 0 without the benchmark, asked at once
+    for seconds, expected in ((10, 1), (31, 2), (70, 3), (130, 4), (310, 5), (610, 6)):   # 30 s, 60 s, 120 s, 300 s, 600 s later
+        clock["now"] = clock["now"] + timedelta(seconds=seconds)
+        obs.poll(clock["now"])
+        assert len(requested) == expected, (seconds, len(requested))
+    # the process stops before the bar ever came; the next start continues the same day and asks immediately
+    clock["now"] = clock["now"] + timedelta(hours=2)
+    bench["value"] = dict(instrument_id="SPY.ARCA", close="689.12", source="request_bars")
+    again = make()
+    again.poll(clock["now"])
+    assert [(p.get("rev", 0), p.get("benchmark", {}).get("close")) for p in out] == [(0, None), (1, "689.12")]
+
+
+def test_an_empty_first_answer_right_after_the_close_is_filled_by_the_early_retries(tmp_path):
+    """12-30: the venue had no daily bar yet when it was first asked; the next try came 30 minutes later (after the stop)."""
+    from datetime import timedelta
+    out, asked = [], []
+    clock = {"now": utc(18, 1)}
+    published_after = utc(18, 3)                           # the day's bar appears two minutes after the first request
+    bench = dict(instrument_id="SPY.ARCA", close="689.12", source="request_bars")
+    obs = SessionCloseObserver(
+        "XNYS", tmp_path, emit=lambda kind, payload, **kw: out.append(payload),
+        account_scalars=lambda: (dict(equity="100", ccy="USD"), ns(clock["now"])),
+        benchmark_close=lambda day: bench if asked and clock["now"] >= published_after else None,
+        request_benchmark=asked.append, clock=lambda: clock["now"])
+    assert obs.poll(clock["now"]) is True and [p.get("rev", 0) for p in out] == [0]
+    for _ in range(40):                                    # 10 s monitor ticks for the four minutes the process lived
+        clock["now"] = clock["now"] + timedelta(seconds=10)
+        obs.poll(clock["now"])
+    assert [(p.get("rev", 0), "benchmark" in p) for p in out] == [(0, False), (1, True)]
+    assert len(asked) >= 2                                 # more than the single request the old schedule made
+
+
+def test_spy_probe_bars_map_to_their_session_days_and_12_30_is_729_61():
+    # the IB answers of 2026-12-31 06:37 JST (SPYDIAG): ts_event is the IB date's 23:59:59.999999999Z
+    from types import SimpleNamespace
+    from leafquant_monitor.strategy import TradeLogStrategy
+    me = SimpleNamespace(
+        monitor_benchmark_instrument="SPY=STK.SMART",
+        _monitor_close_observer=SimpleNamespace(timezone="America/New_York"),
+        _monitor_benchmark_closes={}, _wall_ns=lambda: 1)
+    for ts, close in ((1798502399999999999, "738.58"), (1798588799999999999, "736.27"), (1798675199999999999, "729.61")):
+        bar = SimpleNamespace(bar_type=SimpleNamespace(instrument_id="SPY=STK.SMART"), ts_event=ts, close=close)
+        TradeLogStrategy._capture_benchmark(me, bar)
+    assert {d: v["close"] for d, v in me._monitor_benchmark_closes.items()} == {
+        "2026-12-28": "738.58", "2026-12-29": "736.27", "2026-12-30": "729.61"}

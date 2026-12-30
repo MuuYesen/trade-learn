@@ -101,7 +101,6 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 |---|---|
 | `monitor_display_name` / `monitor_timezone` / `monitor_market` / `monitor_trading_calendar` | 同上表的 `display_name` / `timezone` / `market` / `trading_calendar` |
 | `monitor_calendar` / `monitor_benchmark_instrument` | 同上表的 `calendar` / `benchmark`（收盘观察；两者都为 `None` 则不写 `session_close`） |
-| `monitor_long_only_targets` | 布尔，声明信号只做多（买=一手多头目标，卖=平仓），缺失不写 |
 | `monitor_decision_interval_ns` | 正整数纳秒，策略显式声明的决策时钟粒度，只表粒度；缺失读方不得用 K 线粒度猜 |
 | `monitor_expected_order_interval_seconds` | 正整数秒，订单最长预期间隔，订单停滞告警用；缺失即未声明 |
 | `monitor_timing_cutover_ns` | 执行时钟起算的原生时间（纳秒），写入 `run_start.timing_profile` |

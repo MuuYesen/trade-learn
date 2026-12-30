@@ -787,7 +787,7 @@ class TradeLogger:
             if hasattr(self._order_references, 'maybe_spill'):
                 self._order_references.maybe_spill(self._history_durable_watermark)
 
-    def sample_account(self, cache, *, observed_ts_ns, force=False):
+    def sample_account(self, cache, *, observed_ts_ns, force=False, prefer_last=False):
         """One atomic ``account_snapshot`` when the account, positions or open orders changed since the last one, or
         when the heartbeat (60 s) is due; the snapshot is read from the official cache on the framework thread."""
         from .log import reports
@@ -810,23 +810,13 @@ class TradeLogger:
         positions_block = dict(complete=True, reports=position_reports)
         # The same for every adapter: positions valued at their open price; unrealized (and so the cash balance) from
         # the cache marks. What cannot be known is absent.
-        ext = reports.open_price_valuation(cache, positions, observed_ns=observed_ts_ns)
+        ext = reports.open_price_valuation(cache, positions, observed_ns=observed_ts_ns, prefer_last=prefer_last)
         balance = reports.account_balance(state)
         if balance is not None:
-            unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'])
+            unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
             ext = dict(ext or {}, account=reports.account_scalars(balance, unrealized))
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
-        # report_id/ts_init are fresh per sample and must not make an unchanged account look changed
-        def stable(rows):
-            return [{k: v for k, v in row.items() if k not in ('report_id', 'ts_init')} for row in rows]
-        def untimed(value):  # valuation clocks are fresh per sample like report ids
-            if isinstance(value, dict):
-                return {k: untimed(v) for k, v in value.items() if k != 'ts'}
-            return value
-        fingerprint = json.dumps([state, stable(position_reports), stable(order_reports), untimed(ext),
-                                  positions_block['complete']],
-                                 sort_keys=True,
-                                 separators=(',', ':'), ensure_ascii=False)
+        fingerprint = self._snapshot_fingerprint(state, position_reports, order_reports, ext, positions_block['complete'])
         last = self._last_snapshot
         if (not force and last is not None and last[0] == fingerprint
                 and observed_ts_ns - last[1] < ACCOUNT_HEARTBEAT_NS):
@@ -835,6 +825,33 @@ class TradeLogger:
                                source_ts_ns=state.get('ts_event'), ext=ext)
         self._last_snapshot = (fingerprint, observed_ts_ns)
         return record_id
+
+    # Marks move with every quote: what they derive (the cash balance, the unrealized PnL, each position's mark price) must not
+    # make an otherwise unchanged account look changed, or a quiet account is written at every monitor tick. Real account,
+    # position and order changes (the venue's AccountState, quantities, open orders) still write at once; the 60 s heartbeat
+    # still writes the latest marks.
+    _MARK_DERIVED = {'account': ('balance', 'unrealized_pnl'), 'positions': ('mark_price',)}
+
+    @classmethod
+    def _snapshot_fingerprint(cls, state, position_reports, order_reports, ext, complete):
+        def stable(rows):  # report_id/ts_init are fresh per sample like the valuation clocks
+            return [{k: v for k, v in row.items() if k not in ('report_id', 'ts_init')} for row in rows]
+
+        def untimed(value):
+            if isinstance(value, dict):
+                return {k: untimed(v) for k, v in value.items() if k != 'ts'}
+            return value
+        stable_ext = untimed(ext)
+        if isinstance(stable_ext, dict):
+            account = stable_ext.get('account')
+            if isinstance(account, dict):
+                stable_ext['account'] = {k: v for k, v in account.items() if k not in cls._MARK_DERIVED['account']}
+            positions = stable_ext.get('positions')
+            if isinstance(positions, dict):
+                stable_ext['positions'] = {name: ({k: v for k, v in row.items() if k not in cls._MARK_DERIVED['positions']}
+                                                  if isinstance(row, dict) else row) for name, row in positions.items()}
+        return json.dumps([state, stable(position_reports), stable(order_reports), stable_ext, complete], sort_keys=True,
+                          separators=(',', ':'), ensure_ascii=False)
 
     @staticmethod
     def _safe_error_class(value):

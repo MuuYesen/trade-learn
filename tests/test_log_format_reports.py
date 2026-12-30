@@ -129,3 +129,33 @@ def test_start_up_seeds_the_fill_baseline_from_the_cache_realized_pnl_of_every_o
     host._fill_deriver = lambda: TradeLogStrategy._fill_deriver(host)
     TradeLogStrategy._seed_fill_baselines(host)
     assert host._fill_details._realized == {"P-1": (Decimal("12.5"), "USD")}   # no realized value: nothing seeded, nothing guessed
+
+
+def test_outside_the_session_the_last_trade_is_the_mark_not_the_wide_mid():
+    from decimal import Decimal
+    from nautilus_trader.model import PriceType
+    from leafquant_monitor.log.reports import open_price_valuation
+
+    value = NS(currency=NS(code="USD"), as_decimal=lambda: Decimal("200"))
+    instrument = NS(make_price=lambda price: price, notional_value=lambda qty, price: value)
+    marks = {("A.X", PriceType.MID): "101.5", ("A.X", PriceType.LAST): "98.0", ("B.X", PriceType.MID): "50.0"}
+    cache = NS(instrument=lambda name: instrument, price=lambda name, kind: marks.get((name, kind)))
+    positions = [NS(instrument_id=name, quantity=2, avg_px_open=100, id=name) for name in ("A.X", "B.X")]
+    open_now = open_price_valuation(cache, positions, observed_ns=7)["positions"]
+    closed = open_price_valuation(cache, positions, observed_ns=7, prefer_last=True)["positions"]
+    assert open_now["A.X"]["mark_price"] == "101.5" and closed["A.X"]["mark_price"] == "98.0"
+    assert closed["B.X"]["mark_price"] == "50.0"                                  # no last trade: the mid is still better than nothing
+
+
+def test_session_is_open_follows_the_declared_exchange_calendar():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace as NS
+    from leafquant_monitor.strategy import TradeLogStrategy
+
+    def open_at(moment):
+        host = NS(monitor_calendar="XNYS")
+        host.__dict__["__dict__"] = None if False else None
+        return TradeLogStrategy._session_is_open(host, int(moment.timestamp() * 1e9))
+    assert open_at(datetime(2026, 12, 30, 15, 0, tzinfo=timezone.utc)) is True        # 10:00 ET, a trading Wednesday
+    assert open_at(datetime(2026, 12, 30, 22, 0, tzinfo=timezone.utc)) is False       # 17:00 ET: closed
+    assert TradeLogStrategy._session_is_open(NS(monitor_calendar=None), 0) is True    # no calendar: mids stay
