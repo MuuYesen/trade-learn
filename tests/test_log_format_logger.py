@@ -234,13 +234,14 @@ def test_market_health_is_written_on_change_plus_a_60s_heartbeat():
 def test_rebalance_batch_records_decode_render_and_terminals_need_outcome(tmp_path):
     from leafquant_monitor.log import InvalidRecord, render_record
     logger, recorder = _logger(tmp_path)
-    logger.log_rebalance("B1", "started", targets_count=3, reason="signal")
+    logger.log_rebalance("B1", "started", targets_count=3, reason="signal", targets={"A": "0.05", "B": "0.045", "C": "0.05"})
     logger.log_rebalance("B1", "selling", orders=["C-1", "C-2"])
     logger.log_rebalance("B1", "completed", outcome_id="O-1", status="partial")
     decoder = Decoder()
     records = [decoder.feed(line) for line in recorder.lines]
     batch = [r for r in records if r.kind == "rebalance_batch"]
     assert [r.payload["phase"] for r in batch] == ["started", "selling", "completed"]
+    assert batch[0].payload["targets"] == {"A": "0.05", "B": "0.045", "C": "0.05"}   # 计划权重原值随 started 写入
     assert batch[1].payload["orders"] == ["C-1", "C-2"] and batch[2].payload["status"] == "partial"
     assert render_record(batch[0]).text.split()[1] == "调仓批次" and "\n" not in render_record(batch[0]).text
     with pytest.raises(InvalidRecord, match="outcome_id"):

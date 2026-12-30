@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Added
+- `log_rebalance(..., targets=)`：`rebalance_batch` 的 `started` 可带 `targets`（标的 → 计划权重，取自当次计划原值、不重算），读方据此得到真实的目标权重（此前只有目标股数，复盘只能由股数反算，目标必然等于实际）。可选字段，旧日志不受影响。
+
 #### Removed
 - **接口变更（破坏性）**：删除策略类属性 `monitor_long_only_targets` 与 `run_start.long_only_targets`（0.5.7 引入，平台已不读取），写入侧不留别名（策略里设置了该属性的删掉即可）。读取侧把它列为已退役字段（`format.json: retired_fields`）：旧版 TradeLearn 写出的带该键日志照常完整解码，该键忽略。
 
@@ -20,6 +23,7 @@
 
 #### Fixed
 - `account_snapshot` 不再因部分成交的未平订单丢失：`OrderStatusReport.to_dict` 在订单带 `avg_px` 时返回 Decimal，JSON 序列化失败使该时刻整条快照被丢弃（IBKR 首单日成交期间 8 次）；订单/持仓报告现经 `public_value`（Decimal 写成文本，与同报告其它价格一致）。监控 tick 的失败日志补上操作名（`account_snapshot`、`query_account`、`cancel_monitor_timer`），不再是 `operation=None`。
+
 
 #### Removed
 - **接口变更（破坏性）**：删除 Riskfolio-Lib 依赖及 `tradelearn.research.RiskfolioWeight`、`RiskfolioOptimizer`（含 `tradelearn.research.portfolio` 同名入口），不留别名。迁移：`research.RiskfolioWeight(gross=g)` → `research.MinVarianceWeight(gross=g)`（`Allocator.build(scores, returns=…)` 用法不变，仍是只做多、历史协方差的最小方差，拒绝 `previous_weights`）；直接调用优化器 → `tradelearn.portfolio.min_variance_weights(returns)`，需要 alpha/基准/约束时用 `tradelearn.portfolio.optimize_portfolio`（最小方差即其 `alpha=None, benchmark=None` 的特例）。`RiskfolioOptimizer(model=..., rm=...)` 的其他风险度量/目标（Sharpe、CVaR 等）不再提供。
@@ -36,6 +40,7 @@
 ## [0.5.9] - 2026-12-25
 
 `[tl-store]` extra 钉到 `tl-store==0.2.8`（描述符删除 `own_business_days`/`detail_views`/`equity_returns`）。以下为本版内容：
+
 
 #### Removed
 - 7.3 删除无人读取的登记声明 `run_start.daily_report_at`（类属性 `monitor_daily_report_at`，格式与解码校验一并删）。（`monitor_timing_*` 与 `run_start.timing_profile` 另由 tl-strategy-id 分支删除。）
@@ -57,6 +62,7 @@
 - 发送凭据按客户发：`cerebro.run(monitor={...})` 只接受 `credentials`，**删除 `endpoint`（队列地址）配置项**，传入即报错。握手 scope 改为 `{audience, strategy_id}`（strategy_id=本次解析出的平台策略 ID，含类名默认），队列地址、receipt_origin、archive_binding_id 由平台在握手中返回。平台以 HTTP 403 拒绝（重名/非本客户/凭据无效/同客户另一新策略未确认）时启动即抛 `MonitorBindingRefused`，提示“同类多实例请设置策略 ID”；503/超时仍保留本地日志并后台重试。
 - SQS `SendMessage` 被拒（`AccessDenied`）时：只记一条清楚错误“发送被拒：凭据无效或已停用，请到 Sentinel 接入指南重新获取”（状态变化才记，不刷屏），健康状态 `send_denied`，重试降频（60s 起翻倍至 10min），本地日志与策略不受影响；与握手 403（`MonitorBindingRefused`，启动即抛）分开。
 
+
 #### Removed
 - 适配器描述 `review_capabilities` 删除 `own_business_days`、`detail_views`、`equity_returns` 三项（Batcher 已不读；保留 `fill_realized`）。
 - `run_start.timing_profile`、类属性 `monitor_timing_origin` / `monitor_timing_cutover_ns`、`declared_timing_profile`（无读取方；`order_intent.timing_origin` 保留）。
@@ -70,6 +76,7 @@
 - 适配器描述新增必填 `display_name`（cTrader / MT5 / IBKR / Bybit / QMT），缺则描述校验报错，供看板与通知读取显示名。
 - 适配器描述 `credential_schema[].delivery` 增加取值 `env`（按 key 名注入环境变量）；bybit 的 key 改为 `BYBIT_API_KEY` / `BYBIT_API_SECRET`，`file_key` 保持 null。
 - qmt 描述 `preserved_history` 增加 `currency`（`CNY`），schema 同步。
+
 
 #### Removed
 - 删除遗留的 `leafquant_monitor/codec.py`（`leafquant_account_info_encoding_v1`）：v0.3.x 起无导入、无生产使用；`source_inventory` 与测试同步。

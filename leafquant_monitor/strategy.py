@@ -59,7 +59,6 @@ class TradeLogStrategy(Strategy):
     monitor_timezone = None
     monitor_market = None
     monitor_trading_calendar = None
-    # True when the strategy's target positions are long-only (presentation fact; None = not declared).
     # The decision clock the strategy declares (positive ns); only the granularity, no strategy parameters.
     monitor_decision_interval_ns = None
     # Expected longest gap between orders in seconds (order-stall alert); None = not declared.

@@ -125,7 +125,7 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 
 | `phase` | 含义 | 附带字段 |
 |---|---|---|
-| `started` | 批次开始 | `targets_count`、`reason` |
+| `started` | 批次开始 | `targets_count`、`reason`、`targets`（可选：标的 → 计划权重，取自当次计划原值、不重算；复盘据此给出真实的目标权重，没有它只知道目标股数） |
 | `selling` / `buying` | 卖出 / 买入阶段 | `orders`（该阶段发出的 client_order_id） |
 | `completed` / `aborted` | 终态 | **必须**带 `outcome_id` 与 `status`（`succeeded`/`partial`/`failed`）；`aborted` 的原因写 `reason` |
 

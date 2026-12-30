@@ -555,6 +555,7 @@
       "optional": {
         "reason": "str",
         "targets_count": "int",
+        "targets": "obj",
         "orders": "list",
         "outcome_id": "str",
         "status": "str"
@@ -574,7 +575,7 @@
         ]
       },
       "extra": "allow",
-      "doc": "调仓类策略的批次事实（任何策略通用）。同一 batch_id 依次 started→selling→buying→completed|aborted（先卖后买；只买/只卖的批次可省略对应阶段）；completed/aborted 是终态，必须带 outcome_id 与 status（succeeded|partial|failed），aborted 的失败原因写 reason；orders 为该阶段发出的 client_order_id，可与 order_intent 联结；targets_count 在 started 时给出目标数量。读方映射旧事实：started→rebalance_started，selling/buying→rebalance_phase(sell/buy)，completed/aborted→terminal(outcome_id,status)。"
+      "doc": "调仓类策略的批次事实（任何策略通用）。同一 batch_id 依次 started→selling→buying→completed|aborted（先卖后买；只买/只卖的批次可省略对应阶段）；completed/aborted 是终态，必须带 outcome_id 与 status（succeeded|partial|failed），aborted 的失败原因写 reason；orders 为该阶段发出的 client_order_id，可与 order_intent 联结；targets_count 在 started 时给出目标数量；targets（可选，标的→计划权重，取自当次计划原值、不重算）随 started 给出，读方据此得到真实的目标权重，没有它只能知道目标股数。读方映射旧事实：started→rebalance_started，selling/buying→rebalance_phase(sell/buy)，completed/aborted→terminal(outcome_id,status)。"
     }
   },
   "ext_keys": {
