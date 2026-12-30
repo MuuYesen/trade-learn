@@ -4,7 +4,6 @@ from tradelearn.data.cache import BarsCache, CacheEntry, CacheExpiredError, Cach
 from tradelearn.data.dataset import Dataset, open_dataset
 from tradelearn.data.duckdb_backend import DuckDBBarsBackend
 from tradelearn.data.explorer import DataExplorer
-from tradelearn.data.ibkr import IBKRDailyProvider
 from tradelearn.data.providers import (
     DataProvider,
     ReferenceDataProvider,
@@ -26,7 +25,6 @@ __all__ = [
     "DataExplorer",
     "DataProvider",
     "DuckDBBarsBackend",
-    "IBKRDailyProvider",
     "ReferenceDataProvider",
     "SSGASPYProvider",
     "market_data_provider",

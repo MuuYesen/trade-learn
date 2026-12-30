@@ -126,16 +126,12 @@ def reference_data_provider(
 
 
 def market_data_provider(source: str, **options):
-    """Select the SPY holdings or US daily-bar provider by source."""
+    """Select the State Street SPY and sector-fund holdings provider."""
     source = source.strip().lower()
     if source == "ssga":
         from tradelearn.data.ssga import SSGASPYProvider
 
         return SSGASPYProvider(**options)
-    if source == "ibkr":
-        from tradelearn.data.ibkr import IBKRDailyProvider
-
-        return IBKRDailyProvider(**options)
     raise ValueError(f"Unsupported market data source: {source}")
 
 
