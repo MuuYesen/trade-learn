@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 import asyncio
 import json
+import logging
 
 from .execution import create_execution_host  # validates optional dependency/version
 from .broker import NautilusBroker
@@ -393,7 +394,7 @@ class NautilusStore:
                 try:
                     logger.log_lifecycle('stop', reason=str(reason)[:200])
                 except Exception:
-                    pass
+                    logging.getLogger(__name__).warning('stop reason could not be written to the trading log', exc_info=False)
         if self._handle is not None:
             self._handle.stop()
 
@@ -411,7 +412,7 @@ class NautilusStore:
                 if record_run_event(self._monitor_settings(), 'run_failed', error):
                     error._lq_stop_recorded = True
             except Exception:
-                pass
+                logging.getLogger(__name__).warning('stop reason could not be written to the trading log', exc_info=False)
 
     def _validate(self, engine, run_kwargs):
         if self._used:
