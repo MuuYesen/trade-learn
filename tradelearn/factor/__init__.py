@@ -16,7 +16,21 @@ from tradelearn.factor.estimation import (
     estimate_style_factor_returns,
     estimate_style_model,
 )
+from tradelearn.factor.risk_estimation import (
+    RISK_HORIZONS,
+    estimate_factor_covariance,
+    estimate_risk_model,
+    estimate_specific_risk,
+)
 from tradelearn.factor.risk_model import FactorRiskModel, PerformanceAttribution
+from tradelearn.factor.risk_validation import (
+    bias_statistics,
+    bias_summary,
+    forecast_table,
+    predicted_vs_realized,
+    random_portfolios,
+    rolling_model_builder,
+)
 from tradelearn.metrics.factor import clean_factor_and_forward_returns
 
 __all__ = [
@@ -29,6 +43,16 @@ __all__ = [
     "MultiFactorAnalyzer",
     "MultiPeriodFactorAnalyzer",
     "FactorRiskModel",
+    "RISK_HORIZONS",
+    "bias_statistics",
+    "bias_summary",
+    "estimate_factor_covariance",
+    "estimate_risk_model",
+    "estimate_specific_risk",
+    "forecast_table",
+    "predicted_vs_realized",
+    "random_portfolios",
+    "rolling_model_builder",
     "PerformanceAttribution",
     "alpha101",
     "alpha191",
