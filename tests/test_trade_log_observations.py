@@ -238,17 +238,30 @@ def test_reconciliation_fill_decisions_keep_own_orders_and_flag_unknown_broker_f
     assert decide(cid="C1", trade="T3") == "keep"                       # same known order, a new execution id
 
 
-def test_skipped_reconciliation_fills_leave_no_trade_record_and_only_unknown_real_ones_raise_a_run_event():
+def test_skipped_reconciliation_fills_leave_no_trade_record_and_unknown_real_ones_are_reported_together():
     from types import SimpleNamespace as NS
     from leafquant_monitor.strategy import TradeLogStrategy
-    written, events = [], []
-    decisions = {"FAKE": "synthetic", "ODD": "unrecognised", "REAL": "keep"}
-    logger = NS(reconciled_fill_decision=lambda event: decisions[event.trade_id],
-                record_event=lambda *a, **k: written.append(a), record=lambda kind, fields: events.append((kind, fields)))
-    host = NS(logger=logger, _event_monotonic_ns=lambda: 1, _wall_ns=lambda: 2, _monitor_callback_observation=None,
+    written, events, clock = [], [], dict(now=0)
+    decisions = {"FAKE": "synthetic", "REAL": "keep"}
+    logger = NS(reconciled_fill_decision=lambda event: decisions.get(event.trade_id, "unrecognised"),
+                record_event=lambda *a, **k: written.append(a), record=lambda kind, fields: events.append(fields))
+    host = NS(logger=logger, _event_monotonic_ns=lambda: 1, _wall_ns=lambda: clock["now"], _monitor_callback_observation=None,
               _observe=lambda operation, *a, **k: operation(*a, **k))
-    for trade in ("FAKE", "ODD", "REAL"):
-        TradeLogStrategy._capture_event(host, "on_order_filled", NS(
-            trade_id=trade, instrument_id="ALLE.X", client_order_id="C"))
-    assert len(written) == 1 and host._unlogged_fills == {"FAKE", "ODD"}
-    assert [e[1]["trade_id"] for e in events] == ["ODD"] and events[0][1]["exception_type"] == "UNRECOGNISED_BROKER_FILL"
+    host._note_unrecognised_fill = lambda event, **kw: TradeLogStrategy._note_unrecognised_fill(host, event, **kw)
+    host.UNRECOGNISED_FILL_REPORT_NS = TradeLogStrategy.UNRECOGNISED_FILL_REPORT_NS
+    def fill(trade):
+        TradeLogStrategy._capture_event(host, "on_order_filled", NS(trade_id=trade, instrument_id="ALLE.X", client_order_id="C"))
+    for trade in ("FAKE", "REAL"):
+        fill(trade)
+    assert len(written) == 1 and events == []                                  # synthetic: silent; real own fill: written
+    for number in range(80):                                                    # a day of executions comes back at start-up
+        clock["now"] = number * 10**8
+        fill(f"ODD{number}")
+    assert len(events) == 1 and events[0]["fills"] == 1                        # the first one is reported at once
+    clock["now"] = 61 * 10**9
+    fill("ODD-LATE")
+    assert len(events) == 2 and events[1]["fills"] == 80 and len(events[1]["sample"]) == 5
+    clock["now"] = 62 * 10**9
+    fill("ODD-END")
+    TradeLogStrategy._note_unrecognised_fill(host, None, flush=True)           # reported at stop
+    assert len(events) == 3 and events[2]["fills"] == 1

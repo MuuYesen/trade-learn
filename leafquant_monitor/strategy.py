@@ -325,6 +325,7 @@ class TradeLogStrategy(Strategy):
 
     def _stop_monitor(self):
         self._monitor_running = False
+        self._observe(self._note_unrecognised_fill, None, flush=True)
         if self._monitor_account_query_handle is not None:
             self._monitor_account_query_handle.cancel()
             self._monitor_account_query_handle = None
@@ -731,6 +732,27 @@ class TradeLogStrategy(Strategy):
         if detail is not None:
             self.logger.log_fill_detail(**detail)
 
+    UNRECOGNISED_FILL_REPORT_NS = 60 * 1_000_000_000
+
+    def _note_unrecognised_fill(self, event, *, flush=False):
+        """One run event per minute for the real broker fills this log did not recognise (a restart can bring back a whole day
+        of executions): the first at once, the rest counted and reported together with their count and sample trade ids."""
+        pending = self.__dict__.setdefault('_unrecognised', dict(count=0, trades=[], last_ns=None))
+        if event is not None:
+            pending['count'] += 1
+            if len(pending['trades']) < 5:
+                pending['trades'].append(f'{event.instrument_id} {event.trade_id}')
+        now = self._wall_ns()
+        due = pending['last_ns'] is None or now - pending['last_ns'] >= self.UNRECOGNISED_FILL_REPORT_NS
+        if not pending['count'] or not (due or flush):
+            return
+        self.logger.record('exception', dict(
+            operation='reconciled_fill_not_logged', exception_type='UNRECOGNISED_BROKER_FILL', fills=pending['count'],
+            sample=pending['trades'],
+            reason='券商返回了本日志不认识的订单的成交，未写成交记录，请人工核对 / '
+                   'Broker fills of unknown orders were not logged; check them by hand'))
+        pending.update(count=0, trades=[], last_ns=now)
+
     def _capture_event(self, callback, event):
         if callback == 'on_order_filled':
             decision = self.logger.reconciled_fill_decision(event)
@@ -738,12 +760,7 @@ class TradeLogStrategy(Strategy):
                 # Reconciliation made this fill up, or replays one already recorded: no trade record, no fill_detail.
                 self.__dict__.setdefault('_unlogged_fills', set()).add(str(event.trade_id))
                 if decision == 'unrecognised':
-                    self._observe(self.logger.record, 'exception', dict(
-                        operation='reconciled_fill_not_logged', exception_type='UNRECOGNISED_BROKER_FILL',
-                        instrument_id=str(event.instrument_id), trade_id=str(event.trade_id),
-                        client_order_id=str(event.client_order_id),
-                        reason='券商返回了本日志不认识的订单的成交，未写成交记录，请人工核对 / '
-                               'A broker fill of an unknown order was not logged; check it by hand'))
+                    self._observe(self._note_unrecognised_fill, event)
                 return
         # Capture the first public callback boundary before metadata/log work.
         monotonic, observed = self._event_monotonic_ns(), self._wall_ns()
