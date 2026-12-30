@@ -203,3 +203,15 @@ def _write_parquet_atomically(frame: pd.DataFrame, path: Path) -> None:
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def _write_bytes_atomically(data: bytes, path: Path) -> None:
+    """Publish a complete single-file archive entry with private file permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as file:
+        temp = Path(file.name)
+        file.write(data)
+    try:
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
