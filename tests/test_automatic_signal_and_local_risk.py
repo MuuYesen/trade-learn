@@ -662,3 +662,15 @@ def test_live_requires_risk_gateway_and_logger_at_startup(limits_configured):
     runtime = StrategyRuntime(bt.Strategy, feeds={"BTC": "bar"}, broker=broker2)
     with pytest.raises(RuntimeError, match="monitor_logger"):
         runtime.start()
+
+
+def test_risk_check_record_carries_the_instrument_of_the_order():
+    from types import SimpleNamespace as NS
+    from tradelearn.core.local_risk import record_risk
+    seen = []
+    logger = NS(log_lifecycle=lambda *a, **k: None, risk_check=lambda **k: seen.append(k))
+    result = NS(transition=None, passed=False, reason="max_order_notional", blocked="max_notional_per_order", checks=[])
+    record_risk(logger, result, "C1", instrument_id="ALLE=STK.SMART", trace_id="t", now_ns=1)
+    record_risk(logger, result, "C2", trace_id="t", now_ns=2)          # callers without an instrument stay valid
+    assert seen[0]["fields"]["instrument_id"] == "ALLE=STK.SMART" and seen[0]["fields"]["client_order_id"] == "C1"
+    assert "instrument_id" not in seen[1]["fields"]

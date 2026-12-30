@@ -17,6 +17,7 @@ import uuid
 from nautilus_trader.trading import Strategy
 
 from .logger import MonitorSettings, TradeLogger
+from decimal import Decimal
 from .snapshots import public_fields, public_value
 
 
@@ -188,6 +189,7 @@ class TradeLogStrategy(Strategy):
         self._monitor_running = True
         self._monitor_last_account_ns = None
         self._monitor_last_account_snapshot_ns = None
+        self._observe(self._seed_fill_baselines)
         self._observe(self._set_monitor_timer)
         self._monitor_tick(None)
 
@@ -323,6 +325,7 @@ class TradeLogStrategy(Strategy):
 
     def _stop_monitor(self):
         self._monitor_running = False
+        self._observe(self._note_unrecognised_fill, None, flush=True)
         if self._monitor_account_query_handle is not None:
             self._monitor_account_query_handle.cancel()
             self._monitor_account_query_handle = None
@@ -585,7 +588,7 @@ class TradeLogStrategy(Strategy):
         if trace is not None or reference is not None:
             self.logger.bind_order(order.client_order_id, trace, reference=reference)
         if risk is not None:
-            record_risk(self.logger, risk, order.client_order_id, trace_id=trace, now_ns=public_anchor[1])
+            record_risk(self.logger, risk, order.client_order_id, instrument_id=request['instrument_id'], trace_id=trace, now_ns=public_anchor[1])
         self.logger.log_order_intent(request, dispatch=dispatch, decision=decision,
                                      observed_ts_ns=public_anchor[1], observed_mono_ns=public_anchor[0])
         quote = None if self._monitor_cache is None else self._monitor_cache.quote(order.instrument_id)
@@ -689,17 +692,31 @@ class TradeLogStrategy(Strategy):
     def _event_monotonic_ns(self):
         return monotonic_ns()
 
+    def _seed_fill_baselines(self):
+        """Positions that already exist when the node starts (rebuilt from the broker at start-up) get the cache's current
+        cumulative ``realized_pnl`` as the baseline of their fill details: the first fill after a restart is a change of that
+        value, not of an unknown one (which made its realized PnL ``unknown``)."""
+        cache = self._monitor_cache
+        if cache is None:
+            return
+        deriver = self._fill_deriver()
+        for position in cache.positions_open():
+            realized = position.realized_pnl
+            if realized is not None:
+                deriver.seed(str(position.id), (Decimal(str(realized.as_decimal())), str(realized.currency)))
+
+    def _fill_deriver(self):
+        from .fill_detail import FillDetailDeriver
+        if self._fill_details is None:
+            self._fill_details = FillDetailDeriver()
+        return self._fill_details
+
     def _derive_fill_detail(self, name, event):
         """``fill_detail`` of every fill from the standard events (commission of ``OrderFilled``, cumulative
         ``realized_pnl`` of the position event), whatever the adapter."""
-        from decimal import Decimal
-        from .fill_detail import FillDetailDeriver
-
         def money(value):
             return None if value is None else (Decimal(str(value.as_decimal())), str(value.currency))
-        if self._fill_details is None:
-            self._fill_details = FillDetailDeriver()
-        deriver = self._fill_details
+        deriver = self._fill_deriver()
         if name == 'on_order_filled':
             detail = deriver.on_fill(
                 trade_id=str(event.trade_id), client_order_id=str(event.client_order_id),
@@ -709,10 +726,42 @@ class TradeLogStrategy(Strategy):
         else:
             detail = deriver.on_position(name[len('on_position_'):], position_id=str(event.position_id),
                                          position_side=str(event.side), realized=money(event.realized_pnl))
+        if detail is not None and detail['trade_id'] in self.__dict__.get('_unlogged_fills', ()):
+            self._unlogged_fills.discard(detail['trade_id'])
+            detail = None
         if detail is not None:
             self.logger.log_fill_detail(**detail)
 
+    UNRECOGNISED_FILL_REPORT_NS = 60 * 1_000_000_000
+
+    def _note_unrecognised_fill(self, event, *, flush=False):
+        """One run event per minute for the real broker fills this log did not recognise (a restart can bring back a whole day
+        of executions): the first at once, the rest counted and reported together with their count and sample trade ids."""
+        pending = self.__dict__.setdefault('_unrecognised', dict(count=0, trades=[], last_ns=None))
+        if event is not None:
+            pending['count'] += 1
+            if len(pending['trades']) < 5:
+                pending['trades'].append(f'{event.instrument_id} {event.trade_id}')
+        now = self._wall_ns()
+        due = pending['last_ns'] is None or now - pending['last_ns'] >= self.UNRECOGNISED_FILL_REPORT_NS
+        if not pending['count'] or not (due or flush):
+            return
+        self.logger.record('exception', dict(
+            operation='reconciled_fill_not_logged', exception_type='UNRECOGNISED_BROKER_FILL', fills=pending['count'],
+            sample=pending['trades'],
+            reason='券商返回了本日志不认识的订单的成交，未写成交记录，请人工核对 / '
+                   'Broker fills of unknown orders were not logged; check them by hand'))
+        pending.update(count=0, trades=[], last_ns=now)
+
     def _capture_event(self, callback, event):
+        if callback == 'on_order_filled':
+            decision = self.logger.reconciled_fill_decision(event)
+            if decision != 'keep':
+                # Reconciliation made this fill up, or replays one already recorded: no trade record, no fill_detail.
+                self.__dict__.setdefault('_unlogged_fills', set()).add(str(event.trade_id))
+                if decision == 'unrecognised':
+                    self._observe(self._note_unrecognised_fill, event)
+                return
         # Capture the first public callback boundary before metadata/log work.
         monotonic, observed = self._event_monotonic_ns(), self._wall_ns()
         self._monitor_callback_observation = dict(observed_ts_ns=observed, observed_mono_ns=monotonic)

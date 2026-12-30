@@ -204,3 +204,23 @@ def test_trade_log_strategy_emits_commission_and_fill_detail_without_swap_on_sta
     assert closed["ccy"] == "USDT"
     # Known gap: Nautilus v2.0.0rc7 standard events have no swap field.
     assert "swap" not in opened and "swap" not in closed
+
+
+def test_a_position_that_existed_at_start_gets_its_baseline_from_the_seed_so_the_first_sell_after_a_restart_is_known():
+    d = FillDetailDeriver()
+    d.seed("P-1", (D("12.00"), "USD"))                    # the cache's realized_pnl of the rebuilt position at start-up
+    fill(d, "t1", "SELL", (D("0.50"), "USD"))
+    sold = position(d, "changed", "LONG", (D("52.00"), "USD"))["realized"]
+    assert sold["status"] == "complete" and sold["amount"] == "40.00" and sold["position_effect"] == "CLOSE"
+    without = FillDetailDeriver()
+    fill(without, "t1", "SELL", (D("0.50"), "USD"))
+    assert position(without, "changed", "LONG", (D("52.00"), "USD"))["realized"]["status"] == "unknown"   # the old gap
+
+
+def test_a_live_position_event_beats_the_seed():
+    d = FillDetailDeriver()
+    fill(d, "t1", "BUY", (D("1.00"), "USD"))
+    position(d, "opened", "LONG", (D("-1.00"), "USD"))
+    d.seed("P-1", (D("999.00"), "USD"))                   # a late seed never overwrites what events established
+    fill(d, "t2", "SELL", (D("0.50"), "USD"))
+    assert position(d, "changed", "LONG", (D("38.50"), "USD"))["realized"]["amount"] == "39.50"

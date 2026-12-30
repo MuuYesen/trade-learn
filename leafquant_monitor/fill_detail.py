@@ -31,6 +31,11 @@ class FillDetailDeriver:
         self._realized = {}   # position_id -> (cumulative realized pnl, currency) after the last position event
         self._early = {}      # position_id -> a position event that arrived before its fill (either order works)
 
+    def seed(self, position_id, realized):
+        """Baseline of a position that existed before this process saw its first event (``(Decimal, ccy)``): kept only when
+        nothing newer is known, so a live position event always wins."""
+        self._realized.setdefault(position_id, realized)
+
     def on_fill(self, *, trade_id, client_order_id, instrument_id, position_id, side, commission, reconciliation):
         """Remember a fill; returns the ``fill_detail`` of an earlier fill of the same position that never got its
         position event (status unknown), or ``None``."""

@@ -117,3 +117,15 @@ def test_each_position_carries_the_cache_mark_price_mid_else_last_and_none_when_
     got = open_price_valuation(cache, positions, observed_ns=7)["positions"]
     assert got["A.X"]["mark_price"] == "101.5" and got["B.X"]["mark_price"] == "55.25"
     assert "mark_price" not in got["C.X"]  # no mark: nothing written, never guessed
+
+
+def test_start_up_seeds_the_fill_baseline_from_the_cache_realized_pnl_of_every_open_position():
+    from decimal import Decimal
+    from leafquant_monitor.strategy import TradeLogStrategy
+    from leafquant_monitor.fill_detail import FillDetailDeriver
+    money = NS(as_decimal=lambda: Decimal("12.5"), currency="USD")
+    positions = [NS(id="P-1", realized_pnl=money), NS(id="P-2", realized_pnl=None)]
+    host = NS(_monitor_cache=NS(positions_open=lambda: positions), _fill_details=None)
+    host._fill_deriver = lambda: TradeLogStrategy._fill_deriver(host)
+    TradeLogStrategy._seed_fill_baselines(host)
+    assert host._fill_details._realized == {"P-1": (Decimal("12.5"), "USD")}   # no realized value: nothing seeded, nothing guessed

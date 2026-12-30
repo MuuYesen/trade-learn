@@ -212,6 +212,25 @@ class TradeLogger:
             raise ValueError('execution requires instrument, client order and native trade identity')
         return values
 
+    def reconciled_fill_decision(self, event):
+        """What to do with a fill: ``keep`` (written), ``replay`` (an execution already recorded: skipped silently),
+        ``synthetic`` (start-up reconciliation made it up for a position rebuilt from the broker, venue order id ``S-...``:
+        skipped silently) or ``unrecognised`` (a real broker fill of an order this logger never saw submitted: not written,
+        so the monitor does not count it twice, but the caller reports it so that a person can look).
+
+        Only ``reconciliation`` fills are ever filtered; a fill of one of our own orders that arrived while the node was down is
+        kept. Fills that are not reconciliation fills are always kept.
+        """
+        if not getattr(event, 'reconciliation', False):
+            return 'keep'
+        cid = str(event.client_order_id)
+        if str(getattr(event, 'venue_order_id', '')).startswith('S-'):
+            return 'synthetic'
+        if (str(event.instrument_id), cid, str(event.trade_id)) in self._fills:
+            return 'replay'
+        known = cid in self._order_traces or cid in self._order_references or any(k[1] == cid for k in self._fills)
+        return 'keep' if known else 'unrecognised'
+
     def _restore_fill_revisions(self):
         # Recovery happens before strategy startup, never on a trading callback.
         # Keep a bounded recent index; old raw segments remain authoritative.
@@ -464,7 +483,7 @@ class TradeLogger:
         client_order_ids sent in this phase."""
         payload = dict(batch_id=str(batch_id), phase=phase, reason=reason, targets_count=targets_count,
                        orders=None if orders is None else [str(o) for o in orders], outcome_id=outcome_id, status=status)
-        return self._emit('rebalance_batch', payload, observed_ts_ns=observed_ts_ns)
+        return self._emit('rebalance_batch', payload, observed_ts_ns=observed_ts_ns, source_ts_ns=observed_ts_ns)
 
     def take_tl_entry(self):
         """The TradeLearn decision entry of the order now being submitted (once), or None for SDK-origin orders."""

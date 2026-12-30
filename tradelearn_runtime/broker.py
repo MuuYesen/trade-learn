@@ -366,7 +366,7 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         if not result.passed:
             if logger is not None:
                 logger.take_tl_entry()
-            record_risk(logger, result, request.client_oid, now_ns=now_ns)
+            record_risk(logger, result, request.client_oid, instrument_id=request.symbol, now_ns=now_ns)
             order.status = Order.Rejected
             order.info.update(submission_state='REJECTED', risk_reason=result.reason)
             self._orders[request.client_oid] = order
