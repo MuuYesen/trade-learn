@@ -81,3 +81,26 @@ def test_store_writes_the_stop_reason_before_cleanup_and_stop_reason_is_a_lifecy
     store._record_stop(KeyboardInterrupt())  # an operator interrupt is not a failure reason
     store.stop(reason='session_window_closed')
     assert calls == [('exception', 'RECOVERY_NO_NATIVE_ORDER'), ('stopped', 'RECOVERY_NO_NATIVE_ORDER'), ('stop', 'session_window_closed')]
+
+
+def test_configuration_error_before_the_run_starts_is_logged_unless_monitoring_is_off():
+    try:
+        from tradelearn_runtime.store import NautilusStore
+    except RuntimeError as error:  # the Nautilus bridge needs Python 3.13+/nautilus_trader
+        pytest.skip(str(error))
+    written = []
+
+    class Logger:
+        def record(self, kind, fields):
+            written.append(fields['reason_code'])
+    store = NautilusStore.__new__(NautilusStore)
+    store._host = type('Host', (), {'logger': Logger()})()
+
+    def refuse(engine, run_kwargs):
+        raise ValueError('native Store cannot optimize strategies')
+    store._run_cerebro_checked = refuse
+    with pytest.raises(ValueError):
+        store._run_cerebro(None, {})
+    with pytest.raises(ValueError):
+        store._run_cerebro(None, {'monitor': False})  # explicit opt-out: nothing is written
+    assert written == ['EXC_ValueError']
