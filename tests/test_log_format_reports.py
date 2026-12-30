@@ -77,7 +77,7 @@ def test_one_unvalued_position_does_not_erase_the_individually_valued_position()
 
     value = NS(currency=NS(code="USD"), as_decimal=lambda: Decimal("200"))
     instrument = NS(make_price=lambda price: price, notional_value=lambda qty, price: value)
-    cache = NS(instrument=lambda name: instrument if name == "AAPL.NASDAQ" else None)
+    cache = NS(instrument=lambda name: instrument if name == "AAPL.NASDAQ" else None, price=lambda name, kind: None)
     positions = [NS(instrument_id=name, quantity=2, avg_px_open=100, id=key)
                  for name, key in [("AAPL.NASDAQ", "p1"), ("MSFT.NASDAQ", "p2")]]
     result = open_price_valuation(cache, positions, observed_ns=7)
@@ -102,3 +102,18 @@ def test_order_report_of_a_partly_filled_open_order_is_json_serialisable(avg_px)
     report = order_report(_partly_filled_order(avg_px), account_id=ACCOUNT, ts_init=3)
     json.dumps(report, allow_nan=False)  # a Decimal avg_px used to drop the whole account_snapshot of that moment
     assert report["avg_px"] == str(avg_px) and report["price"] == "63.98"
+
+
+def test_each_position_carries_the_cache_mark_price_mid_else_last_and_none_when_unknown():
+    from decimal import Decimal
+    from nautilus_trader.model import PriceType
+    from leafquant_monitor.log.reports import open_price_valuation
+
+    value = NS(currency=NS(code="USD"), as_decimal=lambda: Decimal("200"))
+    instrument = NS(make_price=lambda price: price, notional_value=lambda qty, price: value)
+    marks = {("A.X", PriceType.MID): "101.5", ("B.X", PriceType.LAST): "55.25"}
+    cache = NS(instrument=lambda name: instrument, price=lambda name, kind: marks.get((name, kind)))
+    positions = [NS(instrument_id=name, quantity=2, avg_px_open=100, id=name) for name in ("A.X", "B.X", "C.X")]
+    got = open_price_valuation(cache, positions, observed_ns=7)["positions"]
+    assert got["A.X"]["mark_price"] == "101.5" and got["B.X"]["mark_price"] == "55.25"
+    assert "mark_price" not in got["C.X"]  # no mark: nothing written, never guessed

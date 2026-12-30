@@ -67,6 +67,13 @@ def account_balance(state):
     return None
 
 
+def mark_price(cache, instrument_id):
+    """The cache's latest mark of a position's instrument as text (mid, else last), or None: no request, no guess."""
+    from nautilus_trader.model import PriceType
+    price = cache.price(instrument_id, PriceType.MID) or cache.price(instrument_id, PriceType.LAST)
+    return None if price is None else str(price)
+
+
 def open_price_valuation(cache, positions, *, observed_ns):
     """Retain available per-position values. An incomplete or mixed-currency book has no gross exposure."""
     from decimal import Decimal
@@ -83,7 +90,8 @@ def open_price_valuation(cache, positions, *, observed_ns):
         total += value
         valuations[str(position.instrument_id)] = {
             'market_value': format(value, 'f'), 'valuation': {'method': 'open_price', 'ccy': code, 'ts': observed_ns},
-            'avg_price': str(avg), 'position_id': str(getattr(position, 'id', '') or '') or None}
+            'avg_price': str(avg), 'position_id': str(getattr(position, 'id', '') or '') or None,
+            'mark_price': mark_price(cache, position.instrument_id)}
     out = dict(positions=valuations) if valuations else {}
     if len(valuations) == len(positions) and len(currencies) <= 1:
         out['gross_exposure'] = dict(value=format(total, 'f'), method='open_price', ts=observed_ns,
