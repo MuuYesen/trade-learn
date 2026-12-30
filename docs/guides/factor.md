@@ -107,3 +107,5 @@ predicted_vs_realized(table, block=21)    # 预测与实现波动逐块对照
 ```
 
 预测日 `d` 只用 `d` 之前的因子收益与残差。标准化收益 `z = 组合收益 / 预测波动`，偏差统计为窗口内 `z` 的标准差，校准良好时接近 1（大于 1 表示低估风险）；`bias_summary` 给出各组合、各窗口的分位数、落入 95% 区间 `1 ± 1.96/√(2·window)` 的比例和大于 1 的比例。随机组合和给定持仓（传入日期 × 标的的权重表，主动风险传入 `权重 − 基准权重`）走同一接口。回放脚本见 `scripts/risk_model_replay.py`。
+
+偏差统计还可加 `robust=True`（四分位距 / 1.349，少数尾部日不会拉高），`forecast_table(..., factor_returns=...)` 额外给出 `z_factor` 与 `z_specific`，`bias_summary(table, window, column="z_specific")` 看偏差来自共同风险还是特异风险，`largest_deviations(table, 5)` 列出最极端的预测日。标准差口径与稳健口径相差很大时，偏差来自少数尾部事件而非系统性偏低。

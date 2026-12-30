@@ -89,14 +89,20 @@ def forecast_table(
     asset_returns: pd.DataFrame,
     portfolios: dict[str, pd.DataFrame],
     dates,
+    factor_returns: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Forecast daily volatility and realized return per portfolio and date.
 
     ``asset_returns`` is date by symbol, same-session returns. The weights of each portfolio on
     ``date`` are held through that session; symbols without a return contribute zero. Returns
     columns ``date, portfolio, forecast, realized, z``.
+
+    With ``factor_returns`` (date by factor, same session) the table also splits the standardized
+    return into ``z_factor`` (factor part over factor volatility) and ``z_specific`` (the rest
+    over specific volatility), which shows whether a bias comes from common or specific risk.
     """
     rows = []
+    split = factor_returns is not None
     for date in pd.DatetimeIndex(dates):
         model = build_model(date)
         returns = asset_returns.loc[date].fillna(0.0)
@@ -107,26 +113,58 @@ def forecast_table(
                 continue
             sigma = model.portfolio_risk(w)
             realized = float((w * returns.reindex(w.index).fillna(0.0)).sum())
-            rows.append((date, name, sigma, realized, realized / sigma if sigma > 0 else np.nan))
-    return pd.DataFrame(rows, columns=["date", "portfolio", "forecast", "realized", "z"])
+            row = (date, name, sigma, realized, realized / sigma if sigma > 0 else np.nan)
+            if split:
+                row += _split_z(model, w, realized, factor_returns.loc[date])
+            rows.append(row)
+    columns = ["date", "portfolio", "forecast", "realized", "z"]
+    return pd.DataFrame(rows, columns=columns + (["z_factor", "z_specific"] if split else []))
 
 
-def bias_statistics(table: pd.DataFrame, window: int = 252) -> pd.DataFrame:
+def _split_z(model: FactorRiskModel, w: pd.Series, realized: float, factors: pd.Series):
+    """Standardized factor and specific parts of one portfolio return."""
+    cov = model.factor_cov
+    x = model.portfolio_exposure(w).reindex(cov.index).fillna(0.0)
+    factor_var = float(x.to_numpy() @ cov.to_numpy() @ x.to_numpy())
+    specific_var = model.portfolio_variance(w) - factor_var
+    factor_part = float((x * factors.reindex(cov.index).fillna(0.0)).sum())
+    z_factor = factor_part / np.sqrt(factor_var) if factor_var > 0 else np.nan
+    specific = (realized - factor_part) / np.sqrt(specific_var) if specific_var > 0 else np.nan
+    return z_factor, specific
+
+
+def bias_statistics(
+    table: pd.DataFrame, window: int = 252, *, robust: bool = False, column: str = "z"
+) -> pd.DataFrame:
     """Rolling bias statistic (std of ``z``, ddof 1) per portfolio, date by portfolio.
 
-    Values only appear once ``window`` forecasts are in the window.
+    ``robust`` uses the interquartile range over 1.349 instead, which a few tail days cannot
+    dominate; the gap between the two shows how much of a bias is tail events. ``column`` picks
+    ``z``, ``z_factor`` or ``z_specific``. Values only appear once ``window`` forecasts are in
+    the window.
     """
-    z = table.pivot(index="date", columns="portfolio", values="z").sort_index()
-    return z.rolling(window, min_periods=window).std(ddof=1)
+    z = table.pivot(index="date", columns="portfolio", values=column).sort_index()
+    rolling = z.rolling(window, min_periods=window)
+    if robust:
+        return (rolling.quantile(0.75) - rolling.quantile(0.25)) / 1.349
+    return rolling.std(ddof=1)
 
 
-def bias_summary(table: pd.DataFrame, window: int = 252) -> pd.Series:
+def largest_deviations(table: pd.DataFrame, count: int = 5, column: str = "z") -> pd.DataFrame:
+    """The ``count`` forecasts with the largest ``|column|``, most extreme first."""
+    order = table[column].abs().sort_values(ascending=False).index[:count]
+    return table.loc[order]
+
+
+def bias_summary(
+    table: pd.DataFrame, window: int = 252, *, robust: bool = False, column: str = "z"
+) -> pd.Series:
     """Distribution of rolling bias statistics across portfolios and windows.
 
     ``within_ci`` is the share of values inside the approximate 95% interval of a
     calibrated model, ``1 +- 1.96 / sqrt(2 * window)``.
     """
-    bias = bias_statistics(table, window).stack().dropna()
+    bias = bias_statistics(table, window, robust=robust, column=column).stack().dropna()
     if bias.empty:
         raise ValueError("fewer forecasts than the rolling window")
     half = 1.96 / np.sqrt(2 * window)

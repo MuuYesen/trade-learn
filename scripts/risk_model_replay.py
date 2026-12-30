@@ -19,6 +19,7 @@ import pandas as pd
 from tradelearn.factor import (
     bias_summary,
     forecast_table,
+    largest_deviations,
     predicted_vs_realized,
     random_portfolios,
     rolling_model_builder,
@@ -149,11 +150,14 @@ def main(argv):
                 dates[dates >= given_active.index[0]],
             ),
         ):
-            table = forecast_table(build, returns, pf, d)
+            table = forecast_table(build, returns, pf, d, factor_returns=factors)
             win = window if label != "sp500_strategy_active" else 100
             res[label] = {
                 "forecasts": int(len(table)),
                 "bias": bias_summary(table, win).round(4).to_dict(),
+                "bias_robust": bias_summary(table, win, robust=True).round(4).to_dict(),
+                "bias_factor": bias_summary(table, win, column="z_factor").round(4).to_dict(),
+                "bias_specific": bias_summary(table, win, column="z_specific").round(4).to_dict(),
                 "blocks_ratio_median": float(predicted_vs_realized(table, 21)["ratio"].median()),
             }
             if label == "sp500_strategy_active":
@@ -165,6 +169,13 @@ def main(argv):
                 res[label]["annualized_realized_te"] = float(
                     np.sqrt((blocks["realized"] ** 2).mean()) * np.sqrt(252)
                 )
+            if label == "sp500_strategy_active":
+                top = largest_deviations(table, 3)
+                res[label]["z_without_3_largest"] = float(table.drop(top.index)["z"].std())
+                res[label]["largest_days"] = [str(x.date()) for x in top["date"]]
+                res[label]["by_year_z"] = {
+                    str(y): float(g["z"].std()) for y, g in table.groupby(table["date"].dt.year)
+                }
             table.to_parquet(work / f"table_{label}_{horizon}.parquet")
         report[horizon] = res
     (work / "report.json").write_text(json.dumps(report, indent=1, default=float))
