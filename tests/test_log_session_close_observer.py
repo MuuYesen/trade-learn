@@ -122,3 +122,47 @@ def test_benchmark_request_never_ends_in_the_future():
     # an old close day keeps its full +-2 day window
     assert benchmark_window("2026-12-10", now) == (
         datetime(2026, 12, 8, tzinfo=timezone.utc), datetime(2026, 12, 12, tzinfo=timezone.utc))
+
+
+def test_a_missing_benchmark_is_asked_for_again_within_minutes_and_a_restart_asks_at_once(tmp_path):
+    from datetime import timedelta
+    out, requested = [], []
+    clock = {"now": utc(18, 1)}
+    bench = {"value": None}
+    def make():
+        return SessionCloseObserver(
+            "XNYS", tmp_path, emit=lambda kind, payload, **kw: out.append(payload),
+            account_scalars=lambda: (dict(equity="100", ccy="USD"), ns(clock["now"])),
+            benchmark_close=lambda day: bench["value"], request_benchmark=requested.append, clock=lambda: clock["now"])
+    obs = make()
+    assert obs.poll(clock["now"]) is True and len(requested) == 1                  # rev 0 without the benchmark, asked at once
+    for seconds, expected in ((10, 1), (31, 2), (70, 3), (130, 4), (310, 5), (610, 6)):   # 30 s, 60 s, 120 s, 300 s, 600 s later
+        clock["now"] = clock["now"] + timedelta(seconds=seconds)
+        obs.poll(clock["now"])
+        assert len(requested) == expected, (seconds, len(requested))
+    # the process stops before the bar ever came; the next start continues the same day and asks immediately
+    clock["now"] = clock["now"] + timedelta(hours=2)
+    bench["value"] = dict(instrument_id="SPY.ARCA", close="689.12", source="request_bars")
+    again = make()
+    again.poll(clock["now"])
+    assert [(p.get("rev", 0), p.get("benchmark", {}).get("close")) for p in out] == [(0, None), (1, "689.12")]
+
+
+def test_an_empty_first_answer_right_after_the_close_is_filled_by_the_early_retries(tmp_path):
+    """12-30: the venue had no daily bar yet when it was first asked; the next try came 30 minutes later (after the stop)."""
+    from datetime import timedelta
+    out, asked = [], []
+    clock = {"now": utc(18, 1)}
+    published_after = utc(18, 3)                           # the day's bar appears two minutes after the first request
+    bench = dict(instrument_id="SPY.ARCA", close="689.12", source="request_bars")
+    obs = SessionCloseObserver(
+        "XNYS", tmp_path, emit=lambda kind, payload, **kw: out.append(payload),
+        account_scalars=lambda: (dict(equity="100", ccy="USD"), ns(clock["now"])),
+        benchmark_close=lambda day: bench if asked and clock["now"] >= published_after else None,
+        request_benchmark=asked.append, clock=lambda: clock["now"])
+    assert obs.poll(clock["now"]) is True and [p.get("rev", 0) for p in out] == [0]
+    for _ in range(40):                                    # 10 s monitor ticks for the four minutes the process lived
+        clock["now"] = clock["now"] + timedelta(seconds=10)
+        obs.poll(clock["now"])
+    assert [(p.get("rev", 0), "benchmark" in p) for p in out] == [(0, False), (1, True)]
+    assert len(asked) >= 2                                 # more than the single request the old schedule made

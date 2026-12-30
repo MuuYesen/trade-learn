@@ -79,7 +79,8 @@ class SessionCloseObserver:
                 continue
             if self._benchmark is not None and self._now < deadline:   # still refining after a restart
                 self._tracked[day] = dict(payload=saved['payload'], rev=saved['rev'], written=saved['written'],
-                                          ts=saved['ts'], requested=self._now, deadline=deadline)
+                                          ts=saved['ts'], deadline=deadline, attempts=0,
+                                          requested=self._now - timedelta(seconds=self.REREQUEST))   # ask at once
 
     def _observe(self, session):
         close_ns = int(session.close_at.timestamp()) * 10**9
@@ -108,12 +109,22 @@ class SessionCloseObserver:
         if self._benchmark is not None or rev:
             requested = self._now if benchmark is not None else self._now - timedelta(seconds=self.REREQUEST)
             item = dict(payload={k: v for k, v in payload.items() if k != 'rev'}, rev=rev, written=benchmark,
-                        ts=account_ns, requested=requested, deadline=session.next_open_at)
+                        ts=account_ns, requested=requested, deadline=session.next_open_at, attempts=0)
             self._tracked[payload['trade_date']] = item
             self._persist(payload['trade_date'], item)
         return True
 
     REREQUEST = 30 * 60
+    # While the benchmark is still missing the daily bar is asked for again soon: the first answer right after the close can be
+    # empty (the venue has not published the day's bar yet), and a process that stops minutes later must not leave the day
+    # without it. Once it is written, later revisions of the final bar are looked for every REREQUEST seconds.
+    EARLY_RETRY = (30, 60, 120, 300, 600)
+
+    def _retry_after(self, item):
+        if item['written'] is not None:
+            return self.REREQUEST
+        attempts = item.get('attempts', 0)
+        return self.EARLY_RETRY[attempts - 1] if 0 < attempts <= len(self.EARLY_RETRY) else self.REREQUEST
 
     def _supplement(self):
         """A benchmark that arrives (or is revised by the final daily bar) after the close is written as a full copy of
@@ -129,6 +140,7 @@ class SessionCloseObserver:
                 item['written'] = current
                 self._emit('session_close', dict(item['payload'], benchmark=dict(current), rev=item['rev']), ts=item['ts'])
                 self._persist(day, item)
-            if (self._now - item['requested']).total_seconds() >= self.REREQUEST:
+            if (self._now - item['requested']).total_seconds() >= self._retry_after(item):
                 item['requested'] = self._now
+                item['attempts'] = item.get('attempts', 0) + 1
                 self._request(day)

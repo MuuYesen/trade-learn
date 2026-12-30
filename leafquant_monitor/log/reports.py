@@ -67,14 +67,21 @@ def account_balance(state):
     return None
 
 
-def mark_price(cache, instrument_id):
-    """The cache's latest mark of a position's instrument as text (mid, else last), or None: no request, no guess."""
+def _mark(cache, instrument_id, prefer_last):
+    """The cache's mark of an instrument: mid, else last; outside the trading session (``prefer_last``) the last trade first,
+    because the quote is stale and wide after the close and its mid is no price."""
     from nautilus_trader.model import PriceType
-    price = cache.price(instrument_id, PriceType.MID) or cache.price(instrument_id, PriceType.LAST)
+    order = (PriceType.LAST, PriceType.MID) if prefer_last else (PriceType.MID, PriceType.LAST)
+    return cache.price(instrument_id, order[0]) or cache.price(instrument_id, order[1])
+
+
+def mark_price(cache, instrument_id, prefer_last=False):
+    """The cache's latest mark of a position's instrument as text, or None: no request, no guess."""
+    price = _mark(cache, instrument_id, prefer_last)
     return None if price is None else str(price)
 
 
-def open_price_valuation(cache, positions, *, observed_ns):
+def open_price_valuation(cache, positions, *, observed_ns, prefer_last=False):
     """Retain available per-position values. An incomplete or mixed-currency book has no gross exposure."""
     from decimal import Decimal
 
@@ -91,7 +98,7 @@ def open_price_valuation(cache, positions, *, observed_ns):
         valuations[str(position.instrument_id)] = {
             'market_value': format(value, 'f'), 'valuation': {'method': 'open_price', 'ccy': code, 'ts': observed_ns},
             'avg_price': str(avg), 'position_id': str(getattr(position, 'id', '') or '') or None,
-            'mark_price': mark_price(cache, position.instrument_id)}
+            'mark_price': mark_price(cache, position.instrument_id, prefer_last)}
     out = dict(positions=valuations) if valuations else {}
     if len(valuations) == len(positions) and len(currencies) <= 1:
         out['gross_exposure'] = dict(value=format(total, 'f'), method='open_price', ts=observed_ns,
@@ -99,14 +106,14 @@ def open_price_valuation(cache, positions, *, observed_ns):
     return without_nulls(out) or None
 
 
-def unrealized_from_marks(cache, positions, currency):
+def unrealized_from_marks(cache, positions, currency, prefer_last=False):
     """Sum of the positions' unrealized PnL at the cache's mark (mid, else last) as a ``Decimal`` in ``currency``;
     ``None`` when any position has no mark or another PnL currency (never a guess); ``0`` without positions."""
     from decimal import Decimal
     from nautilus_trader.model import PriceType
     total = Decimal(0)
     for position in positions:
-        price = cache.price(position.instrument_id, PriceType.MID) or cache.price(position.instrument_id, PriceType.LAST)
+        price = _mark(cache, position.instrument_id, prefer_last)
         if price is None:
             return None
         pnl = position.unrealized_pnl(price)

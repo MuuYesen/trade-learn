@@ -281,3 +281,25 @@ def test_an_ibkr_shaped_state_without_base_currency_still_writes_ext_account(tmp
     assert snap.payload["positions"]["complete"] and len(snap.payload["positions"]["reports"]) == 1
     assert "gross_exposure" not in snap.ext and "positions" not in snap.ext
     logger.close()
+
+
+def test_snapshot_fingerprint_ignores_what_quotes_derive_but_not_real_changes():
+    from leafquant_monitor.logger import TradeLogger
+    state = {"balances": [{"currency": "USD", "total": "1000.00", "free": "800.00", "locked": "200.00"}], "ts_event": 1}
+    reports = [{"instrument_id": "ALLE=STK.SMART", "quantity": "100", "report_id": "r1", "ts_init": 5}]
+
+    def ext(unrealized, balance, mark, quantity_value="18376"):
+        return {"account": {"equity": "1000.00", "margin_used": "200.00", "unrealized_pnl": unrealized, "balance": balance},
+                "positions": {"ALLE=STK.SMART": {"market_value": quantity_value, "mark_price": mark,
+                                                 "valuation": {"method": "open_price", "ts": 7}}},
+                "gross_exposure": {"value": quantity_value, "ts": 7}}
+
+    def key(state_=state, reports_=reports, ext_=None):
+        return TradeLogger._snapshot_fingerprint(state_, reports_, [], ext_ or ext("1.0", "999.0", "183.80"), True)
+    base = key()
+    assert key(ext_=ext("2.5", "997.5", "183.95")) == base                                        # marks moved: same snapshot
+    assert key(reports_=[{**reports[0], "report_id": "r9", "ts_init": 99}]) == base               # fresh ids/clocks: same
+    assert key(state_={**state, "ts_event": 2}) != base                                           # the venue pushed a new state
+    assert key(reports_=[{**reports[0], "quantity": "159"}]) != base                              # a position changed
+    assert key(ext_=ext("1.0", "999.0", "183.80", "99999")) != base                               # open-price valuation changed
+    assert TradeLogger._snapshot_fingerprint(state, reports, [{"client_order_id": "C1"}], ext("1.0", "999.0", "183.80"), True) != base
