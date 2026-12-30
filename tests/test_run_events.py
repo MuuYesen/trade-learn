@@ -8,11 +8,15 @@ from leafquant_monitor.run_events import describe_failure, record_run_event, rec
 
 
 def settings(tmp_path):
-    return MonitorSettings(source='ibkr', strategy_id='S1', account_id='DU1', state_dir=str(tmp_path))
+    from leafquant_monitor.filesystem import create_private_directory
+    directory = Path(tmp_path) / 'logs'
+    if not directory.exists():
+        create_private_directory(directory)  # the one creator: owner-only on POSIX and Windows
+    return MonitorSettings(source='ibkr', strategy_id='S1', account_id='DU1', state_dir=str(directory))
 
 
 def log_text(tmp_path):
-    return ''.join(path.read_text() for path in sorted(Path(tmp_path).glob('segments/*.log')))
+    return ''.join(path.read_text() for path in sorted(Path(tmp_path).glob('logs/segments/*.log')))
 
 
 class SecretLike(Exception):
