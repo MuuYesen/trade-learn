@@ -257,7 +257,7 @@ class TradeLogStrategy(Strategy):
             settings = self.logger.settings
             self.query_account(AccountId(settings.framework_account_id or settings.account_id))
         except Exception as exc:
-            self._observation_error(exc)
+            self._observation_error(exc, 'query_account')
 
     def _close_account_scalars(self):
         """Closing account scalars of the official cache and the clock of the state they come from, or None."""
@@ -331,7 +331,7 @@ class TradeLogStrategy(Strategy):
             if self._monitor_clock is not None and self._monitor_timer in self._monitor_clock.timer_names():
                 self._monitor_clock.cancel_timer(self._monitor_timer)
         except Exception as exc:
-            self._observation_error(exc)
+            self._observation_error(exc, 'cancel_monitor_timer')
 
     def on_start(self):
         self._start_monitor()
@@ -390,7 +390,7 @@ class TradeLogStrategy(Strategy):
                 # Atomic snapshot of the official cache; written only on change plus the 60 s heartbeat.
                 self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed)
             except Exception as exc:
-                self._observation_error(exc)
+                self._observation_error(exc, 'account_snapshot')
         self._observe(self._poll_session_close, observed)
         self._observe(self._market_summary, observed)
 
@@ -565,6 +565,8 @@ class TradeLogStrategy(Strategy):
         decision, signal, signal_quote, risk = self.logger._take_tl_order(order.client_order_id)
         trace = None
         reference = self.logger._take_order_reference(order.client_order_id)
+        if reference is None:
+            reference = self._submit_touch_reference(order)  # the framework binds it: no strategy code, any execution path
         parent_id = getattr(order, 'parent_order_id', None)
         if parent_id is not None:
             trace = self.logger._order_traces.get(str(parent_id))
@@ -649,6 +651,21 @@ class TradeLogStrategy(Strategy):
                                                           'client_order_ids': [str(o.client_order_id) for o in order_list]})
             raise
         return result
+
+    def _submit_touch_reference(self, order):
+        """The order's reference price when the strategy bound none: the touch it would hit at submit (buy at the ask, sell
+        at the bid) from the node cache's latest quote, stamped with the quote's own event time. None when the cache has
+        no quote or the instrument facts are incomplete: nothing is written, nothing guessed."""
+        cache = self._monitor_cache
+        quote = None if cache is None else cache.quote(order.instrument_id)
+        side = str(order.side)
+        meta = self._instrument_metadata(order) or {}
+        if quote is None or side not in ('BUY', 'SELL') or not meta.get('quote_currency') or not meta.get('quantity_unit'):
+            return None
+        price = str(quote.ask_price if side == 'BUY' else quote.bid_price)
+        return dict(instrument_id=str(order.instrument_id), side=side, price=price, price_currency=meta['quote_currency'],
+                    quantity_unit=meta['quantity_unit'], source_ts_ns=int(quote.ts_event),
+                    source_reference='strategy_consumed_quote_at_submit')
 
     def _instrument_metadata(self, event):
         instrument_id = getattr(event, 'instrument_id', None)

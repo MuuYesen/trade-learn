@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Fixed
+- `account_snapshot` 不再因部分成交的未平订单丢失：`OrderStatusReport.to_dict` 在订单带 `avg_px` 时返回 Decimal，JSON 序列化失败使该时刻整条快照被丢弃（IBKR 首单日成交期间 8 次）；订单/持仓报告现经 `public_value`（Decimal 写成文本，与同报告其它价格一致）。监控 tick 的失败日志补上操作名（`account_snapshot`、`query_account`、`cancel_monitor_timer`），不再是 `operation=None`。
+
 #### Removed
 - **接口变更（破坏性）**：删除 Riskfolio-Lib 依赖及 `tradelearn.research.RiskfolioWeight`、`RiskfolioOptimizer`（含 `tradelearn.research.portfolio` 同名入口），不留别名。迁移：`research.RiskfolioWeight(gross=g)` → `research.MinVarianceWeight(gross=g)`（`Allocator.build(scores, returns=…)` 用法不变，仍是只做多、历史协方差的最小方差，拒绝 `previous_weights`）；直接调用优化器 → `tradelearn.portfolio.min_variance_weights(returns)`，需要 alpha/基准/约束时用 `tradelearn.portfolio.optimize_portfolio`（最小方差即其 `alpha=None, benchmark=None` 的特例）。`RiskfolioOptimizer(model=..., rm=...)` 的其他风险度量/目标（Sharpe、CVaR 等）不再提供。
 - `research`/`ci` extra 去掉 `Riskfolio-Lib`，改为直接依赖 `cvxpy>=1.6`、`clarabel>=0.10`；`tradelearn doctor` 组件检查同步。
@@ -14,6 +17,10 @@
 #### Added
 - `tradelearn.portfolio.optimize_portfolio`（均值-方差指数增强优化器，约束含跟踪误差、个股/行业/风格带、持股数上限）与 `alpha_from_scores`；`tradelearn.factor.add_statistical_factors`（残差 PCA 统计因子）、`add_alpha_factor`（alpha 分数作附加风险因子）。见 `docs/guides/factor.md#portfolio-optimizer`。
 - 停机/不下单原因由 TradeLearn 统一写入交易日志（只用现有记录类型，格式不变）：`NautilusStore.run` 任何未捕获异常（节点起不来、恢复失败、取钥/连接失败等）写一条 `exception`（`operation`、`category`、`reason_code`、人话 `reason`、`detail`/`attempts`/`elapsed_s` 等关键参数，不含凭据）并写 `lifecycle` `stopped`（reason=reason_code）；run 开始前就失败时用同一本地日志目录补写。`NautilusStore.stop(reason=…)` 写 `lifecycle` `stop`。运行之外（取钥、自检、重试上限退出）用 `leafquant_monitor.run_events.record_run_event(settings, operation, error, **facts)`；`record_stop(logger, error)` 供运行内使用。均不抛出，不改变原异常。`cerebro.run` 开始前的配置类异常（含重复身份、被拒绝的监控选项）同入口写入；`monitor=False` 不写。
+
+#### Added
+- `account_snapshot` 的每个持仓带 `ext.positions[*].mark_price`（节点缓存的最新 mid，无则 last；无价则不写，不新增请求，格式里本就有该键）。
+- 下单时框架自动绑定提交触及价作订单参考价（买取卖一、卖取买一，取节点缓存最新报价，source_ts_ns 用报价自身 ts_event，source_reference=strategy_consumed_quote_at_submit）：多标的/调仓执行路径不再因没人绑定而滑点恒为空；策略已显式绑定的不覆盖；缓存无报价或品种事实不全则不写。
 
 ## [0.5.9] - 2026-12-25
 

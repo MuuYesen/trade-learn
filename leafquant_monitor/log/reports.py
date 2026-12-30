@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from ..snapshots import public_value
 from .emit import without_nulls
 
 
@@ -22,7 +23,7 @@ def position_report(position, *, account_id, ts_init):
         account_id=account_id, instrument_id=position.instrument_id, position_side=position.side,
         quantity=position.quantity, ts_last=position.ts_last, ts_init=ts_init,
         venue_position_id=getattr(position, 'id', None), avg_px_open=getattr(position, 'avg_px_open', None))
-    return without_nulls(PositionStatusReport.to_dict(report))
+    return public_value(without_nulls(PositionStatusReport.to_dict(report)))  # JSON-safe: to_dict may carry Decimal
 
 
 def order_report(order, *, account_id, ts_init):
@@ -35,7 +36,9 @@ def order_report(order, *, account_id, ts_init):
         ts_accepted=getattr(order, 'ts_accepted', None) or order.ts_init, ts_last=order.ts_last, ts_init=ts_init,
         client_order_id=order.client_order_id, price=getattr(order, 'price', None),
         trigger_price=getattr(order, 'trigger_price', None), avg_px=getattr(order, 'avg_px', None))
-    return without_nulls(OrderStatusReport.to_dict(report))
+    # to_dict returns a Decimal ``avg_px`` once an open order is partly filled; a Decimal is not JSON: it is written as text
+    # like every other price of the report. Without this the whole snapshot of that moment was dropped.
+    return public_value(without_nulls(OrderStatusReport.to_dict(report)))
 
 
 def account_state_dict(account_state):
@@ -64,6 +67,13 @@ def account_balance(state):
     return None
 
 
+def mark_price(cache, instrument_id):
+    """The cache's latest mark of a position's instrument as text (mid, else last), or None: no request, no guess."""
+    from nautilus_trader.model import PriceType
+    price = cache.price(instrument_id, PriceType.MID) or cache.price(instrument_id, PriceType.LAST)
+    return None if price is None else str(price)
+
+
 def open_price_valuation(cache, positions, *, observed_ns):
     """Retain available per-position values. An incomplete or mixed-currency book has no gross exposure."""
     from decimal import Decimal
@@ -80,7 +90,8 @@ def open_price_valuation(cache, positions, *, observed_ns):
         total += value
         valuations[str(position.instrument_id)] = {
             'market_value': format(value, 'f'), 'valuation': {'method': 'open_price', 'ccy': code, 'ts': observed_ns},
-            'avg_price': str(avg), 'position_id': str(getattr(position, 'id', '') or '') or None}
+            'avg_price': str(avg), 'position_id': str(getattr(position, 'id', '') or '') or None,
+            'mark_price': mark_price(cache, position.instrument_id)}
     out = dict(positions=valuations) if valuations else {}
     if len(valuations) == len(positions) and len(currencies) <= 1:
         out['gross_exposure'] = dict(value=format(total, 'f'), method='open_price', ts=observed_ns,
