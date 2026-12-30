@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Removed
+- **接口变更（破坏性）**：删除策略类属性 `monitor_long_only_targets` 与 `run_start.long_only_targets`（0.5.7 引入，平台已不读取），不留别名；`run_start` 出现该键按未知键拒绝。策略里设置了该属性的删掉即可。
+
 #### Fixed
 - 重启后首次卖出的已实现盈亏不再是 unknown：节点启动时用缓存里每个已开仓位的累计 `realized_pnl` 作 fill_detail 基线（`FillDetailDeriver.seed`，实时仓位事件优先于种子）。
 - 认领对账持仓（`external_order_instrument_ids`）后，对账补造或重放的成交不再写成新成交：`TradeLogger.keeps_reconciled_fill`——已记录过的执行（品种+客户单号+trade_id）与本次运行从未见过的订单所补造的对账成交不写成交记录、也不写 fill_detail；停机期间漏掉的、属于本策略自己订单的真实成交照常记录。
