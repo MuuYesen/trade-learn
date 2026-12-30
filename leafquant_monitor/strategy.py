@@ -732,10 +732,19 @@ class TradeLogStrategy(Strategy):
             self.logger.log_fill_detail(**detail)
 
     def _capture_event(self, callback, event):
-        if callback == 'on_order_filled' and not self.logger.keeps_reconciled_fill(event):
-            # Reconciliation made this fill up (or replays one already recorded): no trade record, and no fill_detail either.
-            self.__dict__.setdefault('_unlogged_fills', set()).add(str(event.trade_id))
-            return
+        if callback == 'on_order_filled':
+            decision = self.logger.reconciled_fill_decision(event)
+            if decision != 'keep':
+                # Reconciliation made this fill up, or replays one already recorded: no trade record, no fill_detail.
+                self.__dict__.setdefault('_unlogged_fills', set()).add(str(event.trade_id))
+                if decision == 'unrecognised':
+                    self._observe(self.logger.record, 'exception', dict(
+                        operation='reconciled_fill_not_logged', exception_type='UNRECOGNISED_BROKER_FILL',
+                        instrument_id=str(event.instrument_id), trade_id=str(event.trade_id),
+                        client_order_id=str(event.client_order_id),
+                        reason='券商返回了本日志不认识的订单的成交，未写成交记录，请人工核对 / '
+                               'A broker fill of an unknown order was not logged; check it by hand'))
+                return
         # Capture the first public callback boundary before metadata/log work.
         monotonic, observed = self._event_monotonic_ns(), self._wall_ns()
         self._monitor_callback_observation = dict(observed_ts_ns=observed, observed_mono_ns=monotonic)

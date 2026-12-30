@@ -386,8 +386,11 @@ def quote_metrics(quote, now_ns):
 
 
 def record_risk(logger, result, client_order_id, *, instrument_id=None, trace_id=None, now_ns=None):
-    """Emit lifecycle risk_state transition (if any) and one risk_check record (with its instrument: a multi-instrument
-    run cannot tell which order's check it is otherwise)."""
+    """Emit lifecycle risk_state transition (if any) and one risk_check record.
+
+    The record carries its instrument: otherwise a multi-instrument run cannot tell
+    which order a check belongs to.
+    """
     if logger is None:
         return
     if result.transition is not None:

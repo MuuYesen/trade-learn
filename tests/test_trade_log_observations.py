@@ -221,28 +221,34 @@ def test_framework_binds_the_submit_touch_as_the_order_reference_when_the_strate
     assert reference("BUY") is None                                                       # incomplete instrument facts
 
 
-def test_reconciliation_fills_are_kept_only_when_they_are_our_own_unrecorded_executions():
+def test_reconciliation_fill_decisions_keep_own_orders_and_flag_unknown_broker_fills():
     from types import SimpleNamespace as NS
     from leafquant_monitor.logger import TradeLogger
     logger = NS(_fills={("ALLE.X", "C1", "T1"): {}}, _order_traces={"C2": "t"}, _order_references={})
-    keeps = lambda **kw: TradeLogger.keeps_reconciled_fill(
-        logger, NS(instrument_id="ALLE.X", client_order_id=kw.get("cid", "C1"), trade_id=kw.get("trade", "T1"),
-                   reconciliation=kw.get("reconciliation", True)))
-    assert keeps(reconciliation=False, trade="T9", cid="CX") is True      # a normal fill is never filtered
-    assert keeps() is False                                              # replay of a recorded execution: no duplicate trade
-    assert keeps(cid="CX", trade="T7") is False                          # fabricated for an order we never submitted
-    assert keeps(cid="C2", trade="T8") is True                           # our own order, fill missed while the node was down
-    assert keeps(cid="C1", trade="T3") is True                           # same known order, a new execution id: a genuine fill
+
+    def decide(**kw):
+        return TradeLogger.reconciled_fill_decision(logger, NS(
+            instrument_id="ALLE.X", client_order_id=kw.get("cid", "C1"), trade_id=kw.get("trade", "T1"),
+            venue_order_id=kw.get("venue", "PERM-1"), reconciliation=kw.get("reconciliation", True)))
+    assert decide(reconciliation=False, trade="T9", cid="CX", venue="S-1") == "keep"   # a normal fill is never filtered
+    assert decide() == "replay"                                         # already recorded: no duplicate trade
+    assert decide(cid="CX", trade="T7", venue="S-1") == "synthetic"     # made up by reconciliation for a rebuilt position
+    assert decide(cid="CX", trade="T7") == "unrecognised"               # real broker fill of an order we never saw
+    assert decide(cid="C2", trade="T8") == "keep"                       # our own order, fill missed while the node was down
+    assert decide(cid="C1", trade="T3") == "keep"                       # same known order, a new execution id
 
 
-def test_a_skipped_reconciliation_fill_leaves_no_trade_record_and_no_fill_detail():
+def test_skipped_reconciliation_fills_leave_no_trade_record_and_only_unknown_real_ones_raise_a_run_event():
     from types import SimpleNamespace as NS
     from leafquant_monitor.strategy import TradeLogStrategy
-    written, details = [], []
-    logger = NS(keeps_reconciled_fill=lambda event: event.trade_id != "FAKE", record_event=lambda *a, **k: written.append(a))
+    written, events = [], []
+    decisions = {"FAKE": "synthetic", "ODD": "unrecognised", "REAL": "keep"}
+    logger = NS(reconciled_fill_decision=lambda event: decisions[event.trade_id],
+                record_event=lambda *a, **k: written.append(a), record=lambda kind, fields: events.append((kind, fields)))
     host = NS(logger=logger, _event_monotonic_ns=lambda: 1, _wall_ns=lambda: 2, _monitor_callback_observation=None,
               _observe=lambda operation, *a, **k: operation(*a, **k))
-    host.__dict__["_observe"] = lambda operation, *a, **k: operation(*a, **k)
-    TradeLogStrategy._capture_event(host, "on_order_filled", NS(trade_id="FAKE"))
-    TradeLogStrategy._capture_event(host, "on_order_filled", NS(trade_id="REAL"))
-    assert len(written) == 1 and host._unlogged_fills == {"FAKE"}
+    for trade in ("FAKE", "ODD", "REAL"):
+        TradeLogStrategy._capture_event(host, "on_order_filled", NS(
+            trade_id=trade, instrument_id="ALLE.X", client_order_id="C"))
+    assert len(written) == 1 and host._unlogged_fills == {"FAKE", "ODD"}
+    assert [e[1]["trade_id"] for e in events] == ["ODD"] and events[0][1]["exception_type"] == "UNRECOGNISED_BROKER_FILL"

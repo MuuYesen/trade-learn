@@ -212,17 +212,24 @@ class TradeLogger:
             raise ValueError('execution requires instrument, client order and native trade identity')
         return values
 
-    def keeps_reconciled_fill(self, event):
-        """False for a fill that start-up reconciliation made up or replayed: one whose execution (instrument, client order,
-        trade) is already recorded, or one of an order this logger has never seen submitted (a position rebuilt from the
-        broker is booked as a fill of a synthetic order). A genuine fill of one of our own orders that arrived while the
-        node was down is kept. Fills that are not reconciliation fills are always kept."""
+    def reconciled_fill_decision(self, event):
+        """What to do with a fill: ``keep`` (written), ``replay`` (an execution already recorded: skipped silently),
+        ``synthetic`` (start-up reconciliation made it up for a position rebuilt from the broker, venue order id ``S-...``:
+        skipped silently) or ``unrecognised`` (a real broker fill of an order this logger never saw submitted: not written,
+        so the monitor does not count it twice, but the caller reports it so that a person can look).
+
+        Only ``reconciliation`` fills are ever filtered; a fill of one of our own orders that arrived while the node was down is
+        kept. Fills that are not reconciliation fills are always kept.
+        """
         if not getattr(event, 'reconciliation', False):
-            return True
+            return 'keep'
         cid = str(event.client_order_id)
+        if str(getattr(event, 'venue_order_id', '')).startswith('S-'):
+            return 'synthetic'
         if (str(event.instrument_id), cid, str(event.trade_id)) in self._fills:
-            return False
-        return cid in self._order_traces or cid in self._order_references or any(key[1] == cid for key in self._fills)
+            return 'replay'
+        known = cid in self._order_traces or cid in self._order_references or any(k[1] == cid for k in self._fills)
+        return 'keep' if known else 'unrecognised'
 
     def _restore_fill_revisions(self):
         # Recovery happens before strategy startup, never on a trading callback.

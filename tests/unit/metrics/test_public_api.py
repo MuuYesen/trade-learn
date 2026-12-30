@@ -69,6 +69,7 @@ def test_metrics_public_api_matches_documented_inventory() -> None:
         "payoff_ratio_from_totals",
         "pnl_totals",
         "profit_factor_from_totals",
+        "qualified_return_day",
         "quantile_exact",
         "win_rate_from_counts",
     }
