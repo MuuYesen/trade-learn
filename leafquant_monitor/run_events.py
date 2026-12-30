@@ -74,7 +74,18 @@ def describe_failure(error, operation='run_failed', **facts):
     for source in (getattr(error, 'log_facts', None) or {}, facts):
         fields.update({key: value for key, value in dict(source).items()
                        if isinstance(value, (str, int, float, bool)) and value is not None})
+    fields['reason'] = _with_facts(fields['reason'], fields)
     return fields
+
+
+_FACT_LABELS = (('batch_id', '批次'), ('attempts', '尝试'), ('elapsed_s', '耗时秒'), ('category', '类别'), ('detail', '详情'))
+
+
+def _with_facts(reason, fields):
+    """Readers show ``operation``, ``exception_type`` and ``reason`` of an ``exception`` record, so the key parameters
+    ride in the reason text too (they stay separate fields for machines)."""
+    parts = [f'{label} {fields[key]}' for key, label in _FACT_LABELS if fields.get(key) not in (None, '')]
+    return f'{reason} [{"; ".join(parts)}]' if parts else reason
 
 
 def _stopped(logger, fields):
@@ -108,7 +119,7 @@ def record_run_event(settings, operation, error=None, *, reason=None, reason_cod
         from .logger import TradeLogger
         fields = describe_failure(error, operation, **facts) if error is not None else dict(operation=operation, **facts)
         if reason is not None:
-            fields['reason'] = reason
+            fields['reason'] = _with_facts(reason, fields)
         if reason_code is not None:
             fields['reason_code'] = reason_code
         fields.setdefault('exception_type', operation.upper())

@@ -24,6 +24,7 @@ def test_recovery_refusal_is_described_in_plain_language_with_its_facts():
                               batch_id='b1', attempts=1)
     assert fields['reason_code'] == 'RECOVERY_NO_NATIVE_ORDER' and fields['category'] == 'recovery'
     assert fields['batch_id'] == 'b1' and fields['operation'] == 'batch_recovery' and '未下单' in fields['reason']
+    assert fields['reason'].endswith('[批次 b1; 尝试 1; 类别 recovery]')  # readers show the reason text
 
 
 def test_credential_failure_keeps_category_cause_and_timing_but_no_value():
