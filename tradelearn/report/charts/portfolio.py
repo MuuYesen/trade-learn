@@ -10,6 +10,7 @@ from bokeh.models import ColumnDataSource, HoverTool, NumeralTickFormatter
 from bokeh.plotting import figure
 from bokeh.transform import linear_cmap
 
+import tradelearn.metrics as metrics
 from tradelearn.report.charts._common import (
     DEFAULT_REPORT_TIMEZONE,
     MARKET_BLUE,
@@ -339,8 +340,11 @@ def gross_leverage(positions: pd.DataFrame, equity: pd.Series | None = None):
         equity_base = _align_series_to_index(pd.Series(equity), gross.index)
     else:
         equity_base = wide.sum(axis=1)
-    equity_base = equity_base.abs().replace(0, pd.NA)
-    leverage = (gross / equity_base).astype("float64").fillna(0.0)
+    leverage = pd.Series(
+        [metrics.gross_leverage(g, abs(e)) for g, e in zip(gross, equity_base, strict=True)],
+        index=gross.index,
+        dtype="float64",
+    ).fillna(0.0)
     frame = _plot_frame(leverage, "gross_leverage")
     plot = figure(
         title="Gross Leverage",
@@ -414,7 +418,7 @@ def turnover(
     """Return daily turnover from transaction notional."""
     frame = _transactions_frame(transactions)
     plot = figure(
-        title="Daily Turnover",
+        title="Daily Traded Notional / Equity",
         x_axis_type="datetime",
         height=300,
         sizing_mode="stretch_width",
@@ -423,13 +427,18 @@ def turnover(
         _make_static_chart(plot)
         return plot
     daily = frame.groupby(frame["date"].dt.floor("D"))["notional"].sum()
+    base = None
     if equity is not None and not pd.Series(equity).empty:
-        equity_base = _align_series_to_index(pd.Series(equity), daily.index)
-        daily = daily / equity_base.abs().replace(0, pd.NA)
+        base = _align_series_to_index(pd.Series(equity), daily.index).abs()
     elif positions is not None and not positions.empty:
         wide = _positions_wide(positions)
-        equity = wide.sum(axis=1).abs().replace(0, pd.NA)
-        daily = daily / equity.reindex(daily.index, method="nearest").ffill()
+        base = wide.sum(axis=1).abs().reindex(daily.index, method="nearest").ffill()
+    if base is not None:
+        pairs = zip(daily, base, strict=True)
+        daily = pd.Series(
+            [None if pd.isna(e) else metrics.traded_notional_ratio(n, e) for n, e in pairs],
+            index=daily.index,
+        )
     daily = daily.astype("float64").fillna(0.0)
     data = _plot_frame(daily, "turnover")
     source = ColumnDataSource(data)

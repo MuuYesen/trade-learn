@@ -8,16 +8,53 @@ import pandas as pd
 import tradelearn.metrics as metrics
 
 
-def monthly_returns_matrix(returns: pd.Series) -> pd.DataFrame:
-    """Return monthly returns pivoted by year and month."""
-    monthly = (1.0 + returns).resample("ME").prod() - 1.0
-    frame = monthly.to_frame("return")
-    frame["year"] = frame.index.year
-    frame["month"] = frame.index.month
+def monthly_returns_table(returns: pd.Series) -> pd.DataFrame:
+    """``metrics.monthly_returns`` laid out by year and month with yearly and monthly totals.
+
+    A month inside the series' span without any return shows as zero, one outside it as missing.
+    """
+    if returns.empty:
+        return pd.DataFrame()
+    months = pd.period_range(returns.index.min(), returns.index.max(), freq="M")
+    by_year = {
+        row["year"]: row["months"]
+        for row in metrics.monthly_returns(
+            returns.index, [None if pd.isna(v) else v for v in returns]
+        )
+    }
+    frame = pd.DataFrame(
+        [(m.year, m.month, (by_year.get(m.year) or [None] * 12)[m.month - 1]) for m in months],
+        columns=["year", "month", "return"],
+    ).fillna({"return": 0.0})
     result = frame.pivot(index="year", columns="month", values="return")
     result["year_total"] = (1.0 + result).prod(axis=1) - 1.0
     result.loc["month_avg"] = result.mean(axis=0)
     return result
+
+
+def drawdown_table(returns: pd.Series, limit: int = 10) -> pd.DataFrame:
+    """The deepest ``metrics.drawdown_episodes`` as report rows.
+
+    ``duration`` runs from the peak to the recovery, or to the valley while unrecovered.
+    """
+    drawdown = metrics.drawdown_series(returns)
+    rows = [
+        {
+            "peak": row["start"],
+            "valley": row["trough"],
+            "recovery": pd.NaT if row["recovered"] is None else row["recovered"],
+            "max_drawdown": float(row["depth"]),
+            "duration": (
+                (row["trough"] if row["recovered"] is None else row["recovered"]) - row["start"]
+            ).days
+            if hasattr(row["trough"] - row["start"], "days")
+            else 0,
+        }
+        for row in metrics.drawdown_episodes(
+            drawdown.index, [None if pd.isna(v) else v for v in drawdown], top=limit
+        )
+    ]
+    return pd.DataFrame(rows, columns=["peak", "valley", "recovery", "max_drawdown", "duration"])
 
 
 def annual_returns(returns: pd.Series) -> pd.Series:
@@ -34,9 +71,9 @@ def rolling_returns(returns: pd.Series, window: int = 126) -> pd.Series:
 
 def rolling_volatility(returns: pd.Series, window: int, periods: int) -> pd.Series:
     """Return annualized rolling volatility."""
-    return (
-        returns.dropna().rolling(window, min_periods=2).std() * periods ** 0.5
-    ).rename("rolling_volatility")
+    return (returns.dropna().rolling(window, min_periods=2).std() * periods**0.5).rename(
+        "rolling_volatility"
+    )
 
 
 def rolling_sharpe(returns: pd.Series, window: int, periods: int) -> pd.Series:
@@ -89,7 +126,7 @@ def tracking_error(returns: pd.Series, benchmark: pd.Series, periods: int) -> fl
     active = active_returns(returns, benchmark).dropna()
     if active.empty:
         return np.nan
-    return float(active.std(ddof=1) * periods ** 0.5)
+    return float(active.std(ddof=1) * periods**0.5)
 
 
 def active_weights(
@@ -135,51 +172,6 @@ def performance_attribution(returns: pd.Series, benchmark: pd.Series) -> pd.Data
     )
 
 
-def top_drawdowns(returns: pd.Series, limit: int = 10) -> pd.DataFrame:
-    """Return the largest drawdown episodes."""
-    drawdown = metrics.drawdown_series(returns)
-    episodes: list[dict[str, object]] = []
-    in_drawdown = False
-    peak = None
-    valley = None
-    max_drawdown = 0.0
-    previous_date = None
-
-    for date, value in drawdown.items():
-        if value < 0 and not in_drawdown:
-            in_drawdown = True
-            peak = previous_date or date
-            valley = date
-            max_drawdown = float(value)
-        elif value < 0 and in_drawdown:
-            if value < max_drawdown:
-                valley = date
-                max_drawdown = float(value)
-        elif value >= 0 and in_drawdown:
-            episodes.append(
-                _drawdown_episode(
-                    peak=peak,
-                    valley=valley,
-                    recovery=date,
-                    max_drawdown=max_drawdown,
-                )
-            )
-            in_drawdown = False
-        previous_date = date
-
-    if in_drawdown:
-        episodes.append(
-            _drawdown_episode(
-                peak=peak,
-                valley=valley,
-                recovery=pd.NaT,
-                max_drawdown=max_drawdown,
-            )
-        )
-    columns = ["peak", "valley", "recovery", "max_drawdown", "duration"]
-    return pd.DataFrame(episodes, columns=columns).sort_values("max_drawdown").head(limit)
-
-
 def trade_distribution(trades: pd.DataFrame, bins: int = 20) -> pd.DataFrame:
     """Return trade PnL histogram bins with summary stats in attrs."""
     if trades.empty or "pnl" not in trades:
@@ -223,22 +215,3 @@ def exposure_correlation(positions: pd.DataFrame) -> pd.DataFrame:
     if exposure.empty:
         return pd.DataFrame()
     return exposure.corr()
-
-
-def _drawdown_episode(
-    *,
-    peak: object,
-    valley: object,
-    recovery: object,
-    max_drawdown: float,
-) -> dict[str, object]:
-    """Return a drawdown episode row."""
-    end = valley if pd.isna(recovery) else recovery
-    duration = (end - peak).days if hasattr(end - peak, "days") else 0
-    return {
-        "peak": peak,
-        "valley": valley,
-        "recovery": recovery,
-        "max_drawdown": max_drawdown,
-        "duration": duration,
-    }

@@ -247,19 +247,26 @@ class SharadarProvider:
         return numbers["closeadj"]
 
     def security_daily(self, symbol, start, end, *, adjust="none"):
-        """Daily Bars. ``none``: split-adjusted prices; ``post``: OHLC scaled by closeadj/close."""
+        """Daily Bars. ``none``: split-adjusted prices; ``post``: closeadj * (price/close).
+
+        Scaling every field from closeadj keeps ``close`` equal to the vendor's and the OHLC order
+        exact; scaling high by closeadj/close instead can round it one ulp below the close.
+        """
         if adjust not in ("none", "post"):
             raise ValueError("Unsupported Sharadar adjustment")
         numbers, ticker = self._prices("stocks", symbol, start, end)
-        ratio = numbers["closeadj"] / numbers["close"] if adjust == "post" else 1.0
+        anchor = numbers["closeadj" if adjust == "post" else "close"]
+        prices = {column: numbers[column] for column in ("open", "high", "low")}
+        if adjust == "post":
+            prices = {
+                column: anchor * (value / numbers["close"]) for column, value in prices.items()
+            }
         raw = pd.DataFrame(
             {
                 "timestamp": numbers.index,
                 "symbol": ticker,
-                "open": numbers["open"] * ratio,
-                "high": numbers["high"] * ratio,
-                "low": numbers["low"] * ratio,
-                "close": numbers["closeadj"] if adjust == "post" else numbers["close"],
+                **prices,
+                "close": anchor,
                 "volume": numbers["volume"],
                 "amount": numbers["volume"] * numbers["close"],
             }

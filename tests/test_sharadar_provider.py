@@ -130,3 +130,18 @@ def test_prefetch_serves_a_narrower_window_than_it_loaded():
     p.prefetch(["AAPL"], "2024-01-01", "2024-01-31")
     bars = p.security_daily("AAPL", "2024-01-30", "2024-01-31")
     assert len(bars) == 2
+
+
+def test_post_adjusted_bars_keep_the_ohlc_order_where_scaling_would_round_it_away():
+    close, adjusted = 529.51, 486.722  # close * (adjusted / close) is one ulp below adjusted
+
+    def rows(route, params):
+        return pd.DataFrame(
+            [["C", "2024-01-30", close, close, close, close, 10, adjusted]],
+            columns="ticker,date,open,high,low,close,volume,closeadj".split(","),
+        )
+
+    bar = data.SharadarProvider(transport=rows).security_daily(
+        "C", "2024-01-01", "2024-01-31", adjust="post"
+    )
+    assert bar.iloc[0][["open", "high", "low", "close"]].tolist() == [adjusted] * 4

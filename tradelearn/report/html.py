@@ -117,7 +117,8 @@ def write_html_report(
         plots["Long/Short Holdings"] = charts.long_short_holdings(positions)
         plots["Gross Leverage"] = charts.gross_leverage(positions, equity=equity_values)
         plots["Position Concentration"] = charts.position_concentration(positions)
-        plots["Daily Turnover"] = charts.turnover(fills, positions, equity=equity_values)
+        title = "Daily Traded Notional / Equity"
+        plots[title] = charts.turnover(fills, positions, equity=equity_values)
         plots["Daily Fill Volume"] = charts.daily_volume(fills)
     if not factor_ic.empty:
         plots["Factor IC"] = charts.factor_ic(factor_ic)

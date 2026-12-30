@@ -25,15 +25,15 @@ from tradelearn.report.analytics import (
     active_returns,
     active_weights,
     annual_returns,
+    drawdown_table,
     exposure_correlation,
     exposure_weights,
-    monthly_returns_matrix,
+    monthly_returns_table,
     performance_attribution,
     rolling_beta,
     rolling_returns,
     rolling_sharpe,
     rolling_volatility,
-    top_drawdowns,
     tracking_error,
     trade_distribution,
 )
@@ -282,7 +282,7 @@ class Reporter:
 
     def monthly_heatmap(self) -> pd.DataFrame:
         """Return monthly returns matrix with yearly and monthly totals."""
-        return monthly_returns_matrix(self._get("returns"))
+        return monthly_returns_table(self._get("returns"))
 
     def annual_returns(self) -> pd.Series:
         """Return annual compounded returns."""
@@ -328,7 +328,7 @@ class Reporter:
 
     def top_drawdowns(self, limit: int = 10) -> pd.DataFrame:
         """Return the largest drawdown episodes."""
-        return top_drawdowns(self._get("returns"), limit=limit)
+        return drawdown_table(self._get("returns"), limit=limit)
 
     def trade_distribution(self, bins: int = 20) -> pd.DataFrame:
         """Return trade PnL histogram bins."""
@@ -829,7 +829,7 @@ class Reporter:
     @staticmethod
     def _max_drawdown_duration(returns: pd.Series) -> int:
         """Return the recovery-period duration of the deepest drawdown episode."""
-        drawdowns = top_drawdowns(returns, limit=1)
+        drawdowns = drawdown_table(returns, limit=1)
         if drawdowns.empty:
             return 0
         return int(drawdowns.iloc[0]["duration"])
