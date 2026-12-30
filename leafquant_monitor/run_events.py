@@ -95,7 +95,7 @@ def _stopped(logger, fields):
         try:
             writer('stopped', reason=str(fields.get('reason_code'))[:200])
         except Exception:
-            pass
+            logging.getLogger(__name__).warning('lifecycle stopped could not be written to the trading log', exc_info=False)
 
 
 def record_stop(logger, error, operation='run_failed', **facts):
