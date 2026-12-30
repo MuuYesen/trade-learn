@@ -124,7 +124,7 @@ jobs:
       # Qualify the actual selected metadata while the separately mandatory
       # universal lock check exposes unpublished optional distributions.
       - run: python .github/actions/prepare-ci-environment.py --python "${{ matrix.python-version }}"
-      - run: uv pip install -e ".[us-market-data]" --group dev --group ci --group oracle
+      - run: uv pip install -e . --group dev --group ci --group oracle
       - run: python scripts/check_ci_dependencies.py
       - run: uv run --no-sync ruff check tradelearn/core tradelearn/data tradelearn/factor tradelearn/indicators tradelearn/metrics tradelearn/report tradelearn/integrations tests/unit/core tests/unit/data tests/unit/factor tests/unit/indicators tests/unit/metrics tests/unit/report tests/unit/integrations tests/golden tests/consistency scripts
       - run: uv run --no-sync pytest -n auto --junitxml=pytest-results.xml

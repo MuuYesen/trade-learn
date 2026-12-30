@@ -5808,6 +5808,7 @@ research = [
     { name = "kunquant", marker = "python_full_version >= '3.12'" },
     { name = "mlflow" },
     { name = "numba" },
+    { name = "openpyxl" },
     { name = "opentdx", marker = "python_full_version >= '3.12'" },
     { name = "optuna" },
     { name = "pandas-market-calendars" },
@@ -5823,11 +5824,6 @@ research = [
 ]
 tl-store = [
     { name = "tl-store", marker = "(python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'AMD64' and sys_platform == 'win32')" },
-]
-us-market-data = [
-    { name = "openpyxl" },
-    { name = "pyarrow" },
-    { name = "requests" },
 ]
 
 [package.dev-dependencies]
@@ -5899,17 +5895,15 @@ requires-dist = [
     { name = "nautilus-trader", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and extra == 'nautilus'", specifier = "==2.0.0rc7" },
     { name = "numba", marker = "extra == 'research'", specifier = ">=0.65.1" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "openpyxl", marker = "extra == 'us-market-data'", specifier = ">=3.1" },
+    { name = "openpyxl", marker = "extra == 'research'", specifier = ">=3.1" },
     { name = "opentdx", marker = "python_full_version >= '3.12' and extra == 'research'" },
     { name = "optuna", marker = "extra == 'research'" },
     { name = "pandas", specifier = ">=2.1" },
     { name = "pandas-market-calendars", marker = "extra == 'research'", specifier = "==5.6.0" },
     { name = "pyarrow", marker = "extra == 'research'" },
-    { name = "pyarrow", marker = "extra == 'us-market-data'" },
     { name = "pynesys-pynecore", marker = "python_full_version >= '3.11' and extra == 'research'", specifier = "==6.13.3" },
     { name = "pyyaml" },
     { name = "requests", marker = "extra == 'research'", specifier = ">=2.31" },
-    { name = "requests", marker = "extra == 'us-market-data'", specifier = ">=2.31" },
     { name = "riskfolio-lib", marker = "extra == 'research'" },
     { name = "scikit-learn", marker = "extra == 'research'" },
     { name = "scipy", marker = "extra == 'research'" },
@@ -5921,7 +5915,7 @@ requires-dist = [
     { name = "websocket-client", marker = "extra == 'research'", specifier = ">=1.8" },
     { name = "xlsxwriter", marker = "extra == 'research'" },
 ]
-provides-extras = ["research", "nautilus", "us-market-data", "tl-store"]
+provides-extras = ["research", "nautilus", "tl-store"]
 
 [package.metadata.requires-dev]
 ci = [

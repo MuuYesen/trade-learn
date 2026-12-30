@@ -51,6 +51,7 @@ research = [
     "causal-learn",
     "scipy",
     "pyarrow",
+    "openpyxl>=3.1",
     "bokeh",
     "xlsxwriter",
     "jinja2",
@@ -69,12 +70,6 @@ nautilus = [
     "exchange_calendars>=4.5",
     "boto3==1.41.2",
     "botocore==1.41.6",
-]
-
-us-market-data = [
-    "requests>=2.31",
-    "openpyxl>=3.1",
-    "pyarrow",
 ]
 
 tl-store = [
