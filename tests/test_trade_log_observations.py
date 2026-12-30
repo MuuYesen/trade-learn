@@ -219,3 +219,30 @@ def test_framework_binds_the_submit_touch_as_the_order_reference_when_the_strate
     assert reference("BUY") is None                                                       # no quote: nothing written
     host._monitor_cache, host._instrument_metadata = NS(quote=lambda i: quote), lambda order: dict(quote_currency="USD")
     assert reference("BUY") is None                                                       # incomplete instrument facts
+
+
+def test_reconciliation_fills_are_kept_only_when_they_are_our_own_unrecorded_executions():
+    from types import SimpleNamespace as NS
+    from leafquant_monitor.logger import TradeLogger
+    logger = NS(_fills={("ALLE.X", "C1", "T1"): {}}, _order_traces={"C2": "t"}, _order_references={})
+    keeps = lambda **kw: TradeLogger.keeps_reconciled_fill(
+        logger, NS(instrument_id="ALLE.X", client_order_id=kw.get("cid", "C1"), trade_id=kw.get("trade", "T1"),
+                   reconciliation=kw.get("reconciliation", True)))
+    assert keeps(reconciliation=False, trade="T9", cid="CX") is True      # a normal fill is never filtered
+    assert keeps() is False                                              # replay of a recorded execution: no duplicate trade
+    assert keeps(cid="CX", trade="T7") is False                          # fabricated for an order we never submitted
+    assert keeps(cid="C2", trade="T8") is True                           # our own order, fill missed while the node was down
+    assert keeps(cid="C1", trade="T3") is True                           # same known order, a new execution id: a genuine fill
+
+
+def test_a_skipped_reconciliation_fill_leaves_no_trade_record_and_no_fill_detail():
+    from types import SimpleNamespace as NS
+    from leafquant_monitor.strategy import TradeLogStrategy
+    written, details = [], []
+    logger = NS(keeps_reconciled_fill=lambda event: event.trade_id != "FAKE", record_event=lambda *a, **k: written.append(a))
+    host = NS(logger=logger, _event_monotonic_ns=lambda: 1, _wall_ns=lambda: 2, _monitor_callback_observation=None,
+              _observe=lambda operation, *a, **k: operation(*a, **k))
+    host.__dict__["_observe"] = lambda operation, *a, **k: operation(*a, **k)
+    TradeLogStrategy._capture_event(host, "on_order_filled", NS(trade_id="FAKE"))
+    TradeLogStrategy._capture_event(host, "on_order_filled", NS(trade_id="REAL"))
+    assert len(written) == 1 and host._unlogged_fills == {"FAKE"}

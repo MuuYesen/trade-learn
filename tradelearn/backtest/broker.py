@@ -1757,7 +1757,7 @@ class RustBroker(TwapSliceMixin, _RiskBroker, ExecutionBroker):
                     fields['mid_price'] = quote_mid(quote)
                 trace = logger.signal(fields, observed_ts_ns=now_ns)
                 order._tl_trace_id = trace
-        record_risk(logger, result, cid, trace_id=trace, now_ns=now_ns)
+        record_risk(logger, result, cid, instrument_id=instrument, trace_id=trace, now_ns=now_ns)
         if not result.passed:
             order.info['risk_reason'] = result.reason
             return False

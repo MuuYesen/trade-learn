@@ -8,6 +8,11 @@
 ## [Unreleased]
 
 #### Fixed
+- 重启后首次卖出的已实现盈亏不再是 unknown：节点启动时用缓存里每个已开仓位的累计 `realized_pnl` 作 fill_detail 基线（`FillDetailDeriver.seed`，实时仓位事件优先于种子）。
+- 认领对账持仓（`external_order_instrument_ids`）后，对账补造或重放的成交不再写成新成交：`TradeLogger.keeps_reconciled_fill`——已记录过的执行（品种+客户单号+trade_id）与本次运行从未见过的订单所补造的对账成交不写成交记录、也不写 fill_detail；停机期间漏掉的、属于本策略自己订单的真实成交照常记录。
+- `risk_check` 记录带 `instrument_id`（多标的下可区分是哪一单的检查）；`rebalance_batch` 记录带信封时间戳 `ts`。
+
+#### Fixed
 - `account_snapshot` 不再因部分成交的未平订单丢失：`OrderStatusReport.to_dict` 在订单带 `avg_px` 时返回 Decimal，JSON 序列化失败使该时刻整条快照被丢弃（IBKR 首单日成交期间 8 次）；订单/持仓报告现经 `public_value`（Decimal 写成文本，与同报告其它价格一致）。监控 tick 的失败日志补上操作名（`account_snapshot`、`query_account`、`cancel_monitor_timer`），不再是 `operation=None`。
 
 #### Removed

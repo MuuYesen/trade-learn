@@ -212,6 +212,18 @@ class TradeLogger:
             raise ValueError('execution requires instrument, client order and native trade identity')
         return values
 
+    def keeps_reconciled_fill(self, event):
+        """False for a fill that start-up reconciliation made up or replayed: one whose execution (instrument, client order,
+        trade) is already recorded, or one of an order this logger has never seen submitted (a position rebuilt from the
+        broker is booked as a fill of a synthetic order). A genuine fill of one of our own orders that arrived while the
+        node was down is kept. Fills that are not reconciliation fills are always kept."""
+        if not getattr(event, 'reconciliation', False):
+            return True
+        cid = str(event.client_order_id)
+        if (str(event.instrument_id), cid, str(event.trade_id)) in self._fills:
+            return False
+        return cid in self._order_traces or cid in self._order_references or any(key[1] == cid for key in self._fills)
+
     def _restore_fill_revisions(self):
         # Recovery happens before strategy startup, never on a trading callback.
         # Keep a bounded recent index; old raw segments remain authoritative.
@@ -464,7 +476,7 @@ class TradeLogger:
         client_order_ids sent in this phase."""
         payload = dict(batch_id=str(batch_id), phase=phase, reason=reason, targets_count=targets_count,
                        orders=None if orders is None else [str(o) for o in orders], outcome_id=outcome_id, status=status)
-        return self._emit('rebalance_batch', payload, observed_ts_ns=observed_ts_ns)
+        return self._emit('rebalance_batch', payload, observed_ts_ns=observed_ts_ns, source_ts_ns=observed_ts_ns)
 
     def take_tl_entry(self):
         """The TradeLearn decision entry of the order now being submitted (once), or None for SDK-origin orders."""

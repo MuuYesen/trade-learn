@@ -385,8 +385,9 @@ def quote_metrics(quote, now_ns):
     return age, spread
 
 
-def record_risk(logger, result, client_order_id, *, trace_id=None, now_ns=None):
-    """Emit lifecycle risk_state transition (if any) and one risk_check record."""
+def record_risk(logger, result, client_order_id, *, instrument_id=None, trace_id=None, now_ns=None):
+    """Emit lifecycle risk_state transition (if any) and one risk_check record (with its instrument: a multi-instrument
+    run cannot tell which order's check it is otherwise)."""
     if logger is None:
         return
     if result.transition is not None:
@@ -395,6 +396,7 @@ def record_risk(logger, result, client_order_id, *, trace_id=None, now_ns=None):
     logger.risk_check(
         trace_id=trace_id, passed=result.passed, reason=result.reason, observed_ts_ns=now_ns,
         fields={'client_order_id': str(client_order_id), 'rule': result.blocked,
+                **({'instrument_id': str(instrument_id)} if instrument_id is not None else {}),
                 'checks': [
                     {'rule': rule, 'actual': actual, 'limit': limit}
                     for rule, actual, limit in result.checks
