@@ -104,7 +104,7 @@ class ReferenceDataProvider(Protocol):
         ...
 
     def daily_basic(self, symbol, start, end) -> pd.DataFrame:
-        """Daily security valuation and liquidity observations."""
+        """Daily security valuation and liquidity observations (markets with such a feed only)."""
         ...
 
 

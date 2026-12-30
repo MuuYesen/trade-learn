@@ -185,7 +185,7 @@ class SharadarProvider:
         return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
     def prefetch(self, symbols, start, end):
-        """Load daily prices, valuations and sectors of many tickers in a few batched requests.
+        """Load daily prices and sectors of many tickers in a few batched requests.
 
         Later per-ticker reads inside [start, end] are served from memory; a batch that reaches the
         row limit raises instead of silently truncating.
@@ -196,9 +196,8 @@ class SharadarProvider:
             "date.gte": start.strftime("%Y-%m-%d"),
             "date.lte": end.strftime("%Y-%m-%d"),
         }
-        for route in ("stocks", "daily"):
-            frame = self._query_batches(route, tickers, params, self.ROW_LIMIT)
-            self._loaded[route] = (start, end, frozenset(tickers), frame)
+        frame = self._query_batches("stocks", tickers, params, self.ROW_LIMIT)
+        self._loaded["stocks"] = (start, end, frozenset(tickers), frame)
         self._sectors = self._query_batches("tickers", tickers, {}, self.ROW_LIMIT)
 
     def _rows(self, route, ticker, start, end):
@@ -329,70 +328,6 @@ class SharadarProvider:
                 break
             members.discard(name) if change > 0 else members.add(name)  # undo the later event
         return members
-
-    def _snapshot_dates(self, start, end):
-        """Last session with published daily values in each month, with that day's rows."""
-        out = []
-        for month in pd.period_range(start, end, freq="M"):
-            day = min(end, month.end_time.normalize())
-            for _ in range(7):
-                if day < max(start, month.start_time.normalize()):
-                    break
-                if day.weekday() < 5:
-                    frame = self._transport("daily", {"date": day.strftime("%Y-%m-%d")})
-                    if len(frame) >= self.ROW_LIMIT:
-                        raise ValueError("Sharadar daily result may be truncated")
-                    if not frame.empty:
-                        out.append((day, frame))
-                        break
-                day -= pd.Timedelta(days=1)
-        return out
-
-    def index_weights(self, index, start, end):
-        """Month-end S&P 500 member snapshots weighted by ``marketcap`` (not float-adjusted)."""
-        start, end = self._date(start), self._date(end)
-        rows = []
-        for day, frame in self._snapshot_dates(start, end):
-            members = self.members_on(day)
-            frame = frame[frame["ticker"].map(self._ticker).isin(members)].copy()
-            frame["symbol"] = frame["ticker"].map(self._ticker)
-            cap = pd.to_numeric(frame["marketcap"], errors="coerce")
-            ok = cap.notna() & (cap > 0)
-            if not ok.any() or frame["symbol"][ok].duplicated().any():
-                raise ValueError("Sharadar marketcap missing or duplicated for index members")
-            weight = cap[ok] / cap[ok].sum()
-            rows.append(
-                pd.DataFrame({"date": day, "symbol": frame["symbol"][ok], "weight": weight})
-            )
-        if not rows:
-            return pd.DataFrame(columns=["date", "symbol", "weight"])
-        return pd.concat(rows).sort_values(["date", "symbol"], ignore_index=True)
-
-    def daily_basic(self, symbol, start, end):
-        """``pb``, ``total_mv`` (USD), ``turnover_rate`` (% of shares = marketcap / close)."""
-        start, end = self._date(start), self._date(end)
-        ticker = self._ticker(symbol)
-        frame = self._rows("daily", ticker, start, end)
-        if frame.empty:
-            raise ValueError(f"Sharadar returned no daily values for {ticker}")
-        dates = pd.DatetimeIndex(pd.to_datetime(frame["date"], format="%Y-%m-%d"), name="date")
-        if (
-            dates.has_duplicates
-            or ((dates < start) | (dates > end)).any()
-            or not frame["ticker"].eq(ticker).all()
-        ):
-            raise ValueError("Sharadar returned duplicate, out-of-range or foreign daily rows")
-        values = frame[["pb", "marketcap"]].apply(pd.to_numeric, errors="coerce")
-        values.index = dates
-        prices, _ = self._prices("stocks", ticker, start, end)
-        shares = values["marketcap"] * 1e6 / prices["close"].reindex(dates)
-        return pd.DataFrame(
-            {
-                "pb": values["pb"],
-                "total_mv": values["marketcap"] * 1e6,
-                "turnover_rate": prices["volume"].reindex(dates) / shares * 100,
-            }
-        ).sort_index()
 
 
 def read_export_zip(
