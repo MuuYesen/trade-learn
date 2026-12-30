@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
 
@@ -190,3 +191,15 @@ def _coerce_ttl(value: timedelta | int | float | None) -> timedelta | None:
     if isinstance(value, int | float):
         return timedelta(seconds=float(value))
     raise TypeError(f"Unsupported cache ttl: {type(value).__name__}")
+
+
+def _write_parquet_atomically(frame: pd.DataFrame, path: Path) -> None:
+    """Publish a complete single-file cache entry with private file permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as file:
+        temp = Path(file.name)
+    try:
+        frame.to_parquet(temp)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)

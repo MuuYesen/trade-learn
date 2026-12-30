@@ -125,6 +125,20 @@ def reference_data_provider(
     return TushareProvider(token=token, transport=transport, cache=cache)
 
 
+def market_data_provider(source: str, **options):
+    """Select the SPY holdings or US daily-bar provider by source."""
+    source = source.strip().lower()
+    if source == "ssga":
+        from tradelearn.data.ssga import SSGASPYProvider
+
+        return SSGASPYProvider(**options)
+    if source == "ibkr":
+        from tradelearn.data.ibkr import IBKRDailyProvider
+
+        return IBKRDailyProvider(**options)
+    raise ValueError(f"Unsupported market data source: {source}")
+
+
 class TdxProvider:
     """TDX-backed A-share OHLCV provider."""
 
