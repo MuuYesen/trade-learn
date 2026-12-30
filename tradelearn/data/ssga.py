@@ -50,8 +50,8 @@ class SSGASPYProvider:
     def refresh(self):
         """Archive a date-matched set of SPY and all eleven sector funds.
 
-        The twelve workbooks are also kept byte for byte under ``raw/<holdings date>/<fund>.xlsx`` (State Street
-        publishes no history and the parsing may need to change), written only after the whole set validated.
+        The twelve workbooks are also kept byte for byte under ``raw/<holdings date>/<fund>.xlsx``
+        (no history is published and the parsing may change); written after the whole set validated.
         """
         payloads = {fund: self._transport(fund) for fund in ("SPY", *_SECTOR_FUNDS)}
         day, weights = self._holdings("SPY", payloads["SPY"])
