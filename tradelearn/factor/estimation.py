@@ -145,7 +145,7 @@ def estimate_market_model(
 
 
 HORIZONS = {
-    # window: sessions of returns; vol_half_life: half-life of beta/volatility weights (None = equal)
+    # window: return sessions; vol_half_life: beta/volatility weight half-life (None = equal)
     "short": {"window": 60, "vol_half_life": None},
     "long": {"window": 252, "vol_half_life": 63},
 }
@@ -219,7 +219,7 @@ def approximate_market_cap(close, weights, anchor_date):
 
     ``weights`` are the benchmark weights on ``anchor_date`` (for example the SSGA SPY
     holdings, proportional to free-float capitalization). The share count implied by the anchor
-    weight and anchor close is held fixed, so the proxy on date t is close_t * weights / close_anchor,
+    weight and anchor close is held fixed: the proxy on date t is close_t * weights / close_anchor,
     in weight units. It ignores share-count changes between t and the anchor; pass split-adjusted
     closes. Securities without an anchor weight or close are missing.
     """
@@ -311,8 +311,11 @@ def estimate_style_exposures(
     )
     if horizon == "short":
         recent = returns.iloc[-REVERSAL_WINDOW:]
-        raw["reversal"] = -(recent.mul(_decay_weights(REVERSAL_WINDOW, REVERSAL_HALF_LIFE), axis=0)
-                            .sum(min_count=REVERSAL_WINDOW)).where(complete)
+        raw["reversal"] = -(
+            recent.mul(_decay_weights(REVERSAL_WINDOW, REVERSAL_HALF_LIFE), axis=0).sum(
+                min_count=REVERSAL_WINDOW
+            )
+        ).where(complete)
     value = None
     if pb is not None:
         pb = pb.reindex(close.columns).astype(float)
@@ -325,7 +328,11 @@ def estimate_style_exposures(
     z["liquidity"] = _orthogonalize(z["liquidity"], z[["size"]], cap)
     if "reversal" in z:
         z["reversal"] = _orthogonalize(z["reversal"], z[["momentum"]], cap)
-    styles = [c for c in ("size", "value", "momentum", "reversal", "volatility", "beta", "liquidity") if c in z]
+    styles = [
+        c
+        for c in ("size", "value", "momentum", "reversal", "volatility", "beta", "liquidity")
+        if c in z
+    ]
     group = industry.reindex(close.columns)
     names = sorted(group.dropna().unique())
     dummies = pd.DataFrame(
@@ -360,7 +367,9 @@ def estimate_style_factor_returns(
     known = np.isfinite(y) & np.isfinite(x).all(axis=1) & np.isfinite(c) & (c > 0)
     columns = list(exposures.columns)
     industries = [
-        j for j, name in enumerate(columns) if name.startswith("industry:") and x[known, j].sum() > 0
+        j
+        for j, name in enumerate(columns)
+        if name.startswith("industry:") and x[known, j].sum() > 0
     ]
     others = [j for j, name in enumerate(columns) if not name.startswith("industry:")]
     design = x[known][:, others]
@@ -368,7 +377,9 @@ def estimate_style_factor_returns(
     drop = max(totals, key=totals.get) if industries else None
     kept = [j for j in industries if j != drop]
     if drop is not None:
-        extra = x[known][:, kept] - np.outer(x[known, drop], [totals[j] / totals[drop] for j in kept])
+        extra = x[known][:, kept] - np.outer(
+            x[known, drop], [totals[j] / totals[drop] for j in kept]
+        )
         design = np.column_stack([design, extra])
     if len(design) <= design.shape[1]:
         raise ValueError("insufficient securities for style factor regression")

@@ -27,10 +27,13 @@ def _panel(periods, n=40, seed=42):
     return dates, benchmark, closes, cap, amount, industry
 
 
-@pytest.mark.parametrize("horizon,periods,styles", [
-    ("short", 80, ["size", "momentum", "reversal", "volatility", "beta", "liquidity"]),
-    ("long", 270, ["size", "momentum", "volatility", "beta", "liquidity"]),
-])
+@pytest.mark.parametrize(
+    "horizon,periods,styles",
+    [
+        ("short", 80, ["size", "momentum", "reversal", "volatility", "beta", "liquidity"]),
+        ("long", 270, ["size", "momentum", "volatility", "beta", "liquidity"]),
+    ],
+)
 def test_style_model_recovers_factor_returns_and_residuals(horizon, periods, styles):
     dates, benchmark, closes, cap, amount, industry = _panel(periods)
     cutoff = dates[-2]
@@ -51,8 +54,13 @@ def test_style_model_recovers_factor_returns_and_residuals(horizon, periods, sty
     premium = pd.Series(0.0, index=exposures.columns)
     premium["market"] = 0.004
     premium[industries] = [0.003, -0.001, 0.002, 0.0]
-    premium[industries[-1]] = -(cap.groupby(industry).sum()[["g0", "g1", "g2"]].to_numpy()
-        @ premium[industries[:3]].to_numpy()) / cap.groupby(industry).sum()["g3"]
+    premium[industries[-1]] = (
+        -(
+            cap.groupby(industry).sum()[["g0", "g1", "g2"]].to_numpy()
+            @ premium[industries[:3]].to_numpy()
+        )
+        / cap.groupby(industry).sum()["g3"]
+    )
     premium[styles] = np.linspace(0.01, 0.02, len(styles))
     realized = exposures @ premium
     closes.loc[dates[-1]] = closes.loc[cutoff] * (1 + realized)
@@ -60,8 +68,14 @@ def test_style_model_recovers_factor_returns_and_residuals(horizon, periods, sty
     np.testing.assert_allclose(fitted, premium, atol=1e-9)
     np.testing.assert_allclose(residual, 0, atol=1e-9)
     loadings, returns, residuals = estimate_style_model(
-        closes, benchmark, cap, amount, industry,
-        as_of=cutoff, return_date=dates[-1], horizon=horizon,
+        closes,
+        benchmark,
+        cap,
+        amount,
+        industry,
+        as_of=cutoff,
+        return_date=dates[-1],
+        horizon=horizon,
     )
     assert loadings.index.names == ["date", "symbol"]
     assert residuals.index.names == ["date", "symbol"]
@@ -95,7 +109,9 @@ def test_value_only_with_book_to_price_and_reversal_only_short():
     assert np.isnan(with_value.loc["s0", "value"])
     assert with_value.drop(columns="value").equals(base)
     with pytest.raises(ValueError, match="horizon"):
-        estimate_style_exposures(closes, benchmark, cap, amount, industry, as_of=cutoff, horizon="x")
+        estimate_style_exposures(
+            closes, benchmark, cap, amount, industry, as_of=cutoff, horizon="x"
+        )
 
 
 def test_approximate_market_cap_holds_implied_shares_fixed():
