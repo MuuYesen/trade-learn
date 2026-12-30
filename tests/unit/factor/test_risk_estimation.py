@@ -11,6 +11,7 @@ from tradelearn.factor import (
     estimate_risk_model,
     estimate_specific_risk,
     forecast_table,
+    largest_deviations,
     predicted_vs_realized,
     random_portfolios,
     rolling_model_builder,
@@ -156,3 +157,19 @@ def test_random_portfolios_follow_eligibility_and_benchmark():
         assert ((frame > 0).sum(axis=1) == 2).all()
     active = random_portfolios(eligible, count=1, names=2, seed=0, benchmark=bench)["random_00"]
     assert active.sum(axis=1).abs().max() < 1e-12
+
+
+def test_robust_and_split_bias_statistics():
+    f, eps, x, returns, cap, *_ = _world(days=700)
+    panel = pd.concat({d: x for d in f.index}, names=["date", "symbol"])
+    caps = pd.DataFrame([cap] * len(f), index=f.index)
+    build = rolling_model_builder(f, eps, panel, caps, horizon="long")
+    eligible = pd.DataFrame(True, index=f.index, columns=x.index)
+    portfolios = random_portfolios(eligible, count=3, names=20, seed=2)
+    table = forecast_table(build, returns, portfolios, f.index[300::3], factor_returns=f)
+    assert {"z_factor", "z_specific"} <= set(table.columns)
+    for column in ("z", "z_factor", "z_specific"):
+        assert 0.7 < bias_summary(table, 100, column=column)["50%"] < 1.3
+    assert 0.7 < bias_summary(table, 100, robust=True)["50%"] < 1.3
+    top = largest_deviations(table, 2)
+    assert len(top) == 2 and top["z"].abs().iloc[0] >= top["z"].abs().iloc[1]
