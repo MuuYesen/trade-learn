@@ -197,3 +197,25 @@ def test_a_recovered_reference_with_changed_content_under_the_same_id_is_rejecte
     (tmp_path / 'segments/sealed.log').write_text('\n'.join(map(json.dumps, lines)) + '\n')
     with pytest.raises(ValueError, match='reference'):
         TradeLogger(config, recorder=Recorder())
+
+
+def test_framework_binds_the_submit_touch_as_the_order_reference_when_the_strategy_did_not():
+    from types import SimpleNamespace as NS
+    from leafquant_monitor.strategy import TradeLogStrategy
+
+    quote = NS(bid_price="183.70", ask_price="183.76", ts_event=1_000)
+    meta = dict(quote_currency="USD", quantity_unit="shares")
+    host = NS(_monitor_cache=NS(quote=lambda instrument: quote), _instrument_metadata=lambda order: meta)
+
+    def reference(side, **kw):
+        return TradeLogStrategy._submit_touch_reference(host, NS(instrument_id="ALLE.SMART", side=side, **kw))
+    buy, sell = reference("BUY"), reference("SELL")
+    assert (buy["price"], buy["side"], buy["source_ts_ns"]) == ("183.76", "BUY", 1_000)   # buy hits the ask
+    assert (sell["price"], sell["side"]) == ("183.70", "SELL")                            # sell hits the bid
+    assert buy["source_reference"] == "strategy_consumed_quote_at_submit" and buy["price_currency"] == "USD"
+    from leafquant_monitor.logger import TradeLogger
+    assert TradeLogger._validate_reference(buy) == buy                                    # a complete, valid reference
+    host._monitor_cache = NS(quote=lambda instrument: None)
+    assert reference("BUY") is None                                                       # no quote: nothing written
+    host._monitor_cache, host._instrument_metadata = NS(quote=lambda i: quote), lambda order: dict(quote_currency="USD")
+    assert reference("BUY") is None                                                       # incomplete instrument facts
