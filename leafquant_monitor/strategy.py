@@ -34,6 +34,21 @@ _RESERVED = _CALLBACKS | {'on_order_cancelled', 'on_quote_tick', 'on_order_book_
 from tradelearn.core.observation_clock import CLOCK_DOMAIN, monotonic_ns
 
 
+def _close_scalars_of(event):
+    """(closing account scalars with the real account currency, state clock) of an ``AccountState`` event, or None. The currency is
+    the base currency or else the balance currency; the string 'None' (Nautilus' rendering of a missing one) is never a currency."""
+    from .log import reports
+    state = reports.account_state_dict(event)
+    scalars = reports.account_scalars(state)
+    if scalars is None:
+        return None
+    scalars['ccy'] = state.get('base_currency') or next(
+        (b['currency'] for b in state['balances'] if b.get('currency') and b['currency'] != 'None'), None)
+    if not scalars.get('ccy') or scalars['ccy'] == 'None':
+        return None  # no real account currency: the close is not written (never the string 'None')
+    return scalars, state['ts_event']
+
+
 class TradeLogStrategy(Strategy):
     monitor_clock_domain = CLOCK_DOMAIN
     # Optional close observation of a resident node: the exchange calendar of the traded session (e.g. 'XNYS') and,
@@ -250,22 +265,11 @@ class TradeLogStrategy(Strategy):
 
     def _close_account_scalars(self):
         """Closing account scalars of the official cache and the clock of the state they come from, or None."""
-        from .log import reports
         from nautilus_trader.model import AccountId
         settings = self.logger.settings
         account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
         event = getattr(account, 'last_event', None)
-        if event is None:
-            return None
-        state = reports.account_state_dict(event)
-        scalars = reports.account_scalars(state)
-        if scalars is None:
-            return None
-        scalars['ccy'] = state.get('base_currency') or next(
-            (b['currency'] for b in state['balances'] if b.get('currency')), None)
-        if not scalars.get('ccy'):
-            return None
-        return scalars, state['ts_event']
+        return None if event is None else _close_scalars_of(event)
 
     def _benchmark_close(self, day):
         return self._monitor_benchmark_closes.get(day)

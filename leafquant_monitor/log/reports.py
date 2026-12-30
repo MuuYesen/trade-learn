@@ -42,6 +42,10 @@ def account_state_dict(account_state):
     from nautilus_trader.model import AccountState
     state = without_nulls(AccountState.to_dict(account_state))
     state.pop('info', None)
+    # A multi-currency account has no base currency: Nautilus renders the absent currency as the string 'None'. It is a null, not a
+    # currency code; it must never reach the log (the session close takes its currency from here).
+    if state.get('base_currency') == 'None':
+        del state['base_currency']
     return state
 
 
