@@ -16,7 +16,8 @@ def test_three_public_profiles_and_explicit_development_groups():
     extras=data['project']['optional-dependencies']
     assert set(extras)=={'research','nautilus','tl-store'}
     assert {'dev','docs','ci','oracle'} <= set(data['dependency-groups'])
-    assert {'cvxpy>=1.6','clarabel>=0.10','optuna','numba>=0.65.1','duckdb'} <= set(extras['research'])
+    research = set(extras['research'])
+    assert {'cvxpy>=1.6','clarabel>=0.10','optuna','numba>=0.65.1','duckdb'} <= research
     assert 'mlflow' in extras['research']
     assert 'jupyterlab>=4.5' in extras['research']
     retired={'jupyterlab-git','pygwalker','mcp','jupyter-ai','jupyter-ai-lite==0.21.0'}
@@ -34,8 +35,8 @@ def test_base_ci_keeps_selected_profiles_and_mandatory_lock_gate():
     assert 'gplearn' in {Requirement(value).name for value in ci}
     assert not any(name.startswith(('nautilus', 'jupyter')) for name in ci)
     base = data['project']['dependencies']
-    assert not any(name.startswith(('Riskfolio', 'cvxpy', 'clarabel', 'optuna', 'gplearn', 'jupyter',
-                                    'nautilus', 'mlflow', 'boto3')) for name in base)
+    assert not any(name.startswith(('Riskfolio', 'cvxpy', 'clarabel', 'optuna', 'gplearn',
+                                    'jupyter', 'nautilus', 'mlflow', 'boto3')) for name in base)
     workflow=(ROOT/'.github/workflows/ci.yml').read_text()
     assert '--extra' not in workflow
     assert 'uv pip install -e . --group dev --group ci --group oracle' in workflow
