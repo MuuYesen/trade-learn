@@ -33,28 +33,6 @@ def transport(route, params):
             ],
             columns=["date", "action", "ticker"],
         )
-    if route == "daily" and "date" in params:
-        rows = {
-            "2024-01-31": [
-                ["AAPL", "2024-01-31", "300", "9"],
-                ["MSFT", "2024-01-31", "100", "5"],
-                ["OLD", "2024-01-31", "50", "1"],
-                ["ZZZ", "2024-01-31", "5", "1"],
-            ],
-            "2024-01-30": [
-                ["AAPL", "2024-01-30", "290", "9"],
-                ["MSFT", "2024-01-30", "90", "5"],
-                ["OLD", "2024-01-30", "50", "1"],
-            ],
-        }
-        return pd.DataFrame(
-            rows.get(params["date"], []), columns=["ticker", "date", "marketcap", "pb"]
-        )
-    if route == "daily":
-        return pd.DataFrame(
-            [["AAPL", "2024-01-30", "290", "9"], ["AAPL", "2024-01-31", "300", "10"]],
-            columns=["ticker", "date", "marketcap", "pb"],
-        )
     if route == "tickers":
         return pd.DataFrame(
             [["stocks", "AAPL", "Technology"]], columns=["table", "ticker", "sector"]
@@ -97,25 +75,9 @@ def test_industry_is_sharadar_sector():
     }
 
 
-def test_index_weights_are_marketcap_weighted_members_at_month_end():
-    weights = provider().index_weights("SP500", "2024-01-01", "2024-01-31")
-    assert set(weights.columns) == {"date", "symbol", "weight"}
-    assert set(weights.date) == {pd.Timestamp("2024-01-31")}
-    got = dict(zip(weights.symbol, weights.weight))
-    assert got == pytest.approx({"AAPL": 0.75, "MSFT": 0.25})
-
-
 def test_membership_before_added_event_excludes_member():
     members = provider().members_on("2024-01-29")
     assert members == {"AAPL"}
-
-
-def test_daily_basic_units_and_turnover():
-    basic = provider().daily_basic("AAPL", "2024-01-01", "2024-01-31")
-    assert basic.loc["2024-01-31", "pb"] == 10
-    assert basic.loc["2024-01-31", "total_mv"] == 300e6
-    # volume 200 shares / (marketcap 300e6 / close 10 = 30e6 shares) in percent
-    assert basic.loc["2024-01-31", "turnover_rate"] == pytest.approx(200 / 30e6 * 100)
 
 
 def test_truncated_or_duplicate_rows_rejected():
@@ -139,10 +101,6 @@ def test_prefetch_serves_many_tickers_in_batched_requests():
                 [[t, d, "10", "11", "9", "10", "100", "5"] for t in params["ticker"].split(",")
                  for d in ("2024-01-30", "2024-01-31")],
                 columns="ticker,date,open,high,low,close,volume,closeadj".split(","))
-        if route == "daily" and "," in params.get("ticker", ""):
-            return pd.DataFrame(
-                [[t, d, "300", "9"] for t in params["ticker"].split(",") for d in ("2024-01-30", "2024-01-31")],
-                columns=["ticker", "date", "marketcap", "pb"])
         if route == "tickers":
             return pd.DataFrame([["stocks", t, "Technology"] for t in params["ticker"].split(",")],
                                 columns=["table", "ticker", "sector"])
@@ -152,11 +110,10 @@ def test_prefetch_serves_many_tickers_in_batched_requests():
     names = [f"T{i}" for i in range(130)]
     p.prefetch(names, "2024-01-01", "2024-01-31")
     before = len(calls)
-    assert before == 15  # 5 batches of at most 30 tickers x (stocks, daily, tickers)
+    assert before == 10  # 5 batches of at most 30 tickers x (stocks, tickers)
     assert max(count for _, count in calls) <= 30
     for name in names:
         p.security_daily(name, "2024-01-01", "2024-01-31", adjust="post")
-        p.daily_basic(name, "2024-01-01", "2024-01-31")
         assert p.security_industry(name, "2024-01-31")["l1_name"] == "Technology"
     assert len(calls) == before  # nothing re-requested
 
@@ -167,13 +124,9 @@ def test_prefetch_serves_a_narrower_window_than_it_loaded():
             return pd.DataFrame(
                 [["AAPL", d, "10", "11", "9", "10", "100", "5"] for d in ("2024-01-02", "2024-01-30", "2024-01-31")],
                 columns="ticker,date,open,high,low,close,volume,closeadj".split(","))
-        if route == "daily":
-            return pd.DataFrame([["AAPL", d, "300", "9"] for d in ("2024-01-02", "2024-01-30", "2024-01-31")],
-                                columns=["ticker", "date", "marketcap", "pb"])
         return pd.DataFrame([["stocks", "AAPL", "Technology"]], columns=["table", "ticker", "sector"])
 
     p = data.reference_data_provider("US", transport=wide)
     p.prefetch(["AAPL"], "2024-01-01", "2024-01-31")
     bars = p.security_daily("AAPL", "2024-01-30", "2024-01-31")
     assert len(bars) == 2
-    assert len(p.daily_basic("AAPL", "2024-01-30", "2024-01-31")) == 2
