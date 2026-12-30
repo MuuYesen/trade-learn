@@ -621,3 +621,20 @@ def test_a_normal_process_stop_is_not_attention_but_a_failed_one_is():
     assert not _is_abnormal_lifecycle({"phase": "stopped", "reason": "process_stopping"})
     assert _is_abnormal_lifecycle({"phase": "stopped", "reason": "EXC_ValueError"})
     assert _is_abnormal_lifecycle({"phase": "fatal_stop", "reason": "order rejected"})
+
+
+def test_reasons_read_in_chinese_and_a_missing_currency_is_not_printed():
+    from leafquant_monitor.log.render import _ccy, reason_text
+
+    assert reason_text("done_confirmed") == "已确认完成"
+    assert reason_text("EXC_ValueError") == "程序异常（ValueError）"
+    assert reason_text("realtime_quote_unavailable:api_market_data_not_subscribed") == "无实时行情（未订阅 API 行情）"
+    assert _ccy("None") == _ccy(None) == "" and _ccy("USD") == "USD"
+
+
+def test_only_a_32_hex_batch_id_is_shortened():
+    from leafquant_monitor.log.render import _batch_label
+
+    assert _batch_label("b87a7a2a999843a6b8b8d2b7d00d7980") == "b87a7a2a"
+    assert _batch_label("2026-12-30-open") == "2026-12-30-open"
+    assert _batch_label("rb-7") == "rb-7"

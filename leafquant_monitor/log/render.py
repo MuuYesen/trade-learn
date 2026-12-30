@@ -199,6 +199,10 @@ ENUMS = {
     "rebalance": "调仓",
     "not_applicable": "—（开仓）",
     "unknown": "未知",
+    "market_data": "行情",
+    "delayed": "延迟",
+    "error": "错误",
+    "exception": "异常",
     "started": "启动",
     "resumed": "恢复",
     "stopped": "停止",
@@ -243,6 +247,22 @@ ENUMS = {
 # Reason classes (format.json reason_class) and broker reason codes read in Chinese from one place.
 REASON_CLASS_ZH = {"limit_up": "涨停", "limit_down": "跌停", "suspended": "停牌", "price_band": "价格带限制", "other": "其他"}
 REASON_CODE_ZH = {
+    # Runner, executor and market-data reasons.
+    "completed": "完成",
+    "done_confirmed": "已确认完成",
+    "execution_unconfirmed": "成交未确认",
+    "process_stopping": "进程停机",
+    "budget_expired": "超出时限",
+    "terminal_order_failure": "订单终态失败",
+    "maintenance_margin_stopout": "维持保证金强平",
+    "login failed": "登录失败",
+    "owned position at start": "启动时已有持仓",
+    "realtime_quote_unavailable": "无实时行情",
+    "api_market_data_not_subscribed": "未订阅 API 行情",
+    "session open": "开市",
+    "trade session closed": "休市",
+    "session_window_closed": "交易时段已结束",
+    "outside session table": "不在交易时段表内",
     # MetaTrader 5: https://www.mql5.com/en/docs/constants/errorswarnings/enum_trade_return_codes
     "mt5 10004": "重新报价",
     "mt5 10006": "请求被拒",
@@ -828,6 +848,17 @@ def _format_timing(timing: dict) -> str:
     return " / ".join(parts) + (" ms" if has_ms else "")
 
 
+def _batch_label(batch_id) -> str:
+    """A generated 32-hex batch id reads as its first 8 characters; any other id is shown as written."""
+    text = str(batch_id)
+    return text[:8] if re.fullmatch(r"[0-9a-f]{32}", text) else text
+
+
+def _ccy(value) -> str:
+    """A currency as recorded; "" when there is none (producers up to 0.5.x wrote the string ``None``)."""
+    return "" if value in (None, "None") else str(value)
+
+
 def reason_text(reason: str, *, venue: str = "") -> str:
     """Translate an exact reason and keep broker-supplied details and numeric codes."""
     if match := _NATIVE_MT5_REJECTION.fullmatch(reason):
@@ -846,7 +877,9 @@ def reason_text(reason: str, *, venue: str = "") -> str:
 
     label = REASON_CODE_ZH.get(head.lower())
     if label is not None:
-        return f"{label}（{detail}）" if detail else label
+        return f"{label}（{REASON_CODE_ZH.get(detail.lower(), detail)}）" if detail else label
+    if head.startswith("EXC_"):  # an uncaught exception ended the run; its class name is the evidence
+        return f"程序异常（{head[4:]}）"
     if detail and _SYMBOLIC_REASON.fullmatch(head):
         return f"{detail}（{head}）"
     # Lifecycle producers also use "submission failed (RuntimeError)".
@@ -1010,7 +1043,7 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         state = p.get("state", {})
         balances = state.get("balances") if isinstance(state, dict) else None
         bal_ccy = balances[0].get("currency") if isinstance(balances, list) and balances and isinstance(balances[0], dict) else None
-        acct_ccy = state.get("base_currency") if isinstance(state, dict) else None
+        acct_ccy = _ccy(state.get("base_currency")) if isinstance(state, dict) else None
         exposure = record.ext.get("gross_exposure")
         exp_ccy = exposure.get("ccy") if isinstance(exposure, dict) else None
         scalar_prec = _currency_precision(record, None, acct_ccy or bal_ccy or exp_ccy)
@@ -1028,7 +1061,7 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
     if kind == "session_close":
         fields = [str(p[k]) for k in ("calendar", "trade_date") if p.get(k)]
         if "account" in p:
-            ccy = p["account"].get("ccy", "")
+            ccy = _ccy(p["account"].get("ccy"))
             eq_prec = _currency_precision(record, None, ccy or None)
             eq_txt = _fmt_decimal(p["account"].get("equity"), eq_prec) or "NA"
             fields.append(f"权益 {eq_txt} {ccy}".rstrip())
@@ -1096,7 +1129,7 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
             fields.append(f"原因 {reason_text(str(p['reason']))}")
         return fields
     if kind == "rebalance_batch":
-        fields = [f"批次 {p['batch_id']}", _val(p["phase"])]
+        fields = [f"批次 {_batch_label(p['batch_id'])}", _val(p["phase"])]
         if p.get("status"):
             fields.append(f"状态 {_val(p['status'])}")
         if p.get("targets_count") is not None:
