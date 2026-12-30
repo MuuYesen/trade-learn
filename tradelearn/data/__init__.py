@@ -10,9 +10,11 @@ from tradelearn.data.providers import (
     TdxProvider,
     TradingViewProvider,
     UnsupportedReferenceMarketError,
+    market_data_provider,
     reference_data_provider,
 )
 from tradelearn.data.sharadar import SharadarProvider
+from tradelearn.data.ssga import SSGASPYProvider
 from tradelearn.data.tushare import TushareProvider
 
 __all__ = [
@@ -24,6 +26,8 @@ __all__ = [
     "DataProvider",
     "DuckDBBarsBackend",
     "ReferenceDataProvider",
+    "SSGASPYProvider",
+    "market_data_provider",
     "SharadarProvider",
     "UnsupportedReferenceMarketError",
     "reference_data_provider",

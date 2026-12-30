@@ -193,3 +193,11 @@ Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取�
 
 `SharadarProvider.fetch_all(years=5, benchmark="SPY")` 返回研究所需的原始 SEP、SFP、TICKERS、SP500 和 ACTIONS 表。批量导出按 SP500 历史成员裁剪，SFP 仅保留基准。
 `fetch_daily(day, window_start=..., years=5, benchmark="SPY")` 返回当日 SP500、成员 TICKERS、基准 SFP 及整窗 SEP。整窗重新读取会纳入供应商对 `closeadj` 的回溯修订。未发布日返回空的成员表。
+
+### SPY 与行业基金持仓
+
+安装 `trade-learn[research]`。通过 `market_data_provider` 获取，构造时可指定私有缓存目录。日线与复权价格由 `SharadarProvider` 提供，本节不涉及。
+
+- `market_data_provider("ssga", cache_root=...)` 的 `refresh()` 下载 SPY 和 11 只 Select Sector SPDR 的官网工作簿，归档前核对 12 个持仓日期一致。`snapshot(date)` 和 `members_on(date)` 读取当日归档，缺档时抛出 `FileNotFoundError`。`index_weights("SPY", start, end)` 返回区间内已归档的观测，权益权重按合计归一为 1。每只 SPY 成分的 GICS 一级行业取自同日所属的行业 ETF。行业 ETF 独有的持仓不纳入 SPY 权重，重复归类会报错。未匹配的成分查询 `security_industry` 时返回 `None`，可用 `snapshot(date)` 核验成分和权重覆盖。官网入口提供最新文件，历史日期依靠逐日归档。持仓日期与文件发布时间可能不同，做事前决策时以实际取数时间为准。工作簿及持仓缓存限个人自用。
+
+[State Street SPY](https://www.ssga.com/us/en/intermediary/etfs/state-street-spdr-sp-500-etf-trust-spy)
