@@ -15,7 +15,7 @@ from .decode import FORMAT
 _ENUMS = FORMAT["kinds"]["run_start"]["enum"]
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 FIELDS = ("display_name", "timezone", "market", "trading_calendar",
-          "decision_interval_ns", "long_only_targets", "expected_order_interval_seconds")
+          "decision_interval_ns", "expected_order_interval_seconds")
 # The registry facts ``cerebro.run(monitor={...})`` can declare (the class attributes ``monitor_<key>`` carry the same).
 RUN_KEYS = ("display_name", "timezone", "market", "trading_calendar", "decision_interval_ns",
             "expected_order_interval_seconds")
@@ -36,9 +36,6 @@ def check_registry_fields(payload):
     for key, allowed in _ENUMS.items():
         if key in payload and payload[key] not in allowed:
             raise ValueError(f"{key} must be one of {allowed}")
-    long_only = payload.get("long_only_targets")
-    if long_only is not None and type(long_only) is not bool:
-        raise ValueError("long_only_targets must be a boolean")
     interval = payload.get("decision_interval_ns")
     if interval is not None and (type(interval) is not int or not 0 < interval <= 2**63 - 1):
         raise ValueError("decision_interval_ns must be a positive integer (nanoseconds)")

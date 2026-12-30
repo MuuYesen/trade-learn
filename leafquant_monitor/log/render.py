@@ -178,6 +178,7 @@ _NORMAL_LIFECYCLE_REASONS = frozenset({
     "disposed",
     "released",
     "startup_flatten",
+    "process_stopping",  # the executor's own SIGTERM stop
 })
 
 # Single translation table for all protocol/adapter enums, purposes, statuses, and phases.

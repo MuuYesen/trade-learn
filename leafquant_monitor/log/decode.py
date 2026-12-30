@@ -75,10 +75,11 @@ def _validate_payload(kind, payload):
         if key not in payload:
             raise InvalidRecord(f"{kind}.{key}: required")
         _check_type(payload[key], typ, f"{kind}.{key}")
+    retired = FORMAT["retired_fields"].get(kind, {})  # older writers still send them: accepted, never read
     for key, value in payload.items():
         if key in optional:
             _check_type(value, optional[key], f"{kind}.{key}")
-        elif key not in required and spec["extra"] == "deny":
+        elif key not in required and key not in retired and spec["extra"] == "deny":
             raise InvalidRecord(f"{kind}.{key}: unknown key")
     nautilus = spec.get("nautilus")
     if nautilus is not None and "type" in required and payload.get("type") != nautilus:
