@@ -613,3 +613,11 @@ def test_lifecycle_and_local_risk_reasons_use_the_shared_translation():
     assert "总回撤 0.20 / 0.10" in render_record(_rec("risk_check", {
         "passed": False, "reason": "总回撤 0.20 / 0.10",
     })).text
+
+
+def test_a_normal_process_stop_is_not_attention_but_a_failed_one_is():
+    from leafquant_monitor.log.render import _is_abnormal_lifecycle
+
+    assert not _is_abnormal_lifecycle({"phase": "stopped", "reason": "process_stopping"})
+    assert _is_abnormal_lifecycle({"phase": "stopped", "reason": "EXC_ValueError"})
+    assert _is_abnormal_lifecycle({"phase": "fatal_stop", "reason": "order rejected"})
