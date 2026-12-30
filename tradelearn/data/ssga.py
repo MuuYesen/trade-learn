@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from tradelearn.data.cache import _write_parquet_atomically
+from tradelearn.data.cache import _write_bytes_atomically, _write_parquet_atomically
 
 _SECTOR_FUNDS = {
     "XLE": ("10", "Energy"),
@@ -48,14 +48,19 @@ class SSGASPYProvider:
         return response.content
 
     def refresh(self):
-        """Archive a date-matched set of SPY and all eleven sector funds."""
-        day, weights = self._holdings("SPY")
+        """Archive a date-matched set of SPY and all eleven sector funds.
+
+        The twelve workbooks are also kept byte for byte under ``raw/<holdings date>/<fund>.xlsx``
+        (no history is published and the parsing may change); written after the whole set validated.
+        """
+        payloads = {fund: self._transport(fund) for fund in ("SPY", *_SECTOR_FUNDS)}
+        day, weights = self._holdings("SPY", payloads["SPY"])
         if day.date() > pd.Timestamp.now(tz="America/New_York").date():
             raise ValueError("SPY holdings date is in the future")
 
         sectors = {}
         for fund, sector in _SECTOR_FUNDS.items():
-            sector_day, equity_weights = self._holdings(fund)
+            sector_day, equity_weights = self._holdings(fund, payloads[fund])
             if sector_day != day:
                 raise ValueError(
                     f"{fund} holdings date {sector_day.date()} differs from SPY {day.date()}"
@@ -73,14 +78,16 @@ class SSGASPYProvider:
             ),
             columns=_COLUMNS,
         )
+        for fund, payload in payloads.items():
+            _write_bytes_atomically(payload, self._raw_path(day, fund))
         _write_parquet_atomically(frame, self._path(day))
         return day
 
-    def _holdings(self, fund):
+    def _holdings(self, fund, content):
         """Read one XLSX into its effective date and equity weights."""
         from openpyxl import load_workbook
 
-        with io.BytesIO(self._transport(fund)) as payload:
+        with io.BytesIO(content) as payload:
             workbook = load_workbook(payload, read_only=True, data_only=True)
             try:
                 return self._parse(fund, workbook["holdings"].values)
@@ -117,6 +124,10 @@ class SSGASPYProvider:
         if not 95 <= sum(weights.values()) <= 105:
             raise ValueError(f"Invalid {fund} equity weight total")
         return day, weights
+
+    def _raw_path(self, day, fund):
+        """Original workbook of one fund by holdings date."""
+        return self._archive / "raw" / pd.Timestamp(day).date().isoformat() / f"{fund}.xlsx"
 
     def _path(self, day):
         """Locate a snapshot by holdings date."""
