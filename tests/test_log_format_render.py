@@ -613,3 +613,12 @@ def test_lifecycle_and_local_risk_reasons_use_the_shared_translation():
     assert "总回撤 0.20 / 0.10" in render_record(_rec("risk_check", {
         "passed": False, "reason": "总回撤 0.20 / 0.10",
     })).text
+
+
+def test_reasons_read_in_chinese_and_a_missing_currency_is_not_printed():
+    from leafquant_monitor.log.render import _ccy, reason_text
+
+    assert reason_text("done_confirmed") == "已确认完成"
+    assert reason_text("EXC_ValueError") == "程序异常（ValueError）"
+    assert reason_text("realtime_quote_unavailable:api_market_data_not_subscribed") == "无实时行情（未订阅 API 行情）"
+    assert _ccy("None") == _ccy(None) == "" and _ccy("USD") == "USD"
