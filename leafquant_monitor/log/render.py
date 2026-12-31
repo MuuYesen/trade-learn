@@ -1052,6 +1052,8 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         for label, key in (("权益", "equity"), ("余额", "balance"), ("可用", "available_margin"), ("已用", "margin_used")):
             if key in account:
                 value = used_margin(account, state) if key == "margin_used" else account[key]
+                if value is None:
+                    continue
                 fields.append(f"{label} {_fmt_decimal(value, scalar_prec)}")
         if exposure:
             exp_prec = _currency_precision(record, None, exp_ccy or acct_ccy or bal_ccy)

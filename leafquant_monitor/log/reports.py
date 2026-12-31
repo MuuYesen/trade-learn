@@ -94,20 +94,17 @@ def used_margin(account, state):
     """已用保证金 (the one rule; the log viewer and the Monitor both call it). Only an account block that records the broker facts
     (``accrued_interest`` or ``cash_balance``) is read this way: the initial margin of the state's entries in the account
     currency (an entry without a currency covers it too). The logged ``margin_used`` is equity less free funds and also holds
-    accrued interest; without a margin entry that interest is taken out of it. Older records keep ``margin_used``.
-    Returns a Decimal or None."""
+    accruals, so it is not a substitute: without a margin entry (a ``session_close`` has none) the figure is unknown and the
+    day's snapshots give it. Older records keep ``margin_used``. Returns a Decimal or None."""
     used = account.get("margin_used")
     if used is None:
         return None
-    interest = account.get("accrued_interest")
-    if interest is None and account.get("cash_balance") is None:
+    if account.get("accrued_interest") is None and account.get("cash_balance") is None:
         return Decimal(str(used))
     state = state or {}
     currency = account.get("currency") or ((state.get("balances") or [{}])[0]).get("currency")
     entries = [m for m in state.get("margins") or () if m.get("initial") is not None and m.get("currency") in (None, currency)]
-    if entries:
-        return sum((Decimal(str(m["initial"])) for m in entries), Decimal(0))
-    return Decimal(str(used)) if interest is None else max(Decimal(str(used)) - Decimal(str(interest)), Decimal(0))
+    return sum((Decimal(str(m["initial"])) for m in entries), Decimal(0)) if entries else None
 
 
 def account_balance(state):
