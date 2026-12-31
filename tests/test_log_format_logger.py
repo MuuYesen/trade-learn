@@ -356,6 +356,7 @@ def test_used_margin_is_the_initial_margin_once_the_broker_facts_are_logged():
 
     state = dict(balances=[dict(currency="USD")], margins=[dict(initial="0.00", currency="USD")])
     assert used_margin(dict(margin_used="2752.69"), state) == Decimal("2752.69")  # older logs: as logged
-    assert used_margin(dict(margin_used="2752.69", accrued_interest="2752.69"), state) == 0
-    assert used_margin(dict(margin_used="2752.69", accrued_interest="2752.69"), {}) is None  # no entry: never subtract
+    assert used_margin(dict(margin_used="2752.69", accrued_interest="2752.69", cash_balance="1"), state) == 0
+    assert used_margin(dict(margin_used="2752.69", accrued_interest="2752.69", cash_balance="1"), {}) is None  # no entry: never subtract
+    assert used_margin(dict(margin_used="5", accrued_interest="1"), state) == 5  # one fact alone: older record
     assert used_margin(dict(accrued_interest="1"), state) is None

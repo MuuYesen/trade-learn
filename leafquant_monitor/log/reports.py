@@ -91,15 +91,15 @@ def account_info_facts(account_state, keys, currencies):
 
 
 def used_margin(account, state):
-    """已用保证金 (the one rule; the log viewer and the Monitor both call it). Only an account block that records the broker facts
-    (``accrued_interest`` or ``cash_balance``) is read this way: the initial margin of the state's entries in the account
+    """已用保证金 (the one rule; the log viewer and the Monitor both call it). Only an account block that records both broker facts
+    (``accrued_interest`` and ``cash_balance``) is read this way: the initial margin of the state's entries in the account
     currency (an entry without a currency covers it too). The logged ``margin_used`` is equity less free funds and also holds
     accruals, so it is not a substitute: without a margin entry (a ``session_close`` has none) the figure is unknown and the
     day's snapshots give it. Older records keep ``margin_used``. Returns a Decimal or None."""
     used = account.get("margin_used")
     if used is None:
         return None
-    if account.get("accrued_interest") is None and account.get("cash_balance") is None:
+    if account.get("accrued_interest") is None or account.get("cash_balance") is None:
         return Decimal(str(used))
     state = state or {}
     currency = account.get("currency") or ((state.get("balances") or [{}])[0]).get("currency")
