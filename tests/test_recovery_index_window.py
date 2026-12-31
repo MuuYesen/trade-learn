@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from leafquant_monitor.recovery import OPEN_ORDERS_FILE, RecoveryIndex
+from leafquant_monitor.recovery import BOOKS_FILE, OPEN_ORDERS_FILE, RecoveryIndex
 from tests.windows_private_directory import make_private_test_directory
 
 
@@ -30,6 +30,7 @@ def fill(index, observed_ns, note='x'):
 
 def open_orders(tmp_path, *ids):
     (tmp_path / OPEN_ORDERS_FILE).write_text(json.dumps(list(ids)))
+    (tmp_path / BOOKS_FILE).write_text(json.dumps(dict(booked_ns=time.time_ns(), positions={}, holdings={})))
 
 
 def kept(index):

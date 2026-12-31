@@ -303,6 +303,8 @@ class TradeLogger:
         from .recovery import save_state
         try:
             self.recorder.flush()  # the saved books never run ahead of the records on disk
+            # as of the newest record written: the books already hold whatever it and every earlier one changed
+            self._booked_ns = max(self._booked_ns, self._last_obs_ns)
             save_state(self.settings, open_ids, booked_ns=self._booked_ns,
                        positions=self._positions, holdings=self._holdings)
         except (OSError, RuntimeError):
@@ -349,6 +351,10 @@ class TradeLogger:
         # The books were saved as of one record: only later ones are added, so records past the window may be gone.
         self._booked_ns, self._positions, self._holdings = load_books(self.settings)
         saved_ns = self._booked_ns
+        if time.time_ns() < saved_ns:
+            logging.getLogger(__name__).warning(
+                'the wall clock is %.0f s behind the saved log state: fills stamped before it may be left out of the '
+                'positions the log holds after another restart', (saved_ns - time.time_ns()) / 1e9)
         for client_id, venue_id, seen_ns in RecoveryIndex.standard(self.settings).own_orders():
             self._remember_order(dict(client_order_id=client_id, venue_order_id=venue_id), seen_ns)
         for raw in durable_records():

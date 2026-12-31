@@ -38,12 +38,22 @@ def save_state(settings,open_ids,*,booked_ns,positions,holdings):
                                 positions={k:[str(q),str(p)] for k,(q,p) in positions.items()}))
 
 
+def _read(path,parse,recovery):
+    try:return parse(json.loads(path.read_text()))
+    except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError) as error:
+        raise ValueError(f'saved log state {path} is unreadable ({type(error).__name__}). Recover: stop the strategy, '
+                         f'move that file away and start again; {recovery}') from error
+
+
 def load_books(settings):
+    """``(time of the newest record counted, positions, holdings)``."""
     path=Path(settings.state_dir)/BOOKS_FILE
     if not path.exists():return 0,{},{}
-    saved=json.loads(path.read_text())
-    return (saved['booked_ns'],{k:(Decimal(q),Decimal(p)) for k,(q,p) in saved['positions'].items()},
-            {k:Decimal(v) for k,v in saved['holdings'].items()})
+    return _read(path,lambda saved:(int(saved['booked_ns']),
+                                    {k:(Decimal(q),Decimal(p)) for k,(q,p) in saved['positions'].items()},
+                                    {k:Decimal(v) for k,v in saved['holdings'].items()}),
+                 'positions are then rebuilt from the records still on disk, so one whose fills have aged out is missing '
+                 'and its broker-side close is reported as unrecognised instead of recorded')
 
 
 class RecoveryIndex:
@@ -99,10 +109,14 @@ class RecoveryIndex:
         return line
 
     def _expired(self):
-        """``(cutoff, open order ids)``; None while nothing may age out: before the first run reported its open orders."""
+        """``(cutoff, open order ids)``: a record older than the cutoff, of an order not open, is dropped. None while
+        nothing may age out: before the first run reported its open orders. The cutoff never passes the saved books, so
+        no record goes before it has been counted into them, however long the process was down."""
         path=Path(self.settings.state_dir)/OPEN_ORDERS_FILE
         if self.retention_seconds is None or not path.exists():return None
-        return time.time_ns()-self.retention_seconds*1_000_000_000,set(json.loads(path.read_text()))
+        booked_ns=load_books(self.settings)[0]
+        open_ids=_read(path,lambda ids:{str(i) for i in ids},'nothing then ages out until the run has read the account again')
+        return min(time.time_ns()-self.retention_seconds*1_000_000_000,booked_ns+1),open_ids
 
     def _maintain(self,db):
         # facts is a derived restart index, never the raw business archive. Rows written by the legacy format have no

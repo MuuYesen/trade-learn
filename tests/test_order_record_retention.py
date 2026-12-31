@@ -136,3 +136,50 @@ def test_books_are_not_saved_when_the_records_cannot_reach_disk(tmp_path):
     logger.record_event('order_filled', order_filled('C1', 'T1'))
     logger.expire_orders([])
     assert not (tmp_path / 'books.json').exists() and not (tmp_path / 'open-orders.json').exists()
+
+
+def test_a_fill_on_disk_but_not_yet_in_the_saved_books_survives_four_days_down(tmp_path, monkeypatch):
+    from leafquant_monitor.recovery import RecoveryIndex
+    make_private_test_directory(tmp_path)
+    recorder = Recorder()
+    logger = TradeLogger(settings(tmp_path), recorder=recorder)
+    logger.record_event('order_filled', order_filled('C1', 'T1'))
+    logger.expire_orders([])
+    logger.record_event('order_filled', order_filled('C2', 'T2'))  # reaches disk, the process dies before the next save
+    held = logger.held_position('P1')
+    path = segment(tmp_path, recorder)
+    RecoveryIndex.standard(settings(tmp_path)).preserve(path)
+    path.unlink()
+    now = time.time_ns()
+    monkeypatch.setattr(time, 'time_ns', lambda: now + 4 * DAY)
+    restored = TradeLogger(settings(tmp_path), recorder=Recorder())
+    assert restored.held_position('P1') == held and restored.has_execution('BTCUSD.TESTVENUE', 'T2')
+    assert not restored.has_execution('BTCUSD.TESTVENUE', 'T1')  # already counted: aged out
+    restored.expire_orders([], now + 4 * DAY)  # once saved, it ages out too
+    again = TradeLogger(settings(tmp_path), recorder=Recorder())
+    assert again.held_position('P1') == held and not again.has_execution('BTCUSD.TESTVENUE', 'T2')
+
+
+def test_a_clock_behind_the_saved_state_is_warned(tmp_path, monkeypatch, caplog):
+    make_private_test_directory(tmp_path)
+    logger = TradeLogger(settings(tmp_path), recorder=Recorder())
+    logger.record_event('order_filled', order_filled('C1', 'T1'))
+    logger.expire_orders([])
+    now = time.time_ns()
+    monkeypatch.setattr(time, 'time_ns', lambda: now - DAY)
+    TradeLogger(settings(tmp_path), recorder=Recorder())
+    assert 'behind the saved log state' in caplog.text
+
+
+@pytest.mark.parametrize('name', ['books.json', 'open-orders.json'])
+def test_an_unreadable_state_file_names_itself_and_how_to_recover(tmp_path, name):
+    make_private_test_directory(tmp_path)
+    recorder = Recorder()
+    logger = TradeLogger(settings(tmp_path), recorder=recorder)
+    logger.record_event('order_filled', order_filled('C1', 'T1'))
+    logger.expire_orders([])
+    from leafquant_monitor.recovery import RecoveryIndex
+    RecoveryIndex.standard(settings(tmp_path)).preserve(segment(tmp_path, recorder))
+    (tmp_path / name).write_text('')
+    with pytest.raises(ValueError, match=f'{name} is unreadable.*move that file away'):
+        TradeLogger(settings(tmp_path), recorder=Recorder())

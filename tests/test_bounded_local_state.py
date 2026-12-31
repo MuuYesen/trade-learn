@@ -8,7 +8,7 @@ import pytest
 
 from leafquant_monitor.history_index import BoundedPackedHistory
 from leafquant_monitor.logger import MonitorSettings
-from leafquant_monitor.recovery import OPEN_ORDERS_FILE, RecoveryIndex
+from leafquant_monitor.recovery import BOOKS_FILE, OPEN_ORDERS_FILE, RecoveryIndex
 from tests.windows_private_directory import make_private_test_directory
 from tradelearn_runtime.durable_history import DurableHistory
 from tradelearn_runtime.sqlite_space import reclaim
@@ -108,6 +108,7 @@ def test_recovery_index_shrinks_after_window_expiry(tmp_path):
                             framework_account_id=None, state_dir=str(tmp_path), max_disk_bytes=1 << 30,
                             history_retention_seconds=RETENTION_SECONDS))()
     (tmp_path / OPEN_ORDERS_FILE).write_text('[]')
+    (tmp_path / BOOKS_FILE).write_text(json.dumps(dict(booked_ns=time.time_ns(), positions={}, holdings={})))
     index = RecoveryIndex.standard(st)
     now = time.time_ns()
     old = now - (RETENTION_SECONDS + 3600) * 1_000_000_000
