@@ -275,6 +275,9 @@ def test_used_margin_is_the_brokers_initial_margin_and_locked_only_without_margi
     assert reports.account_scalars(balance, margins=held)["margin_used"] == "234933.77"
     for none in (None, [], [dict(initial="9", currency="EUR")]):  # CFD accounts report no margin entries: locked is the margin
         assert reports.account_scalars(balance, margins=none)["margin_used"] == "2652.14"
+        # IBKR leaves the entry out while the account holds nothing (production 2026-12-21): no position and no order, no margin
+        assert reports.account_scalars(balance, margins=none, flat=True)["margin_used"] == "0"
+    assert reports.account_scalars(balance, margins=held, flat=True)["margin_used"] == "234933.77"  # the broker's figure wins
 
 
 def test_an_ibkr_shaped_state_without_base_currency_still_writes_ext_account(tmp_path):

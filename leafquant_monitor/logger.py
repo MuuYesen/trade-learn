@@ -1037,7 +1037,8 @@ class TradeLogger:
         balance = reports.account_balance(state)
         if balance is not None:
             unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
-            ext = dict(ext or {}, account=reports.account_scalars(balance, unrealized, state.get('margins')))
+            flat = not (cache.positions_open(account_id=native_account) or cache.orders_open(account_id=native_account))
+            ext = dict(ext or {}, account=reports.account_scalars(balance, unrealized, state.get('margins'), flat))
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
         fingerprint = self._snapshot_fingerprint(state, position_reports, order_reports, ext, positions_block['complete'])
         last = self._last_snapshot

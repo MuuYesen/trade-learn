@@ -35,7 +35,7 @@ _RESERVED = _CALLBACKS | {'on_order_cancelled', 'on_quote_tick', 'on_order_book_
 from tradelearn.core.observation_clock import CLOCK_DOMAIN, monotonic_ns
 
 
-def _close_scalars_of(event):
+def _close_scalars_of(event, flat=False):
     """(closing account scalars with the real account currency, state clock) of an ``AccountState`` event, or None. The currency is
     the base currency or else the balance currency; the string 'None' (Nautilus' rendering of a missing one) is never a currency."""
     from .log import reports
@@ -43,7 +43,7 @@ def _close_scalars_of(event):
     balance = reports.account_balance(state)
     if balance is None:
         return None
-    return dict(reports.account_scalars(balance, margins=state.get('margins')), ccy=balance['currency']), state['ts_event']
+    return dict(reports.account_scalars(balance, margins=state.get('margins'), flat=flat), ccy=balance['currency']), state['ts_event']
 
 
 class TradeLogStrategy(Strategy):
@@ -262,9 +262,13 @@ class TradeLogStrategy(Strategy):
         """Closing account scalars of the official cache and the clock of the state they come from, or None."""
         from nautilus_trader.model import AccountId
         settings = self.logger.settings
-        account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
-        event = getattr(account, 'last_event', None)
-        return None if event is None else _close_scalars_of(event)
+        account_id = AccountId(settings.framework_account_id or settings.account_id)
+        cache = self._monitor_cache
+        event = getattr(cache.account(account_id), 'last_event', None)
+        if event is None:
+            return None
+        flat = not (cache.positions_open(account_id=account_id) or cache.orders_open(account_id=account_id))
+        return _close_scalars_of(event, flat)
 
     def _benchmark_close(self, day):
         return self._monitor_benchmark_closes.get(day)

@@ -121,16 +121,17 @@ def unrealized_from_marks(cache, positions, currency, prefer_last=False):
     return total
 
 
-def account_scalars(balance, unrealized=None, margins=()):
+def account_scalars(balance, unrealized=None, margins=(), flat=False):
     """Account amounts from the selected native balance; wallet balance needs unrealized PnL.
 
     ``margin_used`` is the initial margin the broker requires when the state reports margins in this currency. The balance's
     ``locked`` is equity minus free funds, which at some brokers also holds accrued interest (an empty book would then show
-    margin in use); it is used only for states that report no margin at all."""
+    margin in use); it is used only for states that report no margin at all. Some leave the entry out while the account holds
+    nothing: ``flat`` (no open position and no open order on the account) then uses no margin."""
     from decimal import Decimal
     required = [Decimal(str(m['initial'])) for m in margins or ()
                 if m.get('currency') == balance.get('currency') and m.get('initial') is not None]
-    used = format(sum(required), 'f') if required else balance['locked']
+    used = format(sum(required), 'f') if required else '0' if flat else balance['locked']
     scalars = dict(equity=balance['total'], margin_used=used, available_margin=balance['free'])
     if unrealized is not None:
         from decimal import Decimal
