@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 #### Fixed
+- Log viewer 已用: records that carry the broker facts show the initial margin (`used_margin`, shared with the Monitor); older records are unchanged.
 - 日志发送登记(monitor binding)与 `tradelearn.query` 连接不再受本机时钟偏差影响(原来偏差超过 60 秒时平台 403,发送登记会当成永久拒绝、策略起不来):有效期与 STS 签名时间都取平台时间(响应 `Date` 头),虚拟机时钟漂移不会再让登记被本机拒绝;本机校验拒绝时单独提示是哪一项(含时钟偏差秒数)并最长 30 秒重试一次,不再一律报 `binding_unavailable`。
 
 #### Changed

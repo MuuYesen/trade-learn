@@ -18,6 +18,7 @@ import unicodedata
 
 from .decode import InvalidRecord, Record, RetiredKind, decode_line, run_start_of
 from .execution import format_slippage_bps
+from .reports import used_margin
 from .timing import TimingIndex
 
 JST = timezone(timedelta(hours=9), "JST")
@@ -1050,7 +1051,8 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         fields = []
         for label, key in (("权益", "equity"), ("余额", "balance"), ("可用", "available_margin"), ("已用", "margin_used")):
             if key in account:
-                fields.append(f"{label} {_fmt_decimal(account[key], scalar_prec)}")
+                value = used_margin(account, state) if key == "margin_used" else account[key]
+                fields.append(f"{label} {_fmt_decimal(value, scalar_prec)}")
         if exposure:
             exp_prec = _currency_precision(record, None, exp_ccy or acct_ccy or bal_ccy)
             exp_txt = _fmt_decimal(exposure.get("value"), exp_prec)
