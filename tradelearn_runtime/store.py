@@ -582,14 +582,14 @@ class NautilusStore:
                     except Exception as denied:
                         denied._lq_no_stop_record = True  # a refused monitor leaves no local state, not even a stop record
                         raise
-                except MonitorBindingUnavailable:
+                except MonitorBindingUnavailable as unavailable:
                     # A queue ACK cannot establish archive authority. Keep the
                     # same native recorder locally, without a remote sender.
                     import warnings
                     self._monitor_error = 'TRUSTED_MONITOR_BINDING_UNAVAILABLE'
                     self._binding_pending = monitor
-                    warnings.warn('trusted monitor binding unavailable; local logs retained, remote delivery disabled '
-                                  'until the binding is retried in the background',
+                    warnings.warn(f'trusted monitor binding unavailable ({unavailable}); local logs retained, remote '
+                                  'delivery disabled until the binding is retried in the background',
                                   RuntimeWarning, stacklevel=2)
             # Provider runs after host construction; the native host owns the one
             # recorder/run_id. The business observer borrows it and starts no Sender.

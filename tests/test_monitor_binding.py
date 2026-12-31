@@ -137,3 +137,75 @@ def test_oversized_reply_cannot_escape_body_budget(monkeypatch):
     monkeypatch.setattr(module.http.client,'HTTPSConnection',transport([response],calls))
     with pytest.raises(MonitorBindingUnavailable): module.resolve(KEYS,'SampleMomentum')
     assert getattr(response,'closed',False)
+
+
+def platform(monkeypatch, skew, *, date=True, expires_in=60):
+    """A platform whose clock differs from this machine's by ``skew`` seconds (positive: this machine is behind)."""
+    from email.utils import formatdate
+
+    from leafquant_monitor import _monitor_binding as module
+    server = time.time() + skew
+
+    class Dated(Response):
+        def getheader(self, name, default=None):
+            if name.lower() == 'date':
+                return formatdate(server, usegmt=True) if date else None
+            return super().getheader(name, default)
+
+    calls = []
+    answer = binding() | dict(expires_at=int(server) + expires_in)
+    monkeypatch.setattr(module.http.client, 'HTTPSConnection', transport([Dated(challenge()), Dated(answer)], calls))
+    return module, server, calls
+
+
+@pytest.mark.parametrize('skew', [10, -10, 240, -240])
+def test_a_wrong_local_clock_neither_rejects_the_registration_nor_signs_a_stale_request(monkeypatch, skew, caplog):
+    module, server, calls = platform(monkeypatch, skew)
+    assert module.resolve(KEYS, 'SampleMomentum')['queue_url'] == QUEUE
+    [proof] = [c[1]['proof'] for c in calls if c[0] == '/api/monitor/binding']
+    signed = dt.datetime.strptime(proof['headers']['x-amz-date'], '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc)
+    assert abs(signed.timestamp() - server) < 2  # the platform refuses a signature more than 60 s off its clock
+    assert 'local clock is' in caplog.text
+
+
+@pytest.mark.parametrize('expires_in', [-1, 0, 120])
+def test_an_expired_or_overlong_registration_is_still_refused_and_says_so(monkeypatch, expires_in):
+    from leafquant_monitor.bootstrap import MonitorBindingRejected
+    module, _, _ = platform(monkeypatch, 240, expires_in=expires_in)
+    with pytest.raises(MonitorBindingRejected, match='expired or valid too long'):
+        module.resolve(KEYS, 'SampleMomentum')
+
+
+def test_without_a_platform_time_the_rejection_names_the_clock_skew(monkeypatch):
+    from leafquant_monitor.bootstrap import MonitorBindingRejected
+    module, _, _ = platform(monkeypatch, 10, date=False)
+    with pytest.raises(MonitorBindingRejected, match='clock skew 10 s|clock skew 9 s'):
+        module.resolve(KEYS, 'SampleMomentum')
+
+
+def test_a_local_rejection_is_retried_within_thirty_seconds_and_reported_as_such(caplog):
+    from leafquant_monitor.bootstrap import BindingRetry, MonitorBindingRejected
+
+    waits = []
+
+    class Stop:
+        def is_set(self):
+            return len(waits) >= 8
+
+        def wait(self, delay):
+            waits.append(delay)
+            return False
+
+        def set(self):
+            pass
+
+    class Refusing:
+        def bind(self, settings):
+            raise MonitorBindingRejected('monitor registration rejected by the local check (queue address)')
+
+    retry = BindingRetry(Refusing(), None, None)
+    retry.stopped = Stop()
+    retry._run()
+    assert waits == [1, 2, 4, 8, 16, 30, 30, 30]
+    assert retry.diagnostics.counts() == {'binding_rejected_by_local_check': 8}
+    assert 'queue address' in caplog.text

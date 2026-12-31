@@ -5,10 +5,12 @@ request. No secret, platform bearer, arbitrary URL, AWS permission or account
 identity is provisioned here. An unverified response never configures a sender.
 """
 import datetime as dt
+from email.utils import parsedate_to_datetime
 import hashlib
 import hmac
 import http.client
 import json
+import logging
 import re
 import ssl
 import time
@@ -24,6 +26,21 @@ def _deny():
     raise MonitorBindingUnavailable('trusted monitor archive registration unavailable; local logs retained, remote delivery disabled')
 
 
+def _reject(reason):
+    """The platform answered, and this machine's own check refused the answer: say which check."""
+    from .bootstrap import MonitorBindingRejected
+    raise MonitorBindingRejected(f'monitor registration rejected by the local check ({reason}); local logs retained, '
+                                 f'retrying / 平台返回的登记信息未通过本机校验（{reason}）；日志保留在本地，稍后重试')
+
+
+def _server_time(response):
+    """The platform's clock from the response ``Date`` header, or None."""
+    try:
+        return parsedate_to_datetime(response.getheader('Date')).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _refuse():
     from .bootstrap import MonitorBindingRefused
     raise MonitorBindingRefused(
@@ -33,6 +50,7 @@ def _refuse():
 
 
 def _post(path, value, deadline):
+    """``(body, platform time or None)``."""
     # http.client neither follows redirects nor consumes environment proxies.
     def remaining():
         seconds = deadline-time.monotonic()
@@ -70,15 +88,16 @@ def _post(path, value, deadline):
         result = json.loads(body)
         if not isinstance(result,dict):
             _deny()
-        return result
+        return result,_server_time(response)
     finally:
         if response is not None:
             response.close()
         connection.close()
 
 
-def _sign(credentials, challenge, deny=_deny):
-    """Sign the fixed STS GetCallerIdentity challenge; `deny` is raised for anything unexpected (shared with tradelearn.query)."""
+def _sign(credentials, challenge, deny=_deny, at=None):
+    """Sign the fixed STS GetCallerIdentity challenge; `deny` is raised for anything unexpected (shared with tradelearn.query).
+    ``at``: the platform's time when known, so a wrong local clock cannot make the signature look expired."""
     if (not isinstance(credentials,dict) or set(credentials)!={'access_key_id','secret_access_key'}
             or not re.fullmatch(r'AKIA[A-Z0-9]{16}',str(credentials.get('access_key_id','')))
             or any(not isinstance(v,str) or not v or len(v)>4096 or re.search(r'[\x00-\x20\x7f]',v) for v in credentials.values())):
@@ -94,7 +113,8 @@ def _sign(credentials, challenge, deny=_deny):
             or headers['host']!=_STS_HOST or headers['content-type']!='application/x-www-form-urlencoded; charset=utf-8'
             or not re.fullmatch(r'[a-f0-9]{64}',str(headers['x-leafquant-context']))):
         deny()
-    date=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    date=(dt.datetime.now(dt.timezone.utc) if at is None
+          else dt.datetime.fromtimestamp(at,dt.timezone.utc)).strftime('%Y%m%dT%H%M%SZ')
     headers={**headers,'x-amz-date':date}
     names=';'.join(sorted(headers))
     canonical='POST\n/\n\n'+''.join(k+':'+headers[k]+'\n' for k in sorted(headers))+'\n'+names+'\n'+hashlib.sha256(_STS_BODY.encode()).hexdigest()
@@ -121,19 +141,35 @@ def resolve(credentials, strategy_id):
             _deny()
         deadline=time.monotonic()+5
         scope={'audience':'leafquant-monitor','strategy_id':strategy_id}
-        challenge=_post('/api/monitor/challenge',scope,deadline)
-        proof=_sign(credentials,challenge)
-        result=_post('/api/monitor/binding',{'scope':scope,'proof':proof},deadline)
+        challenge,challenged_at=_post('/api/monitor/challenge',scope,deadline)
+        proof=_sign(credentials,challenge,at=challenged_at)
+        result,answered_at=_post('/api/monitor/binding',{'scope':scope,'proof':proof},deadline)
+        # Validity is judged on the platform's own clock: this machine's may be off (a drifting VM) without consequence.
         now=time.time()
+        skew=0 if answered_at is None else answered_at-now
+        if abs(skew)>5:
+            logging.getLogger(__name__).warning('本机时钟比平台%s %.0f 秒（不影响登记，请校时） / local clock is %.0f s %s the platform',
+                                                '慢' if skew>0 else '快',abs(skew),abs(skew),'behind' if skew>0 else 'ahead of')
+        if answered_at is not None:
+            now=answered_at
         if (set(result)!={'protocol','queue_url','receipt_origin','archive_binding_id','expires_at'}
-                or result['protocol']!='leafquant.monitor-binding.v1'
-                or not isinstance(result['queue_url'],str)
-                or not re.fullmatch(r'https://sqs\.ap-southeast-1\.amazonaws\.com/[0-9]{12}/[A-Za-z0-9_-]{1,80}(?:\.fifo)?',result['queue_url'])
-                or type(result['expires_at']) is not int or not now<result['expires_at']<=now+60
-                or not isinstance(result['archive_binding_id'],str)
+                or result['protocol']!='leafquant.monitor-binding.v1'):
+            _reject('unexpected registration fields or protocol')
+        if (not isinstance(result['queue_url'],str)
+                or not re.fullmatch(r'https://sqs\.ap-southeast-1\.amazonaws\.com/[0-9]{12}/[A-Za-z0-9_-]{1,80}(?:\.fifo)?',result['queue_url'])):
+            _reject('queue address')
+        # The Date header drops the fraction of a second, so the 60 s window gets one more.
+        if type(result['expires_at']) is not int or not now<result['expires_at']<=now+61:
+            _reject('registration expired or valid too long'+
+                    (f': clock skew {result["expires_at"]-now-60:.0f} s' if answered_at is None
+                     and type(result['expires_at']) is int else ''))
+        if (not isinstance(result['archive_binding_id'],str)
                 or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',result['archive_binding_id'])):
-            _deny()
-        _https(result['receipt_origin'],origin=True)
+            _reject('archive binding')
+        try:
+            _https(result['receipt_origin'],origin=True)
+        except ValueError:
+            _reject('receipt address')
         return result
     except (MonitorBindingUnavailable, MonitorBindingRefused):
         raise
