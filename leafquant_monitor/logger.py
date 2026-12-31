@@ -1038,9 +1038,11 @@ class TradeLogger:
         if balance is not None:
             unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
             scalars = reports.account_scalars(balance, unrealized)
-            interest = reports.accrued_interest(account.last_event, settings.source)
-            if interest is not None:
-                scalars['accrued_interest'] = interest
+            facts, mixed = reports.account_info_facts(account.last_event, settings.source, [
+                *(row['currency'] for row in state['balances']), *(getattr(p, "settlement_currency", None) for p in positions)])
+            if mixed:
+                self._diagnostics.report('account_info_multi_currency')
+            scalars.update(facts)
             ext = dict(ext or {}, account=scalars)
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
         fingerprint = self._snapshot_fingerprint(state, position_reports, order_reports, ext, positions_block['complete'])

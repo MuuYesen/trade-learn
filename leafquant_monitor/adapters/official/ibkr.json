@@ -1,6 +1,7 @@
 {
   "account_info": {
-    "accrued_interest": "AccruedCash"
+    "accrued_interest": "AccruedCash",
+    "cash_balance": "TotalCashValue"
   },
   "account_identity": {
     "account_id_template": "IB-{account}",

@@ -54,22 +54,34 @@ def account_state_dict(account_state):
     return state
 
 
-def accrued_interest(account_state, source):
-    """Interest accrued but not yet booked, when the adapter's descriptor names the ``AccountState.info`` key that
-    carries it and the state has a finite value there; else ``None`` (never zero). The one value read from ``info``."""
+# Venue facts the typed balances do not carry, read from ``AccountState.info`` under the key the adapter's descriptor
+# names in ``account_info``: interest accrued but not yet booked, and the cash balance as the venue states it.
+ACCOUNT_INFO_FACTS = ('accrued_interest', 'cash_balance')
+
+
+def account_info_facts(account_state, source, currencies):
+    """``({name: exact decimal string}, multi-currency?)`` of the facts the venue reports. A fact without a finite value
+    is absent (never zero). ``info`` keeps one value per key, so with more than one currency in the account
+    (``currencies``: of its balances and positions) it would be whichever came last: nothing is written then."""
     from decimal import Decimal, InvalidOperation
 
     from .. import adapters
     try:
-        key = adapters.find_by_source(source).get('account_info', {}).get('accrued_interest')
+        keys = adapters.find_by_source(source).get('account_info', {})
     except KeyError:
-        return None
-    raw = (getattr(account_state, 'info', None) or {}).get(key) if key else None
-    try:
-        value = Decimal(str(raw)) if raw is not None else None
-    except InvalidOperation:
-        return None
-    return format(value, 'f') if value is not None and value.is_finite() else None
+        return {}, False
+    info = getattr(account_state, 'info', None) or {}
+    facts = {}
+    for name in ACCOUNT_INFO_FACTS:
+        raw = info.get(keys[name]) if name in keys else None
+        try:
+            value = Decimal(str(raw)) if raw is not None else None
+        except InvalidOperation:
+            continue
+        if value is not None and value.is_finite():
+            facts[name] = format(value, 'f')
+    mixed = len({str(c) for c in currencies if c}) > 1
+    return ({}, bool(facts)) if mixed else (facts, False)
 
 
 def account_balance(state):
