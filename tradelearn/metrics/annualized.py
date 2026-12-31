@@ -1,8 +1,8 @@
 """Annualised risk ratios of a daily-return sample under one publication rule.
 
-Fewer than ``MIN_ANNUAL_SAMPLES`` daily returns annualise nothing (a few days say little about a year).
-Beyond that volatility is reported when computable; Sharpe/Sortino/Calmar need an annualised volatility
-of at least ``MIN_ANNUAL_VOLATILITY`` (a near-constant series makes them astronomically large and
+Fewer than ``MIN_ANNUAL_SAMPLES`` daily returns annualise nothing (a few days say little about a
+year). Beyond that volatility is reported when computable; Sharpe/Sortino/Calmar need an annualised
+volatility of at least ``MIN_ANNUAL_VOLATILITY`` (a near-constant series makes them astronomically large and
 meaningless). Every value is ``(value, reason)``; ``reason`` is ``None`` for a value and a stable
 code otherwise.
 """
