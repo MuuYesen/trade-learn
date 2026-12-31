@@ -1144,6 +1144,8 @@ class _RuntimeBridge(RiskGateway):
     def _project_order(self,event):
         from tradelearn.core.strategy_events import assert_observer_allows_mutation
         assert_observer_allows_mutation()
+        if self.frontend_broker is not None:
+            self.frontend_broker.expire_orders()
         order=_RuntimeBridge._read_cache(self).order(event.client_order_id)
         if order is None:raise RuntimeError('order event has no authoritative native cache snapshot')
         if not self._owns_native_order(order,event):return
@@ -1166,6 +1168,8 @@ class _RuntimeBridge(RiskGateway):
             oid=projection.pop('client_oid')
             # Only an existing admitted parent may receive this native group.
             if oid not in self.frontend_broker._orders:
+                if _RuntimeBridge.used_client_oid(self,oid):
+                    return  # an execution of an order that finished long ago: nothing left to project
                 raise RuntimeError('native execution-spawn lacks admitted frontend primary')
             current=self.frontend_broker._orders[oid]
             if (self._instrument_ids.get(getattr(current.data,'_symbol',current.data._name))!=order.instrument_id
@@ -1206,14 +1210,9 @@ class _RuntimeBridge(RiskGateway):
         components=getattr(self.frontend,'_cerebro_components',None)
         if applied and components is not None:
             components.native_order(event,self.frontend_broker._orders[str(event.client_order_id)])
-        self._expire_frontend_orders()
 
-    def _expire_frontend_orders(self):
-        def held():
-            positions=_RuntimeBridge._read_cache(self).positions_open(strategy_id=self._callback_strategy_id)
-            return [oid for position in positions for oid in (position.opening_order_id,position.closing_order_id)
-                    if oid is not None]
-        self.frontend_broker.expire_orders(held)
+    def used_client_oid(self,client_oid):
+        return self.intent_journal is not None and self.intent_journal.used(client_oid)
 
     def _project_pending_order(self, event, status):
         """Pending callbacks run while rc7 mutably borrows its cache.
@@ -1315,6 +1314,8 @@ class _RuntimeBridge(RiskGateway):
                 self._worker_error=error
                 raise error
             return
+        if not closed:
+            self.frontend_broker.hold(event.position_id,event.opening_order_id)
         origin=self.frontend_broker._orders.get(str(event.opening_order_id))
         if origin is not None and self._instrument_ids.get(
                 getattr(origin.data,'_symbol',origin.data._name)) != event.instrument_id:
@@ -1346,7 +1347,9 @@ class _RuntimeBridge(RiskGateway):
                     'value_currency':facts['value_currency']}
         self._position_events[key]=signature
         while len(self._position_events)>POSITION_EVENT_GUARD:del self._position_events[next(iter(self._position_events))]
-        if closed:self._position_trade_views.pop(cycle,None)
+        if closed:
+            self._position_trade_views.pop(cycle,None)
+            self.frontend_broker.release(event.position_id,event.opening_order_id)
         # BT updates its Trade view through partial changes, but notify_trade
         # and Analyzer trade notices occur only on opening and closing.
         if opened or closed:

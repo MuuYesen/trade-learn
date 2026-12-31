@@ -77,7 +77,7 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         self._seen = {}
         self._void_event_payloads = {}
         self._closed_ns = {}         # client order id -> when it was first seen closed
-        self._forgotten = False      # whether any order has aged out of this run
+        self._held = set()           # (position id, opening order id) of the positions not yet reported closed
         self._next_expiry_ns = 0
         self._unresolved = set()
         self._recovery_blocks = set()
@@ -156,11 +156,33 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
 
     _supports_order_owner = True
 
-    def expire_orders(self, held_order_ids, now_ns=None):
-        """Forget orders closed for ORDER_RETENTION_SECONDS, at most once a minute (live only; a backtest keeps all).
+    def _used_before(self, oid):
+        used = getattr(self.gateway, 'used_client_oid', None)
+        return used is not None and used(oid)
 
-        Kept however old: open or unresolved orders, every order of a parent/OCO group with one such member, and the
-        orders ``held_order_ids()`` names (they opened or last changed a position still held)."""
+    def hold(self, position_id, opening_order_id):
+        """A position is open: keep the order that opened it until the position is reported closed."""
+        oid = str(opening_order_id)
+        self._held.add((str(position_id), oid))
+        if self._history_spill is not None and oid in self._orders:
+            self._orders.promote(oid)
+            self._owners.promote(oid)
+
+    def release(self, position_id, opening_order_id):
+        self._held.discard((str(position_id), str(opening_order_id)))
+
+    def _kept(self):
+        """Orders that stay however long closed: unresolved ones, those behind a held position and every member of a
+        parent/OCO group of which one still works or is held."""
+        hot = self._hot_orders()
+        keep = set(self._unresolved) | set(self._recovery_blocks) | {oid for _, oid in self._held}
+        groups = {getattr(order, '_group_root', None) for oid, order in list(hot.items())
+                  if order.alive() or getattr(order, '_pending_transmit', False) or oid in keep} - {None}
+        return keep | {oid for oid, order in list(hot.items()) if getattr(order, '_group_root', None) in groups}
+
+    def expire_orders(self, now_ns=None):
+        """Forget orders closed for ORDER_RETENTION_SECONDS, at most once a minute (live only; a backtest keeps all).
+        Kept however old: open orders and ``_kept``. Their client order IDs stay used for good (the intent journal)."""
         now_ns = time.time_ns() if now_ns is None else now_ns
         if now_ns < self._next_expiry_ns:
             return
@@ -170,13 +192,7 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         if not aged:
             return
         hot = self._hot_orders()
-        busy = self._unresolved | self._recovery_blocks
-        keep = busy | {str(oid) for oid in held_order_ids()}
-        groups = {getattr(order, '_group_root', None) for oid, order in list(hot.items())
-                  if order.alive() or getattr(order, '_pending_transmit', False) or oid in keep} - {None}
-        dropped = {oid for oid in aged - keep
-                   if oid not in hot or getattr(hot[oid], '_group_root', None) not in groups}
-        self._forgotten = self._forgotten or bool(dropped)
+        dropped = aged - self._kept()
         for oid in dropped:
             del self._closed_ns[oid]
             hot.pop(oid, None)
@@ -288,7 +304,7 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
             if tif not in ('day','gtc','ioc','fok'):
                 raise ValueError('unsupported live time-in-force')
         oid = kwargs.pop('client_oid',None) or str(uuid.uuid4())
-        if oid in self._orders or self.gateway.lookup_order(oid) is not None:
+        if oid in self._orders or self._used_before(oid) or self.gateway.lookup_order(oid) is not None:
             raise ValueError('client order ID reuse requires reconciliation, not resubmission')
         request = OrderRequest(getattr(data,'_symbol',data._name),'buy' if side==Order.Buy else 'sell',float(size),
                                {Order.Market:'market',Order.Limit:'limit',Order.Stop:'stop',Order.StopLimit:'stop_limit',Order.StopTrail:'stop_trail',Order.StopTrailLimit:'stop_trail_limit'}[exectype],
@@ -503,6 +519,9 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
     def apply(self, client_oid, *, status, filled_qty, avg_price=None, event_id=None, commission=None, native_ts_ns=None, native_evidence=None, total_qty=None, native_event=None, native_correction=None):
         self._check_mutation()
         if client_oid not in self._orders:
+            if self._used_before(client_oid):
+                logging.getLogger(__name__).warning('late %s for order %s ignored: it finished long ago', status, client_oid)
+                return False
             raise RuntimeError('strategy order event lacks recovered frontend intent')
         correction=None
         raw_correction=None
@@ -679,7 +698,7 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         finished = staged if staged is not None else (None if isinstance(order,str) else order)
         if finished is not None and not finished.alive():
             return  # cancelling a finished order does nothing, however long ago it finished
-        if (staged is None and isinstance(order,str) and self._forgotten
+        if (staged is None and isinstance(order,str) and self._used_before(oid)
                 and self.gateway.lookup_order(oid) is None):
             logging.getLogger(__name__).warning('cancel of %s ignored: no open order has that id', oid)
             return

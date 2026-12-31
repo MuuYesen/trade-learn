@@ -40,6 +40,12 @@ class IntentJournal:
                 db.execute('CREATE TABLE IF NOT EXISTS corrections(client_oid TEXT NOT NULL,correction_id TEXT NOT NULL,payload TEXT NOT NULL,previous_terminal TEXT,PRIMARY KEY(client_oid,correction_id))')
         except BaseException:
             self.close();raise
+        self._reader=sqlite3.connect(self.path,timeout=10,check_same_thread=False)
+
+    def used(self,oid):
+        """Whether this client order ID was ever admitted, by this run or an earlier one (nothing is ever deleted).
+        An indexed read on its own connection: it does not wait for the worker's writes."""
+        return self._reader.execute('SELECT 1 FROM intents WHERE client_oid=?',(oid,)).fetchone() is not None
 
     @contextmanager
     def _connection(self):
@@ -109,6 +115,7 @@ class IntentJournal:
         with self._mutex:
             if self._closed:return
             self._closed=True
+            if getattr(self,'_reader',None) is not None:self._reader.close()
             if os.name=='nt':
                 import msvcrt
                 self._lock.seek(0);msvcrt.locking(self._lock.fileno(),msvcrt.LK_UNLCK,1)
