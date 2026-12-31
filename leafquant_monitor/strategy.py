@@ -795,7 +795,7 @@ class TradeLogStrategy(Strategy):
                         and not str(event.venue_order_id).startswith('S-')  # made up by reconciliation: never a trade
                         and event.ts_event >= self.logger.broker_fill_floor_ns
                         and str(event.trade_id) not in done):
-                    if self.logger.has_execution(event.instrument_id, event.trade_id):
+                    if self.logger.has_execution(event.instrument_id, event.trade_id) or self.logger.stale_fill(event):
                         done.add(str(event.trade_id))
                     else:
                         fills.append(event)
@@ -880,6 +880,9 @@ class TradeLogStrategy(Strategy):
             if decision != 'keep':
                 # Reconciliation made this fill up, or replays one already recorded: no trade record, no fill_detail.
                 self.__dict__.setdefault('_unlogged_fills', set()).add(str(event.trade_id))
+                if decision == 'stale':
+                    logging.getLogger(__name__).warning('fill %s reported again after its record aged out: not recorded',
+                                                        event.trade_id)
                 if decision == 'unrecognised':
                     self._observe(self._note_unrecognised_fill, event)
                 return

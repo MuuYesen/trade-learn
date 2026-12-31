@@ -30,11 +30,11 @@ def _write(path,value):
     sync_committed_database(path)
 
 
-def save_state(settings,open_ids,*,booked_ns,positions,holdings):
+def save_state(settings,open_ids,*,booked_ns,counted,positions,holdings):
     """What pruning by age must not lose: the orders still open, and the log's books as of one record."""
     root=Path(settings.state_dir)
     _write(root/OPEN_ORDERS_FILE,sorted(open_ids))
-    _write(root/BOOKS_FILE,dict(booked_ns=booked_ns,holdings={k:str(v) for k,v in holdings.items()},
+    _write(root/BOOKS_FILE,dict(booked_ns=booked_ns,counted=counted,holdings={k:str(v) for k,v in holdings.items()},
                                 positions={k:[str(q),str(p)] for k,(q,p) in positions.items()}))
 
 
@@ -46,10 +46,10 @@ def _read(path,parse,recovery):
 
 
 def load_books(settings):
-    """``(time of the newest record counted, positions, holdings)``."""
+    """``(time of the newest record counted, {run id: last record counted}, positions, holdings)``."""
     path=Path(settings.state_dir)/BOOKS_FILE
-    if not path.exists():return 0,{},{}
-    return _read(path,lambda saved:(int(saved['booked_ns']),
+    if not path.exists():return 0,{},{},{}
+    return _read(path,lambda saved:(int(saved['booked_ns']),{k:int(v) for k,v in saved['counted'].items()},
                                     {k:(Decimal(q),Decimal(p)) for k,(q,p) in saved['positions'].items()},
                                     {k:Decimal(v) for k,v in saved['holdings'].items()}),
                  'positions are then rebuilt from the records still on disk, so one whose fills have aged out is missing '
@@ -109,14 +109,18 @@ class RecoveryIndex:
         return line
 
     def _expired(self):
-        """``(cutoff, open order ids)``: a record older than the cutoff, of an order not open, is dropped. None while
-        nothing may age out: before the first run reported its open orders. The cutoff never passes the saved books, so
-        no record goes before it has been counted into them, however long the process was down."""
+        """``(cutoff, open order ids, records counted per run)``: a record older than the cutoff, of an order not open
+        and already counted into the saved books (by its number, so a clock step changes nothing) is dropped. None
+        while nothing may age out: before the first run reported its open orders."""
         path=Path(self.settings.state_dir)/OPEN_ORDERS_FILE
         if self.retention_seconds is None or not path.exists():return None
-        booked_ns=load_books(self.settings)[0]
         open_ids=_read(path,lambda ids:{str(i) for i in ids},'nothing then ages out until the run has read the account again')
-        return min(time.time_ns()-self.retention_seconds*1_000_000_000,booked_ns+1),open_ids
+        return time.time_ns()-self.retention_seconds*1_000_000_000,open_ids,load_books(self.settings)[1]
+
+    @staticmethod
+    def _is_counted(record_id,counted):
+        run,_,seq=record_id.rpartition(':')
+        return int(seq)<=counted.get(run,-1)
 
     def _maintain(self,db):
         # facts is a derived restart index, never the raw business archive. Rows written by the legacy format have no
@@ -124,9 +128,10 @@ class RecoveryIndex:
         db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs') IS NULL")
         expired=self._expired()
         if expired is None:return
-        cutoff,open_ids=expired
+        cutoff,open_ids,counted=expired
         keep=json.dumps(sorted(open_ids))
-        db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs')<? "
+        db.create_function('lq_counted',1,lambda record_id:self._is_counted(record_id,counted))
+        db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs')<? AND lq_counted(record_id) "
                    "AND coalesce(cid,'') NOT IN (SELECT value FROM json_each(?))",(cutoff,keep))
         db.execute('DELETE FROM own_orders WHERE obs<? AND client_id NOT IN (SELECT value FROM json_each(?))',(cutoff,keep))
 
@@ -136,11 +141,15 @@ class RecoveryIndex:
         os.chmod(self.path,0o600);db.execute('PRAGMA synchronous=FULL')
         # Of an accepted order only its ids and time are kept: enough to recognise an own order that fills while the
         # process is down, at a few dozen bytes per order instead of a line.
-        db.executescript('DROP TABLE IF EXISTS recent_orders;'
-            'CREATE TABLE IF NOT EXISTS own_orders(client_id TEXT PRIMARY KEY,venue_id TEXT,obs INTEGER NOT NULL);'
+        db.executescript('CREATE TABLE IF NOT EXISTS own_orders(client_id TEXT PRIMARY KEY,venue_id TEXT,obs INTEGER NOT NULL);'
             'CREATE TABLE IF NOT EXISTS binding(value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS facts(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,record_id TEXT UNIQUE NOT NULL,body TEXT NOT NULL);')
         if 'cid' not in {row[1] for row in db.execute('PRAGMA table_info(facts)')}:
             db.execute('ALTER TABLE facts ADD COLUMN cid TEXT')
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='recent_orders'").fetchone():
+            with db:  # ids written by 0.5.9 builds before the window: keep them, aged from now
+                db.execute('INSERT OR IGNORE INTO own_orders(client_id,venue_id,obs) SELECT client_id,venue_id,? FROM recent_orders',
+                           (time.time_ns(),))
+                db.execute('DROP TABLE recent_orders')
         with db:
             row=db.execute('SELECT value FROM binding').fetchone()
             if row is None:db.execute('INSERT INTO binding VALUES(?)',(self.binding,))
@@ -166,7 +175,8 @@ class RecoveryIndex:
                     fact=json.loads(raw)
                     if 'run' not in fact:continue  # not a line of this format: never a restart fact
                     cid=(fact.get('p') or {}).get('client_order_id')
-                    aged=expired is not None and fact.get('obs',0)<expired[0] and cid not in expired[1]
+                    aged=(expired is not None and fact.get('obs',0)<expired[0] and cid not in expired[1]
+                          and self._is_counted(self.record_key(fact),expired[2]))
                     if fact.get('kind')=='order_accepted':
                         order=fact.get('p') or {}
                         if cid and order.get('origin') is None and not aged:

@@ -638,6 +638,9 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         self._check_mutation()
         oid=order if isinstance(order,str) else order.info['client_oid']
         staged = self._orders.get(oid)
+        finished = staged if staged is not None else (None if isinstance(order,str) else order)
+        if finished is not None and not finished.alive():
+            return  # cancelling a finished order does nothing, however long ago it finished
         if staged is not None and getattr(staged, '_pending_transmit', False):
             group = [value for value in self._hot_orders().values()
                      if getattr(value, '_pending_transmit', False)

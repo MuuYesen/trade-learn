@@ -131,7 +131,11 @@ class MonitorSettings:
 
     @classmethod
     def from_file(cls, path):
-        return cls(**json.loads(Path(path).read_text()))
+        values = json.loads(Path(path).read_text())
+        if 'max_event_history' in values:
+            raise ValueError(f'{path}: max_event_history was removed (order records now age out by time, not by count): '
+                             'delete that key')
+        return cls(**values)
 
 
 EVENT_FIELDS = ('client_order_id', 'venue_order_id', 'trade_id', 'instrument_id', 'account_id', 'strategy_id',
@@ -183,7 +187,9 @@ class TradeLogger:
         self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
         self._window = OrderWindow()
-        self._booked_ns = 0          # the newest record counted into the books below
+        self._booked_ns = 0          # time of the newest record counted into the books below (saved with them)
+        self._counted = {}           # run id -> last record of that run counted into the books: by number, not by clock
+        self._saved_ns = 0           # ``_booked_ns`` as last saved: what has aged out since is all older than this
         self._last_obs_ns = 0
         self._next_expiry_ns = 0
         self._watched_until_ns = 0    # the newest account snapshot a previous run wrote: it had read the account up to then
@@ -245,6 +251,8 @@ class TradeLogger:
         Only ``reconciliation`` fills are ever filtered; a fill of one of our own orders that arrived while the node was down is
         kept. Fills that are not reconciliation fills are always kept.
         """
+        if self.stale_fill(event):
+            return 'stale'
         if not getattr(event, 'reconciliation', False):
             return 'keep'
         cid = str(event.client_order_id)
@@ -255,6 +263,17 @@ class TradeLogger:
         known = (self.owns_order(cid, getattr(event, 'venue_order_id', '')) or cid in self._order_traces
                  or cid in self._order_references or any(k[1] == cid for k in self._fills))
         return 'keep' if known else 'unrecognised'
+
+    def stale_fill(self, event):
+        """A fill the log has no record of, executed before the retention window and not after what the books hold: it
+        was counted and has since aged out (a report repeated days later), so it must not be counted again. A fill
+        missed while the process was down is newer than the books."""
+        ts = getattr(event, 'ts_event', None)
+        now_ns = self._last_obs_ns or time.time_ns()  # the log's own clock (a replayed run has its simulated one)
+        if type(ts) is not int or ts > self._saved_ns or ts >= now_ns - self.settings.history_retention_seconds * 10**9:
+            return False
+        key = tuple(str(getattr(event, n, None)) for n in ('instrument_id', 'client_order_id', 'trade_id'))
+        return key not in self._fills
 
     def has_execution(self, instrument_id, trade_id):
         """Whether this trade of the instrument is recorded, under whatever client order id."""
@@ -283,9 +302,9 @@ class TradeLogger:
         if now_ns < self._next_expiry_ns:
             return
         self._next_expiry_ns = now_ns + 60 * 10**9
-        open_ids = {str(cid) for cid in open_ids}
+        open_ids = {str(cid) for cid in (open_ids() if callable(open_ids) else open_ids)}
         cutoff = now_ns - self.settings.history_retention_seconds * 10**9
-        dropped, kept = self._window.expire(cutoff, open_ids, now_ns)
+        dropped = self._window.expire(cutoff, open_ids)
         for cid, order in dropped:
             self._order_references.pop(cid, None)
             self._order_traces.pop(cid, None)
@@ -293,8 +312,8 @@ class TradeLogger:
                 self._fills.pop(execution, None)
             for event_id in order.event_ids:
                 self._fill_events.pop(event_id, None)
-        for cid, order in kept:
-            # written again so that a spilled copy starts a new window too
+        # an open order's spilled copies are written again well before the spill would expire them
+        for cid, order in self._window.due_rewrite(open_ids, now_ns, self.settings.history_retention_seconds * 10**9 // 3):
             for history, key in ((self._order_references, cid), *((self._fill_events, e) for e in order.event_ids)):
                 value = history.get(key)
                 if value is not None and hasattr(history, 'acknowledge'):
@@ -305,8 +324,10 @@ class TradeLogger:
             self.recorder.flush()  # the saved books never run ahead of the records on disk
             # as of the newest record written: the books already hold whatever it and every earlier one changed
             self._booked_ns = max(self._booked_ns, self._last_obs_ns)
-            save_state(self.settings, open_ids, booked_ns=self._booked_ns,
+            self._counted[self.run_id] = self.writer.seq
+            save_state(self.settings, open_ids, booked_ns=self._booked_ns, counted=self._counted,
                        positions=self._positions, holdings=self._holdings)
+            self._saved_ns = self._booked_ns
         except (OSError, RuntimeError):
             self._diagnostics.report('order_state_write_failed')
 
@@ -349,8 +370,9 @@ class TradeLogger:
             'source', 'strategy_id', 'account_id', 'framework_strategy_id', 'framework_account_id')}
         booked = set()  # a record kept by the recovery index may still be in its segment: book each execution once
         # The books were saved as of one record: only later ones are added, so records past the window may be gone.
-        self._booked_ns, self._positions, self._holdings = load_books(self.settings)
-        saved_ns = self._booked_ns
+        self._booked_ns, self._counted, self._positions, self._holdings = load_books(self.settings)
+        self._saved_ns = saved_ns = self._booked_ns
+        counted = dict(self._counted)
         if time.time_ns() < saved_ns:
             logging.getLogger(__name__).warning(
                 'the wall clock is %.0f s behind the saved log state: fills stamped before it may be left out of the '
@@ -409,13 +431,14 @@ class TradeLogger:
             revision = fields.get('revision', 0)
             self._window.touch(execution[1], seen_ns, execution=execution, event_id=fields['event_id'])
             once = hash((execution, revision, kind))  # an int per execution: startup only, but days of them
-            if once not in booked and seen_ns > saved_ns:
+            if once not in booked and line['seq'] > counted.get(line['run'], -1):
                 booked.add(once)
                 if kind == 'order_filled' and old is None:
                     self._book(fields)
                 elif kind == 'order_fill_voided' and old is not None:
                     self._book(old['fields'], fields.get('voided_qty') or old['fields'].get('quantity'))
                 self._booked_ns = max(self._booked_ns, seen_ns)
+                self._counted[line['run']] = max(self._counted.get(line['run'], -1), line['seq'])
             if old is None or revision > old['revision']:
                 self._fills[execution] = dict(event_id=fields['event_id'], revision=revision, fields=_execution_facts(fields))
                 self._fills.move_to_end(execution)
@@ -685,6 +708,11 @@ class TradeLogger:
             value = getattr(event, field, None)
             if value is not None and str(value) != expected and not ((origin or adopt) and field == 'strategy_id'):
                 raise ValueError('event identity does not match connector binding')
+        if kind == 'order_filled' and self.stale_fill(event):
+            logging.getLogger(__name__).warning(
+                'fill %s of order %s is older than the retention window and already covered by the saved positions: '
+                'not recorded again', event.trade_id, event.client_order_id)
+            return None
         fields = public_fields(event, EVENT_FIELDS)
         if origin or adopt:
             fields['strategy_id'] = bindings['strategy_id']
@@ -940,9 +968,10 @@ class TradeLogger:
         native_account = AccountId(account_id)
         account = cache.account(native_account)
         actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
-        scope = dict(account_id=native_account)  # an own order read back after a restart may sit under EXTERNAL
-        self.expire_orders([o.client_order_id for o in (*cache.orders_open(**scope), *cache.orders_inflight(**scope))],
-                           observed_ts_ns)
+        # every order not closed, emulated and waiting triggers included; the account's too (an own order read back
+        # after a restart may sit under EXTERNAL)
+        self.expire_orders(lambda: [o.client_order_id for o in (*cache.orders(strategy_id=actor),
+                                    *cache.orders(account_id=native_account)) if not o.is_closed], observed_ts_ns)
         if account is None or getattr(account, 'last_event', None) is None:
             return None
         state = reports.account_state_dict(account.last_event)
