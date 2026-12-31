@@ -19,10 +19,6 @@
   },
   "account_updates": "push",
   "bar_price": "LAST",
-  "calendar": {
-    "id": null,
-    "type": "24x7"
-  },
   "collector": {
     "account_ipc": "none",
     "market_ipc": "none",
@@ -95,10 +91,7 @@
     "fill_realized": false
   },
   "run_state_policy": {
-    "calendar": null,
-    "close_grace_s": 0,
     "mode": "always",
-    "open_grace_s": 0,
     "timeout_s": 300
   },
   "schema_version": 1,

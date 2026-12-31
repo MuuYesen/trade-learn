@@ -23,10 +23,6 @@
   },
   "account_updates": "push",
   "bar_price": "LAST",
-  "calendar": {
-    "id": "XNYS",
-    "type": "exchange"
-  },
   "collector": {
     "account_ipc": "tcp",
     "market_ipc": "tcp",
@@ -83,10 +79,7 @@
     "fill_realized": false
   },
   "run_state_policy": {
-    "calendar": "XNYS",
-    "close_grace_s": 900,
     "mode": "calendar",
-    "open_grace_s": -1500,
     "timeout_s": 300
   },
   "schema_version": 1,

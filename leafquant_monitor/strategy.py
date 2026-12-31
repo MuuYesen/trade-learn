@@ -52,7 +52,7 @@ class TradeLogStrategy(Strategy):
     # if the benchmark's daily close is wanted, its instrument id; both None = no session_close is written.
     monitor_calendar = None
     monitor_benchmark_instrument = None
-    # Optional registry declarations written into run_start (display name, IANA time zone, market CN|US|JP|CRYPTO,
+    # Optional registry declarations written into run_start (display name, IANA time zone, market code such as US or JP,
     # trading calendar trading_days|24x7); None = not declared, nothing is
     # written or guessed.
     monitor_display_name = None
@@ -63,6 +63,9 @@ class TradeLogStrategy(Strategy):
     monitor_decision_interval_ns = None
     # Expected longest gap between orders in seconds (order-stall alert); None = not declared.
     monitor_expected_order_interval_seconds = None
+    # With a monitor_calendar: logs are due from this long before the open until this long after the close (seconds).
+    monitor_log_lead_seconds = None
+    monitor_log_tail_seconds = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -197,7 +200,8 @@ class TradeLogStrategy(Strategy):
             display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
             trading_calendar=self.monitor_trading_calendar,
             decision_interval_ns=self.monitor_decision_interval_ns,
-            expected_order_interval_seconds=self.monitor_expected_order_interval_seconds)
+            expected_order_interval_seconds=self.monitor_expected_order_interval_seconds,
+            log_lead_seconds=self.monitor_log_lead_seconds, log_tail_seconds=self.monitor_log_tail_seconds)
         if fields:
             self.logger.writer.update_identity(**fields)
 
@@ -703,9 +707,11 @@ class TradeLogStrategy(Strategy):
         # These are public instrument facts, not inferred trading units. The
         # server still validates its registered source/instrument profile.
         facts = dict(public_fields(instrument, ('id', 'base_currency', 'quote_currency', 'settlement_currency',
-            'price_precision', 'size_precision', 'price_increment', 'size_increment',
+            'price_precision', 'size_precision', 'price_increment', 'size_increment', 'lot_size',
             'multiplier', 'is_inverse', 'asset_class', 'instrument_class')),
             public_type=type(instrument).__name__)
+        if facts.get('lot_size') is None:
+            del facts['lot_size']
         from .log.declared import quantity_unit as unit_of
         unit = unit_of(facts['public_type'], facts.get('base_currency'), facts.get('quote_currency'))
         if unit is not None:

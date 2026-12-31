@@ -121,7 +121,7 @@ def test_store_run_declares_identity_calendar_benchmark_and_serves_account_clock
             declared.append((host.logger.settings.source, host.logger.settings.strategy_id,
                              host.monitor_calendar, host.monitor_benchmark_instrument,
                              host.monitor_display_name, host.monitor_timezone, host.monitor_market,
-                             host.monitor_trading_calendar))
+                             host.monitor_trading_calendar, host.monitor_log_lead_seconds, host.monitor_log_tail_seconds))
 
     value = store(tmp_path, account_provider="native")
     value.subscribe_quotes(instrument.id)
@@ -153,11 +153,12 @@ def test_store_run_declares_identity_calendar_benchmark_and_serves_account_clock
     monkeypatch.setattr(value, "_build_node", ReplayNode)
     engine.run(monitor={"source": "TESTSRC", "strategy_id": "sheet-strategy", "account_id": "DU1",
                         "calendar": "XNYS", "benchmark": "SPY.ARCA", "display_name": "SP500", "timezone": "America/New_York",
-                        "market": "US", "trading_calendar": "trading_days"})
+                        "market": "US", "trading_calendar": "trading_days", "log_lead_seconds": 1500,
+                        "log_tail_seconds": 900})
     now, fresh_enough, too_old, owned, everyone = api[0]
     assert now > 0 and fresh_enough is True and too_old is False and owned == [] and everyone == []
     assert declared[0] == ("TESTSRC", "sheet-strategy", "XNYS", "SPY.ARCA", "SP500", "America/New_York", "US",
-                           "trading_days")
+                           "trading_days", 1500, 900)
     assert seen and seen[0][0]["ts_init"] > 0 and seen[0][1]["bid"] == 999.5 and seen[0][1]["mid"] == 1000.0
     assert seen[0][2] == 1000000.0
 
