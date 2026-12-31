@@ -440,10 +440,12 @@ def test_a_broker_position_that_arrives_late_is_looked_at_again_before_it_is_onl
     assert reported == ['adds', 'never']
 
 
-def test_after_segment_gc_an_accepted_orders_ids_are_still_known_and_bounded(tmp_path):
+def test_after_segment_gc_an_accepted_orders_ids_are_still_known_and_bounded(tmp_path, monkeypatch):
     from dataclasses import replace
+    from leafquant_monitor import recovery
     from leafquant_monitor.recovery import RecoveryIndex
     from tests.log_events import order_accepted
+    monkeypatch.setattr(recovery, 'RECENT_ORDERS', 3)
     state = _state(tmp_path, 'ids')
     settings = replace(MonitorSettings('TESTSRC', 'ic-test', '123', str(state), framework_strategy_id='IC-001',
                                        framework_account_id='TESTSRC-123'), capacity=3)

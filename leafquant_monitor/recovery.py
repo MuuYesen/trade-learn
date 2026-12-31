@@ -18,6 +18,7 @@ KINDS={'order_intent','order_filled','order_fill_voided'}
 RETENTION_SECONDS=30*24*3600
 MAX_BYTES=640*1024*1024
 IDENTITY_FACTOR=3
+RECENT_ORDERS=4096  # accepted orders whose ids are kept (MonitorSettings.capacity's default, the same day of orders)
 
 
 class RecoveryIndex:
@@ -86,7 +87,7 @@ class RecoveryIndex:
         if self.path.is_symlink():raise ValueError('unsafe strategy recovery index')
         db=sqlite3.connect(self.path)
         os.chmod(self.path,0o600);db.execute('PRAGMA synchronous=FULL')
-        # Of an accepted order only its two ids are kept, for the most recent ``capacity`` orders: enough to recognise an
+        # Of an accepted order only its two ids are kept, for the most recent RECENT_ORDERS: enough to recognise an
         # own order that fills while the process is down, at a few hundred KB instead of a line per order for 30 days.
         db.execute('CREATE TABLE IF NOT EXISTS recent_orders(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,client_id TEXT UNIQUE NOT NULL,venue_id TEXT)')
         db.executescript('CREATE TABLE IF NOT EXISTS binding(value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS facts(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,record_id TEXT UNIQUE NOT NULL,body TEXT NOT NULL);')
@@ -138,7 +139,7 @@ class RecoveryIndex:
                 if db.execute('SELECT count(*) FROM facts').fetchone()[0]>self.settings.max_event_history*IDENTITY_FACTOR:
                     raise BufferError('strategy recovery identity capacity exhausted')
                 db.execute('DELETE FROM recent_orders WHERE ordinal<=(SELECT max(ordinal) FROM recent_orders)-?',
-                           (self.settings.capacity,))
+                           (RECENT_ORDERS,))
         finally:db.close()
         from .filesystem import sync_committed_database
         sync_committed_database(self.path)
