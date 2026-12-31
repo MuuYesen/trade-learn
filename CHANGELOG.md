@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Fixed
+- 日志发送登记(monitor binding)不再受本机时钟偏差影响:有效期与 STS 签名时间都取平台时间(响应 `Date` 头),虚拟机时钟漂移不会再让登记被本机拒绝;本机校验拒绝时单独提示是哪一项(含时钟偏差秒数)并最长 30 秒重试一次,不再一律报 `binding_unavailable`。
+
 #### Changed
 - `annual_risk`：日收益样本不足 `MIN_ANNUAL_SAMPLES`（20）时，年化波动与夏普/索提诺/卡玛一律不给值（原因码 `insufficient_annualization_samples`）。
 
