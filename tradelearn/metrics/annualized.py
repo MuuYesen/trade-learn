@@ -1,6 +1,7 @@
 """Annualised risk ratios of a daily-return sample under one publication rule.
 
-Volatility is always reported when computable; Sharpe/Sortino/Calmar need an annualised volatility
+Fewer than ``MIN_ANNUAL_SAMPLES`` daily returns annualise nothing (a few days say little about a year).
+Beyond that volatility is reported when computable; Sharpe/Sortino/Calmar need an annualised volatility
 of at least ``MIN_ANNUAL_VOLATILITY`` (a near-constant series makes them astronomically large and
 meaningless). Every value is ``(value, reason)``; ``reason`` is ``None`` for a value and a stable
 code otherwise.
@@ -13,6 +14,7 @@ import pandas as pd
 from .risk import calmar, sharpe, sortino, volatility
 
 MIN_ANNUAL_VOLATILITY = 0.001
+MIN_ANNUAL_SAMPLES = 20
 
 INSUFFICIENT_SAMPLES = "insufficient_annualization_samples"
 MISSING_PERIODS = "missing_registered_annualization_periods"
@@ -31,7 +33,7 @@ def annual_risk(samples, periods, *, ratios=("sharpe", "sortino", "calmar")):
     samples = list(samples)
     common = (
         INSUFFICIENT_SAMPLES
-        if len(samples) < 2
+        if len(samples) < MIN_ANNUAL_SAMPLES
         else MISSING_PERIODS
         if isinstance(periods, bool) or not isinstance(periods, int) or periods <= 0
         else None
