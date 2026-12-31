@@ -246,7 +246,8 @@
         "commission": "str",
         "position_id": "str",
         "liquidity_side": "str",
-        "reconciliation": "bool"
+        "reconciliation": "bool",
+        "origin": "str"
       },
       "extra": "allow"
     },

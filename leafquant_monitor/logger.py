@@ -173,6 +173,7 @@ class TradeLogger:
         self._pending_submits = {}
         self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
+        self._recovered_until_ns = 0  # the newest record a previous run left
         self._last_snapshot = None   # (fingerprint, observed_ns) of the last written account_snapshot
         self._budget_checks = 0
         self._budget_warned = False
@@ -185,6 +186,9 @@ class TradeLogger:
         self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted,
                                 on_record=None if self._console is None else self._emit_console)
         self._restore_fill_revisions()
+        # Broker fills read back from the node cache count only from where the previous run stopped writing (a minute of
+        # overlap for what it had not read yet), or from this start: never the account's older history.
+        self.broker_fill_floor_ns = (self._recovered_until_ns - 60 * 10**9 if self._recovered_until_ns else time.time_ns())
         self.sender = None
         if settings.sender_config is not None:
             from .sender import BackgroundSender
@@ -231,6 +235,26 @@ class TradeLogger:
         known = cid in self._order_traces or cid in self._order_references or any(k[1] == cid for k in self._fills)
         return 'keep' if known else 'unrecognised'
 
+    def has_execution(self, instrument_id, trade_id):
+        """Whether this trade of the instrument is recorded, under whatever client order id."""
+        instrument_id, trade_id = str(instrument_id), str(trade_id)
+        return any(key[0] == instrument_id and key[2] == trade_id for key in self._fills)
+
+    def holds_position(self, position_id):
+        """Whether this log recorded a fill of the position: the position is one this strategy traded."""
+        position_id = str(position_id)
+        return any(entry['fields'].get('position_id') == position_id for entry in self._fills.values())
+
+    def net_quantity(self, instrument_id):
+        """Signed quantity of the recorded fills of one instrument (buys positive): what this strategy holds by its own log."""
+        total = Decimal(0)
+        for entry in self._fills.values():
+            fields = entry['fields']
+            if fields.get('instrument_id') == str(instrument_id) and fields.get('quantity') is not None:
+                sign = -1 if str(fields.get('side')).endswith('SELL') else 1
+                total += sign * Decimal(str(fields['quantity']))
+        return total
+
     def _restore_fill_revisions(self):
         # Recovery happens before strategy startup, never on a trading callback.
         # Keep a bounded recent index; old raw segments remain authoritative.
@@ -250,6 +274,8 @@ class TradeLogger:
             if len(raw) > 96 * 1024:
                 raise ValueError('corrupt durable source segment')
             line = json.loads(raw)
+            if type(line.get('obs')) is int:
+                self._recovered_until_ns = max(self._recovered_until_ns, line['obs'])
             if 'schema_version' in line:
                 raise ValueError('a legacy-format line is in the state directory; migrate or remove it before starting')
             kind, p = line.get('kind', ''), line.get('p', {})
@@ -302,7 +328,7 @@ class TradeLogger:
         fields = dict(client_order_id=p.get('client_order_id'), venue_order_id=p.get('venue_order_id'),
                       trade_id=p.get('trade_id'), instrument_id=p.get('instrument_id'), side=p.get('order_side'),
                       quantity=p.get('last_qty'), price=p.get('last_px'), currency=p.get('currency'),
-                      event_id=p.get('event_id'), voided_qty=p.get('voided_qty'))
+                      event_id=p.get('event_id'), voided_qty=p.get('voided_qty'), position_id=p.get('position_id'))
         commission = p.get('commission')
         if commission:
             amount, _, currency = commission.partition(' ')
@@ -544,7 +570,10 @@ class TradeLogger:
             payload['trace_id'] = trace
         return self._emit('order_intent', payload, observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns)
 
-    def record_event(self, kind, event, *, observed_ts_ns=None, observed_mono_ns=None, extra=None):
+    def record_event(self, kind, event, *, observed_ts_ns=None, observed_mono_ns=None, extra=None, origin=None):
+        """``origin='broker'``: a fill the broker made on this strategy's holdings without an order of the strategy (Nautilus
+        books it to the EXTERNAL actor). It is recorded under this strategy, keeps the native client order id, and says where
+        it came from."""
         if not hasattr(type(event), 'to_dict'):
             return None  # no official serialisation (PositionOpened/Changed/Closed): derived from fills + account_snapshot
         if self.settings.framework_strategy_id is not None and getattr(event, 'strategy_id', None) is None:
@@ -553,9 +582,11 @@ class TradeLogger:
                     'account_id': self.settings.framework_account_id or self.settings.account_id}
         for field, expected in bindings.items():
             value = getattr(event, field, None)
-            if value is not None and str(value) != expected:
+            if value is not None and str(value) != expected and not (origin and field == 'strategy_id'):
                 raise ValueError('event identity does not match connector binding')
         fields = public_fields(event, EVENT_FIELDS)
+        if origin:
+            fields['strategy_id'] = bindings['strategy_id']
         if self.settings.framework_strategy_id is not None:
             fields['framework_strategy_id'] = fields['strategy_id']
         if self.settings.framework_account_id is not None:
@@ -654,6 +685,8 @@ class TradeLogger:
             ext['order_reference'] = fields['order_reference']
         payload = order_event_payload(public_value(body), {k: fields.get(k) for k in (
             'revision', 'correction_of', 'correction_kind', 'execution_source_ts_ns')})
+        if origin:
+            payload.update(strategy_id=bindings['strategy_id'], origin=origin)
         record_id = self._emit(kind, payload, source_ts_ns=getattr(event, 'ts_event', None),
                                observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns, ext=ext or None)
         fact = dict(record_id=record_id, run_id=self.run_id)
