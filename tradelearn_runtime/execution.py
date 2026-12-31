@@ -1198,6 +1198,14 @@ class _RuntimeBridge(RiskGateway):
         components=getattr(self.frontend,'_cerebro_components',None)
         if applied and components is not None:
             components.native_order(event,self.frontend_broker._orders[str(event.client_order_id)])
+        self._expire_frontend_orders()
+
+    def _expire_frontend_orders(self):
+        def held():
+            positions=_RuntimeBridge._read_cache(self).positions_open(strategy_id=self._callback_strategy_id)
+            return [oid for position in positions for oid in (position.opening_order_id,position.closing_order_id)
+                    if oid is not None]
+        self.frontend_broker.expire_orders(held)
 
     def _project_pending_order(self, event, status):
         """Pending callbacks run while rc7 mutably borrows its cache.

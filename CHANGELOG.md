@@ -17,6 +17,7 @@
 
 #### Changed
 - 订单记录按时间清理,不按条数:订单参考价、成交身份、恢复索引在订单最后一条记录 3 天后丢弃(`MonitorSettings.history_retention_seconds`,原 30 天),未了结订单不丢。删除 `max_event_history` 及所有「超条数报错/拒启」(**接口变更**);持仓账本另存(`books.json`),旧成交清掉后重启仍准确。
+- 实盘 broker 的订单历史同一条规则:了结满 3 天的订单从内存清掉(`get_orders_history` 实盘只含近 3 天;未了结、父子/OCO 组内仍有未了结、开出或最后改动仍持有仓位的订单保留;回测保留全部),broker 落盘历史保留期由 30 天改 3 天。
 - `NautilusStore` 默认打开 Nautilus 缓存清理:每 15 分钟清掉了结满 60 分钟的订单、持仓和账户事件;节点配置里显式给的值优先。
 - 报告的回撤表与月度表改由 `drawdown_episodes`、`monthly_returns` 生成（数值不变），删除 `report.analytics` 的 `top_drawdowns`、`monthly_returns_matrix`；换手图改名「Daily Traded Notional / Equity」（数值不变，它是双边成交额/权益，不是单边换手率）。
 

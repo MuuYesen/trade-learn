@@ -16,6 +16,7 @@ from weakref import WeakValueDictionary
 import pandas as pd
 
 from tradelearn.backtest.models import Order
+from tradelearn.core.retention import ORDER_RETENTION_SECONDS
 
 from .durable_history import DurabilityUnavailable, DurableHistory
 
@@ -164,7 +165,7 @@ def restore_seen(rows):
     return {_restore_key(row[0]): _restore_payload(row[1]) for row in rows}
 
 
-RETENTION_SECONDS = 30 * 24 * 3600
+RETENTION_SECONDS = ORDER_RETENTION_SECONDS
 SWEEP_INTERVAL_S = 600.0
 
 

@@ -8,11 +8,13 @@ from itertools import count
 from contextlib import contextmanager
 from threading import get_ident
 import math
+import time
 from decimal import Decimal
 import uuid
 from tradelearn.backtest.models import Order
 from tradelearn.backtest.order_observation import current_submission, signal_fields
 from tradelearn.core.broker_contracts import OrderRequest
+from tradelearn.core.retention import ORDER_RETENTION_SECONDS
 from tradelearn.core.execution_algo import (
     EXECUTION_CONTROL_KEYS, TWAP_ALGORITHM_ID, ExecutionBroker, resolve_order_execution,
 )
@@ -73,6 +75,8 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         self._owners = {}
         self._seen = {}
         self._void_event_payloads = {}
+        self._closed_ns = {}         # client order id -> when it was first seen closed
+        self._next_expiry_ns = 0
         self._unresolved = set()
         self._recovery_blocks = set()
         self._history_spill = None
@@ -138,13 +142,46 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
 
     def _notify(self,owner,order):
         oid=order.info['client_oid']
-        if order.alive():self._active_orders[oid]=order
-        else:self._active_orders.pop(oid,None)
+        if order.alive():
+            self._active_orders[oid]=order
+            self._closed_ns.pop(oid,None)
+        else:
+            self._active_orders.pop(oid,None)
+            self._closed_ns.setdefault(oid,time.time_ns())
         self.runtime.step_broker(order,kind='order',owner=owner)
         components = getattr(self.runtime,'_cerebro_components',None)
         if components is not None:components.order(order)
 
     _supports_order_owner = True
+
+    def expire_orders(self, held_order_ids, now_ns=None):
+        """Forget orders closed for ORDER_RETENTION_SECONDS, at most once a minute (live only; a backtest keeps all).
+
+        Kept however old: open or unresolved orders, every order of a parent/OCO group with one such member, and the
+        orders ``held_order_ids()`` names (they opened or last changed a position still held)."""
+        now_ns = time.time_ns() if now_ns is None else now_ns
+        if now_ns < self._next_expiry_ns:
+            return
+        self._next_expiry_ns = now_ns + 60 * 10**9
+        cutoff = now_ns - ORDER_RETENTION_SECONDS * 10**9
+        aged = {oid for oid, closed_ns in self._closed_ns.items() if closed_ns < cutoff}
+        if not aged:
+            return
+        hot = self._hot_orders()
+        busy = self._unresolved | self._recovery_blocks
+        keep = busy | {str(oid) for oid in held_order_ids()}
+        groups = {getattr(order, '_group_root', None) for oid, order in list(hot.items())
+                  if order.alive() or getattr(order, '_pending_transmit', False) or oid in keep} - {None}
+        dropped = {oid for oid in aged - keep
+                   if oid not in hot or getattr(hot[oid], '_group_root', None) not in groups}
+        for oid in dropped:
+            del self._closed_ns[oid]
+            hot.pop(oid, None)
+            getattr(self._owners, 'hot', self._owners).pop(oid, None)
+            getattr(self._orders, 'hot_seq', {}).pop(oid, None)
+        for history in (getattr(self._seen, 'hot', self._seen), self._void_event_payloads):
+            for key in [key for key in history if key[0] in dropped]:
+                del history[key]
 
     def get_orders_open(self, safe=False, *, owner=None):
         self._check_thread()
@@ -155,6 +192,8 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         return tuple(orders) if owner is not None else orders
 
     def get_orders_history(self):
+        """Orders this run sent. Live keeps the open ones and those closed within the last 3 days
+        (``ORDER_RETENTION_SECONDS``), plus linked orders and those behind a held position; a backtest keeps all."""
         self._check_thread()
         return list(self._orders.values())
 
@@ -477,8 +516,6 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
                         (correction_key in self._seen and self._seen[correction_key][:-1]!=initial_payload)):
                     raise ValueError('conflicting native correction replay')
                 return False
-            if len(self._void_event_payloads)>=4096:
-                raise RuntimeError('native correction retention bound reached; reconciliation required')
             correction=native_void_evidence(native_correction)
             if (correction['client_oid']!=client_oid or correction['event_id']!=event_id or
                     correction['native_status']!=status or float(correction['filled_qty'])!=float(filled_qty) or
@@ -610,8 +647,6 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         from nautilus_trader.model import OrderFillVoided
         history=getattr(self.gateway,'_retained_native_voids',None)
         voids=history(native) if callable(history) else retained_native_voids(native)
-        if len(self._void_event_payloads)+len(voids)>4096:
-            raise RuntimeError('native correction retention bound reached; reconciliation required')
         for event_id,raw in voids.items():self._void_event_payloads[(oid,event_id)]=raw
         if type(native.last_event) is OrderFillVoided:
             order.info['native_correction']=native_void_evidence((native,native.last_event))

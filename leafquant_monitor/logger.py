@@ -17,6 +17,7 @@ import time
 import uuid
 
 from tradelearn.core.observation_clock import monotonic_ns
+from tradelearn.core.retention import ORDER_RETENTION_SECONDS
 from ._diagnostics import LogDiagnostics
 
 from .snapshots import public_fields, public_value
@@ -27,7 +28,6 @@ from .order_window import OrderWindow
 
 
 
-ORDER_RETENTION_SECONDS = 3 * 24 * 3600
 EXECUTION_FIELDS = ('client_order_id', 'venue_order_id', 'instrument_id', 'side', 'quantity', 'price', 'currency',
                     'commission', 'commission_currency', 'position_id', 'revision', 'correction_of', 'correction_kind',
                     'execution_source_ts_ns')
