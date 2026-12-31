@@ -459,3 +459,37 @@ def test_after_segment_gc_an_accepted_orders_ids_are_still_known_and_bounded(tmp
     assert RecoveryIndex.standard(settings).recent_orders() == [('C3', 'V3'), ('C4', 'V4'), ('C5', 'V5')]
     restored = TradeLogger(settings, recorder=_Recorder())
     assert restored.owns_order('x', 'V5') and restored.owns_order('C3', 'x') and not restored.owns_order('C0', 'V0')
+
+
+def test_an_own_close_that_fills_after_the_strategy_stopped_is_recorded_with_its_result(tmp_path):
+    """MT5 12-20: a close accepted, the strategy stops on a submit timeout, the broker fills seconds later."""
+    from nautilus_trader import model as model
+    from tests.log_events import order_accepted
+    position, opening, opened_at, closing, closed_at, venue_order, pnl = SAMPLES['b']
+    state = _state(tmp_path, 'late')
+    _, recorder, _ = _run(state, netting=False, sample='b', broker=False)
+    _logger(state, recorder).record_event('order_accepted', order_accepted(
+        'M-CLOSE', strategy='S-001', account=str(ACCOUNT), instrument='BTCUSD.MT5', venue_order_id=venue_order))
+    opened_ns = _raw(recorder, 'order_filled')[0]['p']['ts_event']
+
+    def reports(now):
+        return ([_order('880001', model.OrderSide.BUY, opened_ns, position=position),
+                 _order(venue_order, model.OrderSide.SELL, now, position=position)],
+                [_fill('880001', opening, model.OrderSide.BUY, opened_at, opened_ns, position=position),
+                 _fill(venue_order, closing, model.OrderSide.SELL, closed_at, now, position=position)], [])
+    filled, [detail], unmatched = _restart(state, recorder, netting=False, reports=reports, held='0.01')
+    assert [(p['trade_id'], p.get('origin')) for p in filled] == [(closing, None)] and not unmatched
+    assert detail['realized']['status'] == 'complete' and Decimal(detail['realized']['amount']) == Decimal(pnl)
+
+
+def test_failed_restarts_do_not_move_the_point_broker_fills_are_read_from(tmp_path):
+    """MT5 12-20: the fill came seconds after the stop, then 22 starts failed before the strategy ran again."""
+    state = _state(tmp_path, 'floor')
+    start = 1_797_000_000 * 10**9
+    logger = _logger(state, recorder := _Recorder())
+    logger.record('heartbeat', {}, observed_ts_ns=start)
+    logger._emit('account_snapshot', dict(state={}, positions=dict(complete=True, reports=[])), observed_ts_ns=start + 10**9)
+    logger.record('heartbeat', {}, observed_ts_ns=start + 20 * 60 * 10**9)   # a later start that never read the account
+    (state / 'segments').mkdir(parents=True, exist_ok=True)
+    (state / 'segments' / '1.log').write_text(''.join(line.rstrip('\n') + '\n' for line in recorder.lines))
+    assert _logger(state, _Recorder()).broker_fill_floor_ns == start + 10**9 - 60 * 10**9

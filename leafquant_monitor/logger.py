@@ -173,7 +173,8 @@ class TradeLogger:
         self._pending_submits = {}
         self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
-        self._recovered_until_ns = 0  # the newest record a previous run left
+        self._watched_until_ns = 0    # the newest account snapshot a previous run wrote: it had read the account up to then
+        self._first_record_ns = 0     # the oldest record of this log still on disk
         # The log's own books, independent of the bounded fill history above: what it holds (open positions and instruments
         # only, voids taken out) and the recent orders it sent, by client and by venue order id.
         self._positions = {}         # position id -> (signed net quantity, average entry price)
@@ -191,9 +192,11 @@ class TradeLogger:
         self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted,
                                 on_record=None if self._console is None else self._emit_console)
         self._restore_fill_revisions()
-        # Broker fills read back from the node cache count only from where the previous run stopped writing (a minute of
-        # overlap for what it had not read yet), or from this start: never the account's older history.
-        self.broker_fill_floor_ns = (self._recovered_until_ns - 60 * 10**9 if self._recovered_until_ns else time.time_ns())
+        # Broker fills read back from the node cache count only from the last account snapshot an earlier run wrote (each one
+        # follows a read of the cache; a minute of overlap): a start that fails before reading the account moves nothing. A log
+        # that never wrote one starts at its oldest record, a new log at this start: never the account's older history.
+        self.broker_fill_floor_ns = (self._watched_until_ns - 60 * 10**9 if self._watched_until_ns
+                                     else self._first_record_ns or time.time_ns())
         self.sender = None
         if settings.sender_config is not None:
             from .sender import BackgroundSender
@@ -314,7 +317,9 @@ class TradeLogger:
                 raise ValueError('corrupt durable source segment')
             line = json.loads(raw)
             if type(line.get('obs')) is int:
-                self._recovered_until_ns = max(self._recovered_until_ns, line['obs'])
+                self._first_record_ns = min(self._first_record_ns or line['obs'], line['obs'])
+                if line.get('kind') == 'account_snapshot':
+                    self._watched_until_ns = max(self._watched_until_ns, line['obs'])
             if 'schema_version' in line:
                 raise ValueError('a legacy-format line is in the state directory; migrate or remove it before starting')
             kind, p = line.get('kind', ''), line.get('p', {})
