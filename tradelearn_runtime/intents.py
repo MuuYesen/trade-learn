@@ -32,6 +32,7 @@ class IntentJournal:
             self._lock.close();raise RuntimeError('intent journal already owned') from None
         try:
             with self._connection() as db:
+                db.execute('PRAGMA journal_mode=WAL')  # a lookup never waits for a write, however slow the disk
                 db.execute('CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
                 row=db.execute("SELECT value FROM metadata WHERE key='identity'").fetchone()
                 if row and row[0]!=identity:raise ValueError('intent identity mismatch')
@@ -44,7 +45,7 @@ class IntentJournal:
 
     def used(self,oid):
         """Whether this client order ID was ever admitted, by this run or an earlier one (nothing is ever deleted).
-        An indexed read on its own connection: it does not wait for the worker's writes."""
+        An indexed read on its own connection (write-ahead journal): it does not wait for the worker's writes."""
         return self._reader.execute('SELECT 1 FROM intents WHERE client_oid=?',(oid,)).fetchone() is not None
 
     @contextmanager

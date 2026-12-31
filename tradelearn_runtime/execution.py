@@ -1,5 +1,6 @@
 """Official rc7 Strategy facade: owns the live frontend on its callback thread."""
 from decimal import Decimal
+import logging
 import math
 import asyncio
 import hashlib
@@ -1169,7 +1170,8 @@ class _RuntimeBridge(RiskGateway):
             # Only an existing admitted parent may receive this native group.
             if oid not in self.frontend_broker._orders:
                 if _RuntimeBridge.used_client_oid(self,oid):
-                    return  # an execution of an order that finished long ago: nothing left to project
+                    logging.getLogger(__name__).warning('late execution of order %s ignored: it finished long ago', oid)
+                    return
                 raise RuntimeError('native execution-spawn lacks admitted frontend primary')
             current=self.frontend_broker._orders[oid]
             if (self._instrument_ids.get(getattr(current.data,'_symbol',current.data._name))!=order.instrument_id
@@ -1240,6 +1242,9 @@ class _RuntimeBridge(RiskGateway):
             if (native is not None and getattr(native,'exec_spawn_id',None) is not None
                     and str(native.exec_spawn_id) in self.frontend_broker._orders):
                 return self._project_order(event)
+            if _RuntimeBridge.used_client_oid(self,oid):
+                logging.getLogger(__name__).warning('late pending event for order %s ignored: it finished long ago', oid)
+                return
             raise RuntimeError('pending native event lacks recovered frontend intent')
         if self._instrument_ids.get(getattr(order.data,'_symbol',order.data._name)) != event.instrument_id:
             raise ValueError('pending native event differs from admitted instrument')

@@ -151,3 +151,34 @@ def test_the_opening_order_is_there_when_the_position_reports_closed_days_later(
         assert seen == [True] and opener[0] not in held_after
     finally:
         engine.dispose()
+
+
+def test_a_generated_id_is_not_looked_up_and_a_lookup_does_not_wait_for_a_stalled_write(tmp_path):
+    import sqlite3
+    journal = IntentJournal(tmp_path / 'intents.sqlite', identity='x')
+    journal.prepare('A', {})
+    writer = sqlite3.connect(journal.path)
+    writer.execute('BEGIN EXCLUSIVE')  # a write stuck on a slow disk
+    writer.execute("INSERT INTO intents(client_oid,payload) VALUES('B','{}')")
+    started = time.perf_counter()
+    assert journal.used('A') and not journal.used('B')
+    assert time.perf_counter() - started < .2
+    writer.rollback()
+    writer.close()
+    journal.close()
+
+
+def test_a_late_pending_event_of_a_forgotten_order_is_ignored(caplog):
+    pytest.importorskip('nautilus_trader')
+    from tradelearn_runtime.execution import _RuntimeBridge
+
+    host = SimpleNamespace(
+        frontend_broker=SimpleNamespace(_orders={}), _account_id='A', _callback_strategy_id='S', _instrument_ids={'X': 'I'},
+        intent_journal=SimpleNamespace(used=lambda oid: oid == 'done'),
+        _callback_cache=SimpleNamespace(order=lambda cid: None))
+    event = SimpleNamespace(account_id='A', strategy_id='S', instrument_id='I', client_order_id='done')
+    _RuntimeBridge._project_pending_order(host, event, 'PENDING_CANCEL')
+    assert 'ignored' in caplog.text
+    event.client_order_id = 'never-seen'
+    with pytest.raises(RuntimeError, match='lacks recovered frontend intent'):
+        _RuntimeBridge._project_pending_order(host, event, 'PENDING_CANCEL')

@@ -303,8 +303,10 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
             tif = str(tif_value if tif_value is not None else (effective_valid if effective_valid is not None else 'gtc')).lower()
             if tif not in ('day','gtc','ioc','fok'):
                 raise ValueError('unsupported live time-in-force')
-        oid = kwargs.pop('client_oid',None) or str(uuid.uuid4())
-        if oid in self._orders or self._used_before(oid) or self.gateway.lookup_order(oid) is not None:
+        given = kwargs.pop('client_oid',None)
+        oid = given or str(uuid.uuid4())
+        # A generated ID is new by construction; only one the caller chose can have been used before.
+        if oid in self._orders or (given and self._used_before(oid)) or self.gateway.lookup_order(oid) is not None:
             raise ValueError('client order ID reuse requires reconciliation, not resubmission')
         request = OrderRequest(getattr(data,'_symbol',data._name),'buy' if side==Order.Buy else 'sell',float(size),
                                {Order.Market:'market',Order.Limit:'limit',Order.Stop:'stop',Order.StopLimit:'stop_limit',Order.StopTrail:'stop_trail',Order.StopTrailLimit:'stop_trail_limit'}[exectype],
