@@ -173,6 +173,13 @@ class TradeLogger:
         self._pending_submits = {}
         self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
+        self._watched_until_ns = 0    # the newest account snapshot a previous run wrote: it had read the account up to then
+        self._first_record_ns = 0     # the oldest record of this log still on disk
+        # The log's own books, independent of the bounded fill history above: what it holds (open positions and instruments
+        # only, voids taken out) and the recent orders it sent, by client and by venue order id.
+        self._positions = {}         # position id -> (signed net quantity, average entry price)
+        self._holdings = {}          # instrument id -> signed net quantity
+        self._own_orders = OrderedDict()
         self._last_snapshot = None   # (fingerprint, observed_ns) of the last written account_snapshot
         self._budget_checks = 0
         self._budget_warned = False
@@ -185,6 +192,11 @@ class TradeLogger:
         self.writer = LogWriter(self.run_id, self._run_identity(), self._append_counted,
                                 on_record=None if self._console is None else self._emit_console)
         self._restore_fill_revisions()
+        # Broker fills read back from the node cache count only from the last account snapshot an earlier run wrote (each one
+        # follows a read of the cache; a minute of overlap): a start that fails before reading the account moves nothing. A log
+        # that never wrote one starts at its oldest record, a new log at this start: never the account's older history.
+        self.broker_fill_floor_ns = (self._watched_until_ns - 60 * 10**9 if self._watched_until_ns
+                                     else self._first_record_ns or time.time_ns())
         self.sender = None
         if settings.sender_config is not None:
             from .sender import BackgroundSender
@@ -228,8 +240,59 @@ class TradeLogger:
             return 'synthetic'
         if (str(event.instrument_id), cid, str(event.trade_id)) in self._fills:
             return 'replay'
-        known = cid in self._order_traces or cid in self._order_references or any(k[1] == cid for k in self._fills)
+        known = (self.owns_order(cid, getattr(event, 'venue_order_id', '')) or cid in self._order_traces
+                 or cid in self._order_references or any(k[1] == cid for k in self._fills))
         return 'keep' if known else 'unrecognised'
+
+    def has_execution(self, instrument_id, trade_id):
+        """Whether this trade of the instrument is recorded, under whatever client order id."""
+        instrument_id, trade_id = str(instrument_id), str(trade_id)
+        return any(key[0] == instrument_id and key[2] == trade_id for key in self._fills)
+
+    def held_position(self, position_id):
+        """``(signed net quantity, average entry price)`` the log still holds in the position, or None."""
+        return self._positions.get(str(position_id))
+
+    def net_quantity(self, instrument_id):
+        """Signed quantity the log holds of one instrument (buys positive, voided fills taken out)."""
+        return self._holdings.get(str(instrument_id), Decimal(0))
+
+    def owns_order(self, client_order_id, venue_order_id):
+        """Whether the log sent this order: by its client order id or the venue's id of it."""
+        return str(client_order_id) in self._own_orders or f'venue:{venue_order_id}' in self._own_orders
+
+    def _remember_order(self, fields):
+        for key in (fields.get('client_order_id'),
+                    fields.get('venue_order_id') and f"venue:{fields['venue_order_id']}"):
+            if key:
+                self._own_orders[str(key)] = None
+                self._own_orders.move_to_end(str(key))
+        while len(self._own_orders) > 2 * self.settings.capacity:  # two ids per order
+            self._own_orders.popitem(last=False)
+
+    def _book(self, fields, quantity=None):
+        """Apply one execution to the log's books; ``quantity`` (a void) takes that much of it back."""
+        if fields.get('quantity') is None or fields.get('price') is None:
+            return
+        sign = -1 if str(fields.get('side')).endswith('SELL') else 1
+        change = sign * Decimal(str(fields['quantity'])) if quantity is None else -sign * Decimal(str(quantity))
+        price = Decimal(str(fields['price']).split(' ')[0])
+        instrument, position = str(fields.get('instrument_id')), fields.get('position_id')
+        net = self._holdings.get(instrument, Decimal(0)) + change
+        self._holdings[instrument] = net
+        if not net:
+            del self._holdings[instrument]
+        if not position:
+            return
+        held, average = self._positions.get(str(position), (Decimal(0), price))
+        net = held + change
+        if quantity is None and (not held or (held > 0) == (change > 0)):
+            average = (abs(held) * average + abs(change) * price) / abs(net)
+        elif quantity is None and held and net and (net > 0) != (held > 0):
+            average = price
+        self._positions[str(position)] = (net, average)
+        if not net:
+            del self._positions[str(position)]
 
     def _restore_fill_revisions(self):
         # Recovery happens before strategy startup, never on a trading callback.
@@ -244,12 +307,19 @@ class TradeLogger:
         # fill revisions of the previous one (a run_start without the keys is a binding of None).
         identity = {k: getattr(self.settings, k) for k in (
             'source', 'strategy_id', 'account_id', 'framework_strategy_id', 'framework_account_id')}
+        booked = set()  # a record kept by the recovery index may still be in its segment: book each execution once
+        for client_id, venue_id in RecoveryIndex.standard(self.settings).recent_orders():
+            self._remember_order(dict(client_order_id=client_id, venue_order_id=venue_id))
         for raw in durable_records():
             if not raw.endswith(b'\n'):
                 continue  # Interrupted tail is archive-only, never a recovered business fact.
             if len(raw) > 96 * 1024:
                 raise ValueError('corrupt durable source segment')
             line = json.loads(raw)
+            if type(line.get('obs')) is int:
+                self._first_record_ns = min(self._first_record_ns or line['obs'], line['obs'])
+                if line.get('kind') == 'account_snapshot':
+                    self._watched_until_ns = max(self._watched_until_ns, line['obs'])
             if 'schema_version' in line:
                 raise ValueError('a legacy-format line is in the state directory; migrate or remove it before starting')
             kind, p = line.get('kind', ''), line.get('p', {})
@@ -258,6 +328,8 @@ class TradeLogger:
                     raise ValueError('source segment identity differs from connector binding')
                 continue
             record_id = f"{line['run']}:{line['seq']}"
+            if (kind == 'order_intent' or kind.startswith('order_')) and p.get('origin') is None:
+                self._remember_order(p)
             if kind == 'order_intent' and p.get('reference_id'):
                 cid = p['client_order_id']
                 reference = self._validate_reference(dict(
@@ -290,6 +362,13 @@ class TradeLogger:
             execution = self._execution_key(fields)
             old = self._fills.get(execution)
             revision = fields.get('revision', 0)
+            once = hash((execution, revision, kind))  # an int per execution: startup only, but a month of them
+            if once not in booked:
+                booked.add(once)
+                if kind == 'order_filled' and old is None:
+                    self._book(fields)
+                elif kind == 'order_fill_voided' and old is not None:
+                    self._book(old['fields'], fields.get('voided_qty') or old['fields'].get('quantity'))
             if old is None or revision > old['revision']:
                 self._fills[execution] = dict(event_id=fields['event_id'], revision=revision, fields=fields)
                 self._fills.move_to_end(execution)
@@ -302,7 +381,7 @@ class TradeLogger:
         fields = dict(client_order_id=p.get('client_order_id'), venue_order_id=p.get('venue_order_id'),
                       trade_id=p.get('trade_id'), instrument_id=p.get('instrument_id'), side=p.get('order_side'),
                       quantity=p.get('last_qty'), price=p.get('last_px'), currency=p.get('currency'),
-                      event_id=p.get('event_id'), voided_qty=p.get('voided_qty'))
+                      event_id=p.get('event_id'), voided_qty=p.get('voided_qty'), position_id=p.get('position_id'))
         commission = p.get('commission')
         if commission:
             amount, _, currency = commission.partition(' ')
@@ -535,6 +614,7 @@ class TradeLogger:
         """One ``order_intent`` per order, written BEFORE the order reaches Nautilus. ``decision`` is the TL entry
         (clocks + market callback), absent for SDK-origin submissions; the quote comes from the bound reference."""
         cid = request['client_order_id']
+        self._remember_order(dict(client_order_id=cid))
         reference = self._order_references.get(cid)
         payload = order_intent_payload(request, dispatch, decision=decision, reference=reference, details=details)
         if reference is not None:
@@ -544,7 +624,11 @@ class TradeLogger:
             payload['trace_id'] = trace
         return self._emit('order_intent', payload, observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns)
 
-    def record_event(self, kind, event, *, observed_ts_ns=None, observed_mono_ns=None, extra=None):
+    def record_event(self, kind, event, *, observed_ts_ns=None, observed_mono_ns=None, extra=None, origin=None,
+                     adopt=False):
+        """A fill Nautilus books to the EXTERNAL actor is recorded under this strategy, keeping the native client order id:
+        ``adopt`` for one of the strategy's own orders (read back after a restart), ``origin='broker'`` for one the broker made
+        on the strategy's holdings without any order of it."""
         if not hasattr(type(event), 'to_dict'):
             return None  # no official serialisation (PositionOpened/Changed/Closed): derived from fills + account_snapshot
         if self.settings.framework_strategy_id is not None and getattr(event, 'strategy_id', None) is None:
@@ -553,9 +637,11 @@ class TradeLogger:
                     'account_id': self.settings.framework_account_id or self.settings.account_id}
         for field, expected in bindings.items():
             value = getattr(event, field, None)
-            if value is not None and str(value) != expected:
+            if value is not None and str(value) != expected and not ((origin or adopt) and field == 'strategy_id'):
                 raise ValueError('event identity does not match connector binding')
         fields = public_fields(event, EVENT_FIELDS)
+        if origin or adopt:
+            fields['strategy_id'] = bindings['strategy_id']
         if self.settings.framework_strategy_id is not None:
             fields['framework_strategy_id'] = fields['strategy_id']
         if self.settings.framework_account_id is not None:
@@ -654,12 +740,25 @@ class TradeLogger:
             ext['order_reference'] = fields['order_reference']
         payload = order_event_payload(public_value(body), {k: fields.get(k) for k in (
             'revision', 'correction_of', 'correction_kind', 'execution_source_ts_ns')})
+        if origin or adopt:
+            payload['strategy_id'] = bindings['strategy_id']
+        if origin:
+            payload['origin'] = origin
         record_id = self._emit(kind, payload, source_ts_ns=getattr(event, 'ts_event', None),
                                observed_ts_ns=observed_ts_ns, observed_mono_ns=observed_mono_ns, ext=ext or None)
         fact = dict(record_id=record_id, run_id=self.run_id)
         # Advance only after queue admission. A rejected append must be safe to
         # retry against the last accepted correction parent, including voids.
+        if kind.startswith('order_') and not origin:
+            self._remember_order({k: None if fields.get(k) is None else str(fields[k]) for k in ('client_order_id', 'venue_order_id')})
         if kind in ('order_filled', 'order_fill_voided') and trade and event_id:
+            text = {k: None if v is None else str(v) for k, v in fields.items()}
+            if replay is None:
+                if kind == 'order_filled' and previous is None:
+                    self._book(text)
+                elif kind == 'order_fill_voided' and previous is not None:
+                    before = {k: None if v is None else str(v) for k, v in previous['fields'].items()}
+                    self._book(before, text.get('voided_qty') or before.get('quantity'))
             self._fill_events[event_id] = dict(fields)
             if hasattr(self._fill_events, 'acknowledge'):
                 self._fill_events.acknowledge(event_id, fact['record_id'], accepted=self._history_accepted)
