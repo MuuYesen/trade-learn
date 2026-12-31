@@ -106,8 +106,8 @@ class BoundedPackedHistory(MutableMapping):
     def expire(self, now_ns=None):
         """Drop cold identities older than the retention window and give the pages back.
 
-        The window equals the raw-log retention, so an expired identity can no longer be replayed from any
-        durable source; the index stays a sliding window instead of growing for the life of the strategy.
+        Identities of orders that are still open are written again by the logger, so they never get this old; the
+        index stays a sliding window instead of growing for the life of the strategy.
         """
         if not self._retention_ns or (self._store is None and not self._index_path.is_file()):
             return 0

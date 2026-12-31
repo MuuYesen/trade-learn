@@ -23,7 +23,18 @@ from .snapshots import public_fields, public_value
 from .log.emit import bar_payload, order_event_payload, order_intent_payload, without_nulls
 from .log.render import ConsoleLogEmitter
 from .log.writer import LogWriter
+from .order_window import OrderWindow
 
+
+
+ORDER_RETENTION_SECONDS = 3 * 24 * 3600
+EXECUTION_FIELDS = ('client_order_id', 'venue_order_id', 'instrument_id', 'side', 'quantity', 'price', 'currency',
+                    'commission', 'commission_currency', 'position_id', 'revision', 'correction_of', 'correction_kind',
+                    'execution_source_ts_ns')
+
+
+def _execution_facts(fields):
+    return {k: fields[k] for k in EXECUTION_FIELDS if fields.get(k) is not None}
 
 
 class _PackedHistory(MutableMapping):
@@ -71,12 +82,12 @@ class MonitorSettings:
     capacity: int = 4096
     segment_bytes: int = 8 * 1024 * 1024
     max_disk_bytes: int = 1024 * 1024 * 1024
-    max_event_history: int = 100_000
     history_hot_limit: int = 0
     history_spill_batch: int = 32
     history_index_max_bytes: int = 64 * 1024 * 1024
-    # Spilled identities (and recovery facts) older than this are dropped; equals the raw-log retention.
-    history_retention_seconds: int = 30 * 24 * 3600
+    # An order's facts (reference, fill identities, recovery index) are dropped this long after its last record, never
+    # while it is open. The one place this is set; longer than any adapter's start-up reconciliation look-back (MT5 24 h).
+    history_retention_seconds: int = ORDER_RETENTION_SECONDS
     archive_window_seconds: int = 300
     # Sender gets a separate private config. A URL alone grants no permission.
     sender_config: str | None = None
@@ -94,7 +105,7 @@ class MonitorSettings:
         if self.account_source != 'framework':
             raise ValueError('invalid account observation source')
         if any(type(v) is not int or v <= 0 for v in (self.heartbeat_seconds, self.account_seconds,
-                self.capacity, self.segment_bytes, self.max_disk_bytes, self.max_event_history,
+                self.capacity, self.segment_bytes, self.max_disk_bytes,
                 self.archive_window_seconds)):
             raise ValueError('positive monitor budgets required')
         if self.account_poll is not None and type(self.account_poll) is not bool:
@@ -102,8 +113,6 @@ class MonitorSettings:
         if type(self.history_hot_limit) is not int or self.history_hot_limit < 0:
             raise ValueError('non-negative history hot limit required')
         if self.history_hot_limit > 0:
-            if self.history_hot_limit > self.max_event_history:
-                raise ValueError('history hot limit cannot exceed max event history')
             if type(self.history_spill_batch) is not int or self.history_spill_batch < 1:
                 raise ValueError('positive history spill batch required')
             if type(self.history_index_max_bytes) is not int or self.history_index_max_bytes < 1:
@@ -173,13 +182,16 @@ class TradeLogger:
         self._pending_submits = {}
         self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
+        self._window = OrderWindow()
+        self._booked_ns = 0          # the newest record counted into the books below
+        self._last_obs_ns = 0
+        self._next_expiry_ns = 0
         self._watched_until_ns = 0    # the newest account snapshot a previous run wrote: it had read the account up to then
         self._first_record_ns = 0     # the oldest record of this log still on disk
         # The log's own books, independent of the bounded fill history above: what it holds (open positions and instruments
         # only, voids taken out) and the recent orders it sent, by client and by venue order id.
         self._positions = {}         # position id -> (signed net quantity, average entry price)
         self._holdings = {}          # instrument id -> signed net quantity
-        self._own_orders = OrderedDict()
         self._last_snapshot = None   # (fingerprint, observed_ns) of the last written account_snapshot
         self._budget_checks = 0
         self._budget_warned = False
@@ -247,7 +259,7 @@ class TradeLogger:
     def has_execution(self, instrument_id, trade_id):
         """Whether this trade of the instrument is recorded, under whatever client order id."""
         instrument_id, trade_id = str(instrument_id), str(trade_id)
-        return any(key[0] == instrument_id and key[2] == trade_id for key in self._fills)
+        return self._window.has_trade(instrument_id, trade_id)
 
     def held_position(self, position_id):
         """``(signed net quantity, average entry price)`` the log still holds in the position, or None."""
@@ -259,16 +271,41 @@ class TradeLogger:
 
     def owns_order(self, client_order_id, venue_order_id):
         """Whether the log sent this order: by its client order id or the venue's id of it."""
-        return str(client_order_id) in self._own_orders or f'venue:{venue_order_id}' in self._own_orders
+        return self._window.owns(client_order_id, venue_order_id)
 
-    def _remember_order(self, fields):
-        for key in (fields.get('client_order_id'),
-                    fields.get('venue_order_id') and f"venue:{fields['venue_order_id']}"):
-            if key:
-                self._own_orders[str(key)] = None
-                self._own_orders.move_to_end(str(key))
-        while len(self._own_orders) > 2 * self.settings.capacity:  # two ids per order
-            self._own_orders.popitem(last=False)
+    def _remember_order(self, fields, seen_ns=None):
+        if fields.get('client_order_id'):
+            self._window.touch(fields['client_order_id'], seen_ns or time.time_ns(), venue_order_id=fields.get('venue_order_id'), own=True)
+
+    def expire_orders(self, open_ids, now_ns=None):
+        """Once a minute, on the framework thread, with the orders the node still holds open or in flight."""
+        now_ns = time.time_ns() if now_ns is None else now_ns
+        if now_ns < self._next_expiry_ns:
+            return
+        self._next_expiry_ns = now_ns + 60 * 10**9
+        open_ids = {str(cid) for cid in open_ids}
+        cutoff = now_ns - self.settings.history_retention_seconds * 10**9
+        dropped, kept = self._window.expire(cutoff, open_ids, now_ns)
+        for cid, order in dropped:
+            self._order_references.pop(cid, None)
+            self._order_traces.pop(cid, None)
+            for execution in order.executions:
+                self._fills.pop(execution, None)
+            for event_id in order.event_ids:
+                self._fill_events.pop(event_id, None)
+        for cid, order in kept:
+            # written again so that a spilled copy starts a new window too
+            for history, key in ((self._order_references, cid), *((self._fill_events, e) for e in order.event_ids)):
+                value = history.get(key)
+                if value is not None and hasattr(history, 'acknowledge'):
+                    history[key] = value
+                    history.acknowledge(key, f'{self.run_id}:{self.writer.seq}', accepted=self._history_accepted)
+        from .recovery import save_state
+        try:
+            save_state(self.settings, open_ids, booked_ns=self._booked_ns,
+                       positions=self._positions, holdings=self._holdings)
+        except OSError:
+            self._diagnostics.report('order_state_write_failed')
 
     def _book(self, fields, quantity=None):
         """Apply one execution to the log's books; ``quantity`` (a void) takes that much of it back."""
@@ -297,7 +334,7 @@ class TradeLogger:
     def _restore_fill_revisions(self):
         # Recovery happens before strategy startup, never on a trading callback.
         # Keep a bounded recent index; old raw segments remain authoritative.
-        from .recovery import RecoveryIndex
+        from .recovery import RecoveryIndex, load_books
         def durable_records():
             yield from RecoveryIndex.standard(self.settings).records()
             for path in sorted((Path(self.settings.state_dir) / 'segments').glob('*.log')):
@@ -308,8 +345,11 @@ class TradeLogger:
         identity = {k: getattr(self.settings, k) for k in (
             'source', 'strategy_id', 'account_id', 'framework_strategy_id', 'framework_account_id')}
         booked = set()  # a record kept by the recovery index may still be in its segment: book each execution once
-        for client_id, venue_id in RecoveryIndex.standard(self.settings).recent_orders():
-            self._remember_order(dict(client_order_id=client_id, venue_order_id=venue_id))
+        # The books were saved as of one record: only later ones are added, so records past the window may be gone.
+        self._booked_ns, self._positions, self._holdings = load_books(self.settings)
+        saved_ns = self._booked_ns
+        for client_id, venue_id, seen_ns in RecoveryIndex.standard(self.settings).own_orders():
+            self._remember_order(dict(client_order_id=client_id, venue_order_id=venue_id), seen_ns)
         for raw in durable_records():
             if not raw.endswith(b'\n'):
                 continue  # Interrupted tail is archive-only, never a recovered business fact.
@@ -328,8 +368,9 @@ class TradeLogger:
                     raise ValueError('source segment identity differs from connector binding')
                 continue
             record_id = f"{line['run']}:{line['seq']}"
+            seen_ns = line.get('obs') or 0
             if (kind == 'order_intent' or kind.startswith('order_')) and p.get('origin') is None:
-                self._remember_order(p)
+                self._remember_order(p, seen_ns)
             if kind == 'order_intent' and p.get('reference_id'):
                 cid = p['client_order_id']
                 reference = self._validate_reference(dict(
@@ -344,8 +385,7 @@ class TradeLogger:
                 if hasattr(self._order_references, 'acknowledge'):
                     self._order_references.acknowledge(cid, record_id)
                     self._order_references.maybe_spill()
-                if len(self._order_references) > self.settings.max_event_history:
-                    raise ValueError('durable order reference history exceeds configured budget')
+                self._window.touch(cid, seen_ns)
                 self._order_traces[cid] = p.get('trace_id')
                 continue
             if kind not in ('order_filled', 'order_fill_voided'):
@@ -357,23 +397,21 @@ class TradeLogger:
             if hasattr(self._fill_events, 'acknowledge'):
                 self._fill_events.acknowledge(fields['event_id'], record_id)
                 self._fill_events.maybe_spill()
-            if len(self._fill_events) > self.settings.max_event_history:
-                raise ValueError('durable native event history exceeds configured identity budget')
             execution = self._execution_key(fields)
             old = self._fills.get(execution)
             revision = fields.get('revision', 0)
-            once = hash((execution, revision, kind))  # an int per execution: startup only, but a month of them
-            if once not in booked:
+            self._window.touch(execution[1], seen_ns, execution=execution, event_id=fields['event_id'])
+            once = hash((execution, revision, kind))  # an int per execution: startup only, but days of them
+            if once not in booked and seen_ns > saved_ns:
                 booked.add(once)
                 if kind == 'order_filled' and old is None:
                     self._book(fields)
                 elif kind == 'order_fill_voided' and old is not None:
                     self._book(old['fields'], fields.get('voided_qty') or old['fields'].get('quantity'))
+                self._booked_ns = max(self._booked_ns, seen_ns)
             if old is None or revision > old['revision']:
-                self._fills[execution] = dict(event_id=fields['event_id'], revision=revision, fields=fields)
+                self._fills[execution] = dict(event_id=fields['event_id'], revision=revision, fields=_execution_facts(fields))
                 self._fills.move_to_end(execution)
-            while len(self._fills) > self.settings.capacity:
-                self._fills.popitem(last=False)
 
     @staticmethod
     def _fill_fields_of(p):
@@ -451,6 +489,7 @@ class TradeLogger:
         self._budget_checks += 1
         if self._budget_checks % BUDGET_CHECK_EVERY == 1:
             self._enforce_local_budget()
+        self._last_obs_ns = observed_ts_ns
         return f'{self.run_id}:{self.writer.seq}'
 
     def _enforce_local_budget(self):
@@ -680,9 +719,6 @@ class TradeLogger:
                 replay = self._fill_events[event_id]
             else:
                 replay = None
-            if event_id and replay is None and len(self._fill_events) >= self.settings.max_event_history:
-                self._error = 'EventHistoryCapacityExhausted'
-                raise RuntimeError('native event identity budget exhausted; retain source and increase budget before continuing')
             if replay is not None:
                 for name in ('quantity', 'price', 'commission', 'commission_currency', 'client_order_id',
                              'venue_order_id', 'instrument_id', 'side', 'currency', 'voided_qty'):
@@ -750,7 +786,8 @@ class TradeLogger:
         # Advance only after queue admission. A rejected append must be safe to
         # retry against the last accepted correction parent, including voids.
         if kind.startswith('order_') and not origin:
-            self._remember_order({k: None if fields.get(k) is None else str(fields[k]) for k in ('client_order_id', 'venue_order_id')})
+            self._remember_order({k: None if fields.get(k) is None else str(fields[k]) for k in ('client_order_id', 'venue_order_id')},
+                                 self._last_obs_ns)
         if kind in ('order_filled', 'order_fill_voided') and trade and event_id:
             text = {k: None if v is None else str(v) for k, v in fields.items()}
             if replay is None:
@@ -759,6 +796,8 @@ class TradeLogger:
                 elif kind == 'order_fill_voided' and previous is not None:
                     before = {k: None if v is None else str(v) for k, v in previous['fields'].items()}
                     self._book(before, text.get('voided_qty') or before.get('quantity'))
+                self._booked_ns = max(self._booked_ns, self._last_obs_ns)
+            self._window.touch(execution[1], self._last_obs_ns, execution=execution, event_id=event_id)
             self._fill_events[event_id] = dict(fields)
             if hasattr(self._fill_events, 'acknowledge'):
                 self._fill_events.acknowledge(event_id, fact['record_id'], accepted=self._history_accepted)
@@ -766,10 +805,8 @@ class TradeLogger:
             if hasattr(self._fill_events, 'maybe_spill'):
                 self._fill_events.maybe_spill(self._history_durable_watermark)
             if previous is None or fields.get('revision', 0) >= previous['revision']:
-                self._fills[execution] = dict(event_id=event_id, revision=fields.get('revision', 0), fields=dict(fields))
+                self._fills[execution] = dict(event_id=event_id, revision=fields.get('revision', 0), fields=_execution_facts(fields))
                 self._fills.move_to_end(execution)
-            while len(self._fills) > self.settings.capacity:
-                self._fills.popitem(last=False)
         return fact
 
     _PRICE_SIGNAL_EXACT = frozenset({
@@ -876,13 +913,11 @@ class TradeLogger:
                 if {k:old[k] for k in reference}!=reference:
                     raise ValueError('immutable order reference cannot change')
             else:
-                if len(self._order_references)>=self.settings.max_event_history:
-                    self._error='OrderReferenceCapacityExhausted'
-                    raise RuntimeError('exact order reference history budget exhausted; retain source and increase budget')
                 reference_id=self._reference_id(cid,reference,self.run_id)
                 prepared=dict(reference,reference_id=reference_id,reference_revision=0,origin_run_id=self.run_id)
                 # Persisted with the order_intent that is written before the order reaches Nautilus.
         self._order_traces[cid] = trace_id
+        self._window.touch(cid, time.time_ns())
         if prepared is not None:
             self._order_references[cid]=prepared
             if hasattr(self._order_references, 'maybe_spill'):
@@ -897,12 +932,15 @@ class TradeLogger:
         from nautilus_trader.model import AccountId, StrategyId
         native_account = AccountId(account_id)
         account = cache.account(native_account)
+        actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
+        scope = dict(account_id=native_account)  # an own order read back after a restart may sit under EXTERNAL
+        self.expire_orders([o.client_order_id for o in (*cache.orders_open(**scope), *cache.orders_inflight(**scope))],
+                           observed_ts_ns)
         if account is None or getattr(account, 'last_event', None) is None:
             return None
         state = reports.account_state_dict(account.last_event)
         if not state.get('balances'):
             return None  # an empty/failed query result is no account state: never written
-        actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
         orders = cache.orders_open(strategy_id=actor, account_id=native_account)
         order_reports = [reports.order_report(o, account_id=native_account, ts_init=observed_ts_ns) for o in orders]
         positions = cache.positions_open(strategy_id=actor, account_id=native_account)

@@ -5,14 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from leafquant_monitor.recovery import MAX_BYTES, RETENTION_SECONDS, RecoveryIndex
+from leafquant_monitor.recovery import OPEN_ORDERS_FILE, RecoveryIndex
 from tests.windows_private_directory import make_private_test_directory
+
+
+RETENTION_SECONDS = 3 * 24 * 3600
 
 
 def settings(tmp_path, **changes):
     values = dict(source='s', strategy_id='st', account_id='ac', framework_strategy_id=None,
                   framework_account_id=None, state_dir=str(tmp_path), max_disk_bytes=1 << 30,
-                  max_event_history=100_000)
+                  history_retention_seconds=RETENTION_SECONDS)
     return SimpleNamespace(**(values | changes))
 
 
@@ -25,25 +28,28 @@ def fill(index, observed_ns, note='x'):
     return dict(run='run', seq=index, kind='order_filled', obs=observed_ns, p=dict(note=note))
 
 
-def test_standard_index_uses_the_thirty_day_window_and_full_budget(tmp_path):
-    index = RecoveryIndex.standard(settings(tmp_path))
-    assert index.retention_seconds == RETENTION_SECONDS == 30 * 24 * 3600
-    assert index.max_bytes == MAX_BYTES > 64 * 1024 * 1024
+def open_orders(tmp_path, *ids):
+    (tmp_path / OPEN_ORDERS_FILE).write_text(json.dumps(list(ids)))
 
 
-def test_facts_older_than_the_window_are_dropped_not_counted_against_the_budget(tmp_path):
+def kept(index):
+    return [json.loads(line)['seq'] for line in index.records()]
+
+
+def test_standard_index_uses_the_window_of_the_settings(tmp_path):
+    assert RecoveryIndex.standard(settings(tmp_path)).retention_seconds == 3 * 24 * 3600
+
+
+def test_facts_age_out_except_those_of_open_orders_and_volume_never_fails(tmp_path):
     make_private_test_directory(tmp_path)
-    now = time.time_ns()
-    old = now - (RETENTION_SECONDS + 3600) * 1_000_000_000
-    index = RecoveryIndex(settings(tmp_path), retention_seconds=RETENTION_SECONDS, max_bytes=4096)
-    index.preserve(source(tmp_path / 'a.log', [fill(i, now, 'n' * 100) for i in range(5)]))
-    # The first batch uses most of the tiny budget; a new batch only fits once the aged facts are expired.
-    aged = RecoveryIndex(settings(tmp_path), retention_seconds=RETENTION_SECONDS, max_bytes=4096)
-    with pytest.raises(BufferError):
-        aged.preserve(source(tmp_path / 'b.log', [fill(100 + i, now, 'n' * 100) for i in range(40)]))
-    import sqlite3
-    with sqlite3.connect(index.path) as db:
-        db.execute("UPDATE facts SET body=json_set(body,'$.obs',?)", (old,))
-    index.preserve(source(tmp_path / 'c.log', [fill(200 + i, now, 'n' * 100) for i in range(5)]))
-    kept = [f"{json.loads(line)['run']}:{json.loads(line)['seq']}" for line in index.records()]
-    assert kept == [f'run:{200 + i}' for i in range(5)]
+    old = time.time_ns() - (RETENTION_SECONDS + 3600) * 1_000_000_000
+    rows = [dict(run='run', seq=i, kind='order_filled', obs=old, p=dict(client_order_id=f'C{i}')) for i in range(2)]
+    index = RecoveryIndex.standard(settings(tmp_path, max_disk_bytes=64))
+    index.preserve(source(tmp_path / 'a.log', rows))
+    assert kept(index) == [0, 1]  # nothing ages out before a run has reported its open orders
+    open_orders(tmp_path, 'C1')
+    assert kept(index) == [1]
+    index.preserve(source(tmp_path / 'b.log', [dict(rows[0], seq=5), dict(rows[1], seq=6)]))
+    assert kept(index) == [1, 6]
+
+

@@ -16,6 +16,8 @@
 - **接口变更（破坏性）**：删除策略类属性 `monitor_long_only_targets` 与 `run_start.long_only_targets`（0.5.7 引入，平台已不读取），写入侧不留别名（策略里设置了该属性的删掉即可）。读取侧把它列为已退役字段（`format.json: retired_fields`）：旧版 TradeLearn 写出的带该键日志照常完整解码，该键忽略。
 
 #### Changed
+- 订单记录按时间清理,不按条数:订单参考价、成交身份、恢复索引在订单最后一条记录 3 天后丢弃(`MonitorSettings.history_retention_seconds`,原 30 天),未了结订单不丢。删除 `max_event_history` 及所有「超条数报错/拒启」(**接口变更**);持仓账本另存(`books.json`),旧成交清掉后重启仍准确。
+- `NautilusStore` 默认打开 Nautilus 缓存清理:每 15 分钟清掉了结满 60 分钟的订单、持仓和账户事件;节点配置里显式给的值优先。
 - 报告的回撤表与月度表改由 `drawdown_episodes`、`monthly_returns` 生成（数值不变），删除 `report.analytics` 的 `top_drawdowns`、`monthly_returns_matrix`；换手图改名「Daily Traded Notional / Equity」（数值不变，它是双边成交额/权益，不是单边换手率）。
 
 #### Fixed

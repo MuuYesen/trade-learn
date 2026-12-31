@@ -7,28 +7,47 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+from decimal import Decimal
 import base64
 import hashlib
 import zlib
 
 KINDS={'order_intent','order_filled','order_fill_voided'}
-# The index is a sliding window over the raw-log retention (30 days), not a forever-growing archive: a strategy that
-# trades ~3k orders a day holds ~200k compact facts (~350 MB measured on a demo account) in that window, so the byte budget
-# and the identity count leave about 80% headroom; emptied pages are returned to the filesystem after every sweep. Facts older than the window are dropped by ``_maintain`` before the budget check.
-RETENTION_SECONDS=30*24*3600
-MAX_BYTES=640*1024*1024
-IDENTITY_FACTOR=3
-RECENT_ORDERS=4096  # accepted orders whose ids are kept (MonitorSettings.capacity's default, the same day of orders)
+# The index is a sliding window of MonitorSettings.history_retention_seconds (counted from each order's records), not a
+# forever-growing archive; facts of an order that is still open stay. No byte or count budget: trading volume never fails it.
+OPEN_ORDERS_FILE='open-orders.json'
+BOOKS_FILE='books.json'
+
+
+def _write(path,value):
+    temporary=path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(value,separators=(',',':')))
+    os.chmod(temporary,0o600)
+    os.replace(temporary,path)
+
+
+def save_state(settings,open_ids,*,booked_ns,positions,holdings):
+    """What pruning by age must not lose: the orders still open, and the log's books as of one record."""
+    root=Path(settings.state_dir)
+    _write(root/OPEN_ORDERS_FILE,sorted(open_ids))
+    _write(root/BOOKS_FILE,dict(booked_ns=booked_ns,holdings={k:str(v) for k,v in holdings.items()},
+                                positions={k:[str(q),str(p)] for k,(q,p) in positions.items()}))
+
+
+def load_books(settings):
+    path=Path(settings.state_dir)/BOOKS_FILE
+    if not path.exists():return 0,{},{}
+    saved=json.loads(path.read_text())
+    return (saved['booked_ns'],{k:(Decimal(q),Decimal(p)) for k,(q,p) in saved['positions'].items()},
+            {k:Decimal(v) for k,v in saved['holdings'].items()})
 
 
 class RecoveryIndex:
     """Exact restart facts of the trading log format: the order reference an ``order_intent`` carried and every
     ``order_filled`` (revisions, execution identity). Lines carry no identity; the index belongs to one state
     directory and one binding, and a line is keyed by ``<run>:<seq>``."""
-    def __init__(self,settings,*,retention_seconds=None,max_bytes=None):
+    def __init__(self,settings,*,retention_seconds=None):
         if retention_seconds is not None and (type(retention_seconds) is not int or retention_seconds<=0):raise ValueError('explicit positive recovery retention required')
-        if max_bytes is not None and (type(max_bytes) is not int or not 0<max_bytes<=MAX_BYTES):raise ValueError('bounded recovery budget required')
-        self.max_bytes=max_bytes
         self.retention_seconds=retention_seconds
         self.settings=settings
         self.path=Path(settings.state_dir)/'recovery.sqlite'
@@ -37,8 +56,8 @@ class RecoveryIndex:
 
     @classmethod
     def standard(cls,settings):
-        """The index every sender and replay uses: the 30-day window and the full byte budget."""
-        return cls(settings,retention_seconds=RETENTION_SECONDS,max_bytes=MAX_BYTES)
+        """The index every sender and replay uses: the settings' window."""
+        return cls(settings,retention_seconds=settings.history_retention_seconds)
 
     @staticmethod
     def record_key(line):
@@ -75,22 +94,35 @@ class RecoveryIndex:
             raise ValueError('recovery envelope binding changed')
         return line
 
+    def _expired(self):
+        """``(cutoff, open order ids)``; None while nothing may age out: before the first run reported its open orders."""
+        path=Path(self.settings.state_dir)/OPEN_ORDERS_FILE
+        if self.retention_seconds is None or not path.exists():return None
+        return time.time_ns()-self.retention_seconds*1_000_000_000,set(json.loads(path.read_text()))
+
     def _maintain(self,db):
         # facts is a derived restart index, never the raw business archive. Rows written by the legacy format have no
         # ``obs`` and are dropped once at the format switch (the switch happens flat, with no open orders).
         db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs') IS NULL")
-        if self.retention_seconds is not None:
-            cutoff=time.time_ns()-self.retention_seconds*1_000_000_000
-            db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs')<?",(cutoff,))
+        expired=self._expired()
+        if expired is None:return
+        cutoff,open_ids=expired
+        keep=json.dumps(sorted(open_ids))
+        db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs')<? "
+                   "AND coalesce(cid,'') NOT IN (SELECT value FROM json_each(?))",(cutoff,keep))
+        db.execute('DELETE FROM own_orders WHERE obs<? AND client_id NOT IN (SELECT value FROM json_each(?))',(cutoff,keep))
 
     def _open(self):
         if self.path.is_symlink():raise ValueError('unsafe strategy recovery index')
         db=sqlite3.connect(self.path)
         os.chmod(self.path,0o600);db.execute('PRAGMA synchronous=FULL')
-        # Of an accepted order only its two ids are kept, for the most recent RECENT_ORDERS: enough to recognise an
-        # own order that fills while the process is down, at a few hundred KB instead of a line per order for 30 days.
-        db.execute('CREATE TABLE IF NOT EXISTS recent_orders(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,client_id TEXT UNIQUE NOT NULL,venue_id TEXT)')
-        db.executescript('CREATE TABLE IF NOT EXISTS binding(value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS facts(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,record_id TEXT UNIQUE NOT NULL,body TEXT NOT NULL);')
+        # Of an accepted order only its ids and time are kept: enough to recognise an own order that fills while the
+        # process is down, at a few dozen bytes per order instead of a line.
+        db.executescript('DROP TABLE IF EXISTS recent_orders;'
+            'CREATE TABLE IF NOT EXISTS own_orders(client_id TEXT PRIMARY KEY,venue_id TEXT,obs INTEGER NOT NULL);'
+            'CREATE TABLE IF NOT EXISTS binding(value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS facts(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,record_id TEXT UNIQUE NOT NULL,body TEXT NOT NULL);')
+        if 'cid' not in {row[1] for row in db.execute('PRAGMA table_info(facts)')}:
+            db.execute('ALTER TABLE facts ADD COLUMN cid TEXT')
         with db:
             row=db.execute('SELECT value FROM binding').fetchone()
             if row is None:db.execute('INSERT INTO binding VALUES(?)',(self.binding,))
@@ -103,10 +135,8 @@ class RecoveryIndex:
     def preserve(self,path):
         db=self._open()
         try:
+            expired=self._expired()
             with db,Path(path).open('rb') as stream:
-                total=db.execute('SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM facts').fetchone()[0]
-                count=db.execute('SELECT count(*) FROM facts').fetchone()[0]
-                budget=min(self.settings.max_disk_bytes if self.max_bytes is None else self.max_bytes,MAX_BYTES)
                 while raw:=stream.readline(96*1024+1):
                     if not raw.endswith(b'\n'):
                         # Only the final unterminated tail is archive_only. A later
@@ -117,38 +147,30 @@ class RecoveryIndex:
                     if len(raw)>96*1024:raise ValueError('invalid recovery source line')
                     fact=json.loads(raw)
                     if 'run' not in fact:continue  # not a line of this format: never a restart fact
+                    cid=(fact.get('p') or {}).get('client_order_id')
+                    aged=expired is not None and fact.get('obs',0)<expired[0] and cid not in expired[1]
                     if fact.get('kind')=='order_accepted':
                         order=fact.get('p') or {}
-                        if order.get('client_order_id') and order.get('origin') is None:
-                            db.execute('INSERT OR REPLACE INTO recent_orders(client_id,venue_id) VALUES(?,?)',
-                                       (order['client_order_id'],order.get('venue_order_id')))
+                        if cid and order.get('origin') is None and not aged:
+                            db.execute('INSERT OR REPLACE INTO own_orders(client_id,venue_id,obs) VALUES(?,?,?)',
+                                       (cid,order.get('venue_order_id'),fact['obs']))
                         continue
                     fact=self._compact(fact)
-                    if fact is None:continue
+                    if fact is None or aged:continue
                     key=self.record_key(fact)
-                    if (self.retention_seconds is not None
-                            and fact['obs']<time.time_ns()-self.retention_seconds*1_000_000_000):continue
-                    body=self._pack(fact)
                     old=db.execute('SELECT body FROM facts WHERE record_id=?',(key,)).fetchone()
                     if old is not None and self._unpack(old[0])!=fact:raise ValueError('strategy recovery fact conflict')
                     if old is None:
-                        total+=len(body.encode('utf-8'));count+=1
-                        if total>budget or count>self.settings.max_event_history*IDENTITY_FACTOR:
-                            raise BufferError('strategy recovery identity/UTF8 budget exhausted; retain raw')
-                        db.execute('INSERT INTO facts(record_id,body) VALUES(?,?)',(key,body))
-                if db.execute('SELECT count(*) FROM facts').fetchone()[0]>self.settings.max_event_history*IDENTITY_FACTOR:
-                    raise BufferError('strategy recovery identity capacity exhausted')
-                db.execute('DELETE FROM recent_orders WHERE ordinal<=(SELECT max(ordinal) FROM recent_orders)-?',
-                           (RECENT_ORDERS,))
+                        db.execute('INSERT INTO facts(record_id,body,cid) VALUES(?,?,?)',(key,self._pack(fact),cid))
         finally:db.close()
         from .filesystem import sync_committed_database
         sync_committed_database(self.path)
 
-    def recent_orders(self):
-        """``(client order id, venue order id)`` of the most recently accepted orders, oldest first."""
+    def own_orders(self):
+        """``(client order id, venue order id, accepted at)`` of the accepted orders still in the window."""
         if not self.path.exists():return []
         db=self._open()
-        try:return db.execute('SELECT client_id,venue_id FROM recent_orders ORDER BY ordinal').fetchall()
+        try:return db.execute('SELECT client_id,venue_id,obs FROM own_orders ORDER BY obs').fetchall()
         finally:db.close()
 
     def records(self):
