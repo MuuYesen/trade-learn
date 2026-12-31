@@ -59,17 +59,22 @@ def account_state_dict(account_state):
 ACCOUNT_INFO_FACTS = ('accrued_interest', 'cash_balance')
 
 
-def account_info_facts(account_state, source, currencies):
+def account_info_keys(source):
+    """``{fact name: AccountState.info key}`` of the source's adapter descriptor, ``{}`` without one. Finding a descriptor
+    loads and validates every installed one: the caller does it once, not for every account sample."""
+    from .. import adapters
+    try:
+        return dict(adapters.find_by_source(source).get('account_info', {}))
+    except KeyError:
+        return {}
+
+
+def account_info_facts(account_state, keys, currencies):
     """``({name: exact decimal string}, multi-currency?)`` of the facts the venue reports. A fact without a finite value
     is absent (never zero). ``info`` keeps one value per key, so with more than one currency in the account
     (``currencies``: of its balances and positions) it would be whichever came last: nothing is written then."""
     from decimal import Decimal, InvalidOperation
 
-    from .. import adapters
-    try:
-        keys = adapters.find_by_source(source).get('account_info', {})
-    except KeyError:
-        return {}, False
     info = getattr(account_state, 'info', None) or {}
     facts = {}
     for name in ACCOUNT_INFO_FACTS:

@@ -166,6 +166,8 @@ class TradeLogger:
             preflight_sender(settings, credential_files=sender_factory is None)
         self.settings = settings
         self._diagnostics = LogDiagnostics()
+        from .log import reports
+        self._account_info_keys = reports.account_info_keys(settings.source)
         if recorder is None:
             from tradelearn._rust import Recorder
             recorder = Recorder(str(Path(settings.state_dir) / 'segments'), settings.capacity,
@@ -1038,7 +1040,7 @@ class TradeLogger:
         if balance is not None:
             unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
             scalars = reports.account_scalars(balance, unrealized)
-            facts, mixed = reports.account_info_facts(account.last_event, settings.source, [
+            facts, mixed = reports.account_info_facts(account.last_event, self._account_info_keys, [
                 *(row['currency'] for row in state['balances']), *(getattr(p, "settlement_currency", None) for p in positions)])
             if mixed:
                 self._diagnostics.report('account_info_multi_currency')
