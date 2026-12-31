@@ -1040,11 +1040,7 @@ class TradeLogger:
         if balance is not None:
             unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
             scalars = reports.account_scalars(balance, unrealized)
-            facts, mixed = reports.account_info_facts(account.last_event, self._account_info_keys, [
-                *(row['currency'] for row in state['balances']), *(getattr(p, "settlement_currency", None) for p in positions)])
-            if mixed:
-                self._diagnostics.report('account_info_multi_currency')
-            scalars.update(facts)
+            scalars.update(self.account_info(account.last_event, state, positions))
             ext = dict(ext or {}, account=scalars)
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
         fingerprint = self._snapshot_fingerprint(state, position_reports, order_reports, ext, positions_block['complete'])
@@ -1056,6 +1052,16 @@ class TradeLogger:
                                source_ts_ns=state.get('ts_event'), ext=ext)
         self._last_snapshot = (fingerprint, observed_ts_ns)
         return record_id
+
+    def account_info(self, account_state, state, positions):
+        """The venue's ``account_info`` facts of one ``AccountState``, the same for ``account_snapshot`` and
+        ``session_close``; the descriptor's keys were read once, when the logger was built."""
+        from .log import reports
+        facts, mixed = reports.account_info_facts(account_state, self._account_info_keys, [
+            *(row['currency'] for row in state['balances']), *(getattr(p, "settlement_currency", None) for p in positions)])
+        if mixed:
+            self._diagnostics.report('account_info_multi_currency')
+        return facts
 
     # Marks move with every quote: what they derive (the cash balance, the unrealized PnL, each position's mark price) must not
     # make an otherwise unchanged account look changed, or a quiet account is written at every monitor tick. Real account,

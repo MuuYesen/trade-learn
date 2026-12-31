@@ -317,7 +317,7 @@
         "rev": "int"
       },
       "extra": "deny",
-      "doc": "trade_date=交易所日历收盘日归属(YYYY-MM-DD)；自带收盘所需字段：account=收盘时账户标量(同 account_snapshot.ext.account，须自带，不依赖同 obs 的其他记录)，snapshot_seq=其所基于 account_snapshot 的 seq（可选，仅供追溯）；benchmark={instrument_id,close,source}；account 若存在必含 ccy（账户币种），读方不得从 pnl.currency 推；rev（缺省 0）：同一 calendar+trade_date 的补充记录，读方取最大 rev。基准日线在收盘后才定稿时，先写 rev=0（账户合格即写，基准可后补），基准到达或日线修订后写 rev+1 的完整副本（带更新后的 benchmark）；以日线 bar 为准，不用收盘后的盘中值"
+      "doc": "trade_date=交易所日历收盘日归属(YYYY-MM-DD)；自带收盘所需字段：account=收盘时账户标量(同 account_snapshot.ext.account，须自带，不依赖同 obs 的其他记录；accrued_interest/cash_balance 与账户快照同键同规则、取自同一条 AccountState，无值或多币种时整键不写)，snapshot_seq=其所基于 account_snapshot 的 seq（可选，仅供追溯）；benchmark={instrument_id,close,source}；account 若存在必含 ccy（账户币种），读方不得从 pnl.currency 推；rev（缺省 0）：同一 calendar+trade_date 的补充记录，读方取最大 rev。基准日线在收盘后才定稿时，先写 rev=0（账户合格即写，基准可后补），基准到达或日线修订后写 rev+1 的完整副本（带更新后的 benchmark）；以日线 bar 为准，不用收盘后的盘中值"
     },
     "bar": {
       "required": {

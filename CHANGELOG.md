@@ -17,6 +17,7 @@
 - **接口变更（破坏性）**：`qualified_return_day` 删除 `daily_observation` 参数——进入累计链的已收盘日一律是年化指标与日统计的样本。
 
 #### Added
+- 收盘记录 `session_close.account` 带 `accrued_interest`、`cash_balance`（与账户快照同键同规则；此前收盘记录没有这两项，收盘日的现金与利息停在盘中最后一条快照）。
 - 账户快照 `ext.account.accrued_interest`：已计未入账利息（账户币种）。取适配器描述 `account_info.accrued_interest` 指明的 `AccountState.info` 键（IBKR `AccruedCash`），缺该键或非数值时不写。
 - 账户快照 `ext.account.cash_balance`：券商原样现金余额（`account_info.cash_balance`，IBKR `TotalCashValue`），只记录不参与计算。结余或持仓出现一种以上币种时 `accrued_interest`/`cash_balance` 都不写（原来会取到最后一个币种的值），记诊断 `account_info_multi_currency`。
 - `tradelearn.metrics` 账户与区间指标（仅标准库，Decimal/float 同进同出，分母无效为 `None`）：`rate_bps`、`gross_leverage`、`traded_notional_ratio`、`one_way_turnover`、`drawdown_episodes`、`monthly_returns`、`concentration`，供平台与报告共用。

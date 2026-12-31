@@ -316,3 +316,34 @@ def test_the_adapter_descriptors_are_read_once_however_many_snapshots_are_taken(
         assert logger.sample_account(cache, observed_ts_ns=t0 + n, force=True)
     assert len(calls) == 1
     logger.close()
+
+
+@pytest.mark.parametrize("source,facts", [("IBKR", {"cash_balance": "52450.46", "accrued_interest": "100.55"}),
+                                          ("BYBIT", {})])
+def test_the_session_close_account_carries_the_same_venue_facts_as_the_snapshot_of_that_state(tmp_path, monkeypatch,
+                                                                                             source, facts):
+    from leafquant_monitor import adapters
+    from leafquant_monitor.strategy import TradeLogStrategy
+
+    reads, find = [], adapters.find_by_source
+    monkeypatch.setattr(adapters, "find_by_source", lambda name: reads.append(name) or find(name))
+    usd = Currency.from_str("USD")
+    balance = AccountBalance(Money.from_str("1000.00 USD"), Money.from_str("0.00 USD"), Money.from_str("1000.00 USD"))
+    state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(),
+                         1_797_000_000_000_000_000, 1_797_000_000_000_000_000, usd,
+                         {"AccruedCash": "100.55", "TotalCashValue": "52450.46"})
+    make_private_test_directory(tmp_path)
+    recorder = Recorder()
+    logger = TradeLogger(MonitorSettings(source, "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
+                                         framework_account_id="TESTSRC-123"), recorder=recorder)
+    cache = _cache(state)
+    assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
+    snapshot = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot").ext["account"]
+    host = NS(logger=logger, _monitor_cache=cache)
+    closing, _ = TradeLogStrategy._close_account_scalars(host)
+    again, _ = TradeLogStrategy._close_account_scalars(host)
+    assert closing == again and closing.pop("ccy") == "USD"
+    keys = ("cash_balance", "accrued_interest")
+    assert {k: v for k, v in closing.items() if k in keys} == facts == {k: v for k, v in snapshot.items() if k in keys}
+    assert reads == [source]
+    logger.close()
