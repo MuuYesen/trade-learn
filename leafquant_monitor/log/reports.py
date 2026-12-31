@@ -54,6 +54,24 @@ def account_state_dict(account_state):
     return state
 
 
+def accrued_interest(account_state, source):
+    """Interest accrued but not yet booked, when the adapter's descriptor names the ``AccountState.info`` key that
+    carries it and the state has a finite value there; else ``None`` (never zero). The one value read from ``info``."""
+    from decimal import Decimal, InvalidOperation
+
+    from .. import adapters
+    try:
+        key = adapters.find_by_source(source).get('account_info', {}).get('accrued_interest')
+    except KeyError:
+        return None
+    raw = (getattr(account_state, 'info', None) or {}).get(key) if key else None
+    try:
+        value = Decimal(str(raw)) if raw is not None else None
+    except InvalidOperation:
+        return None
+    return format(value, 'f') if value is not None and value.is_finite() else None
+
+
 def account_balance(state):
     """Select one native balance: the stated base currency, or an unambiguous sole balance."""
     base = state.get('base_currency')
