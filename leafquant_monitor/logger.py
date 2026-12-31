@@ -1037,9 +1037,12 @@ class TradeLogger:
         balance = reports.account_balance(state)
         if balance is not None:
             unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
-            scalars = reports.account_scalars(balance, unrealized)
+            held = cache.positions_open(account_id=native_account)  # the whole account's: these facts are account-wide
+            flat = not (held or cache.orders_open(account_id=native_account))
+            scalars = reports.account_scalars(balance, unrealized, state.get('margins'), flat)
             facts, mixed = reports.account_info_facts(account.last_event, settings.source, [
-                *(row['currency'] for row in state['balances']), *(getattr(p, "settlement_currency", None) for p in positions)])
+                *(row['currency'] for row in state['balances']),
+                *(getattr(p, 'settlement_currency', None) for p in held)])
             if mixed:
                 self._diagnostics.report('account_info_multi_currency')
             scalars.update(facts)

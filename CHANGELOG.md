@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+#### Fixed
+- 账户快照 `ext.account.margin_used`：券商报了保证金时取同币种初始保证金之和（空仓为 0），不再取 `locked`（权益−可用，部分券商含应计利息）；未报保证金的账户（CFD 等）不变。
+- 日志发送登记(monitor binding)与 `tradelearn.query` 连接不再受本机时钟偏差影响(原来偏差超过 60 秒时平台 403,发送登记会当成永久拒绝、策略起不来):有效期与 STS 签名时间都取平台时间(响应 `Date` 头),虚拟机时钟漂移不会再让登记被本机拒绝;本机校验拒绝时单独提示是哪一项(含时钟偏差秒数)并最长 30 秒重试一次,不再一律报 `binding_unavailable`。
+
 #### Changed
 - `annual_risk`：日收益样本不足 `MIN_ANNUAL_SAMPLES`（20）时，年化波动与夏普/索提诺/卡玛一律不给值（原因码 `insufficient_annualization_samples`）。
 

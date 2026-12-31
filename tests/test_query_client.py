@@ -310,3 +310,47 @@ def test_restricted_query_runs_over_a_delegated_client_end_to_end():
         assert seen[-1][1] == "sess.1" and seen[-1][2]["parameters"][:2] == ["b1", "2"]
     finally:
         server.shutdown()
+
+
+@pytest.mark.parametrize("skew", [240, -240])
+def test_the_proof_is_signed_with_the_platforms_time_whatever_this_machine_says(skew):
+    import datetime as dt
+    import http.server
+    import threading
+    import time
+
+    platform = time.time() + skew
+    proofs = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def date_time_string(self, timestamp=None):  # the Date header of every response
+            return super().date_time_string(platform)
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+            if self.path.endswith("challenge"):
+                iss = f"https://127.0.0.1:{self.server.server_port}/oidc"
+                reply = envelope(issuer=iss)
+                reply["headers"] = {**reply["headers"], "x-leafquant-context":
+                                    client.expected_context(iss, reply["challenge_id"], reply["nonce"])}
+            else:
+                proofs.append(body["proof"])
+                reply = {"connection_id": "c1", "expires_at": 1}
+            data = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        c = QueryClient(CREDENTIALS, f"http://127.0.0.1:{server.server_port}", allow_custom_endpoint=True)
+        c.connect(issuer=f"https://127.0.0.1:{server.server_port}/oidc")
+    finally:
+        server.shutdown()
+    signed = dt.datetime.strptime(proofs[0]["headers"]["x-amz-date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+    assert abs(signed.timestamp() - platform) < 2

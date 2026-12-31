@@ -19,7 +19,7 @@ def test_the_official_descriptors_validate_and_are_keyed_by_their_own_name():
     lambda d: d.pop("venue"),                                   # required field missing
     lambda d: d.update(unknown=1),                              # no extra keys
     lambda d: d.update(bar_price="X"),                          # closed enum
-    lambda d: d["run_state_policy"].update(open_grace_s=-1),    # minimum
+    lambda d: d["run_state_policy"].update(open_grace_s=-3601),  # minimum (an hour before the open at most)
     lambda d: d["credential_schema"].append({"key": "k"}),      # nested required
     lambda d: d.update(name="Bad Name"),                        # pattern
 ])
@@ -115,3 +115,11 @@ def test_descriptors_declare_display_name_env_delivery_and_preserved_currency():
     missing = {k: v for k, v in registry["qmt"].items() if k != "display_name"}
     with pytest.raises(adapters.InvalidDescriptor):
         adapters.validate(missing)
+
+
+def test_ibkr_logs_are_due_25_minutes_before_the_open_and_a_negative_grace_is_a_valid_declaration():
+    policy = adapters.describe("ibkr")["run_state_policy"]
+    assert policy["open_grace_s"] == -1500        # the executor starts before the open and must already be writing
+    edge = copy.deepcopy(adapters.describe("ibkr"))
+    edge["run_state_policy"]["open_grace_s"] = -3600
+    adapters.validate(edge)

@@ -258,7 +258,7 @@
         },
         "open_grace_s": {
           "type": "integer",
-          "minimum": 0
+          "minimum": -3600
         },
         "close_grace_s": {
           "type": "integer",
