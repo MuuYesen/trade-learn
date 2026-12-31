@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Removed
+- **接口变更（破坏性）**：`qualified_return_day` 删除 `daily_observation` 参数——进入累计链的已收盘日一律是年化指标与日统计的样本。
+
 #### Added
 - `tradelearn.metrics` 账户与区间指标（仅标准库，Decimal/float 同进同出，分母无效为 `None`）：`rate_bps`、`gross_leverage`、`traded_notional_ratio`、`one_way_turnover`、`drawdown_episodes`、`monthly_returns`、`concentration`，供平台与报告共用。
 - 账户快照每个持仓带 `ext.positions[*].unrealized_pnl`：与同条 `mark_price` 同一标记价算出（`Position.unrealized_pnl`），无标记价或币种与估值不同则不写；与其他行情推算字段一样不单独触发写快照。
