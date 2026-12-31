@@ -13,6 +13,7 @@ import logging
 import math
 from pathlib import Path
 import re
+import sqlite3
 import time
 import uuid
 
@@ -24,6 +25,7 @@ from .log.emit import bar_payload, order_event_payload, order_intent_payload, wi
 from .log.render import ConsoleLogEmitter
 from .log.writer import LogWriter
 from .order_window import OrderWindow
+from .trade_marks import TradeMarks, mark
 
 
 
@@ -189,7 +191,6 @@ class TradeLogger:
         self._window = OrderWindow()
         self._booked_ns = 0          # time of the newest record counted into the books below (saved with them)
         self._counted = {}           # run id -> last record of that run counted into the books: by number, not by clock
-        self._saved_ns = 0           # ``_booked_ns`` as last saved: what has aged out since is all older than this
         self._last_obs_ns = 0
         self._next_expiry_ns = 0
         self._watched_until_ns = 0    # the newest account snapshot a previous run wrote: it had read the account up to then
@@ -265,15 +266,25 @@ class TradeLogger:
         return 'keep' if known else 'unrecognised'
 
     def stale_fill(self, event):
-        """A fill the log has no record of, executed before the retention window and not after what the books hold: it
-        was counted and has since aged out (a report repeated days later), so it must not be counted again. A fill
-        missed while the process was down is newer than the books."""
-        ts = getattr(event, 'ts_event', None)
-        now_ns = self._last_obs_ns or time.time_ns()  # the log's own clock (a replayed run has its simulated one)
-        if type(ts) is not int or ts > self._saved_ns or ts >= now_ns - self.settings.history_retention_seconds * 10**9:
+        """A fill the log has counted and whose facts have since aged out (a report repeated days later): it must not
+        be counted again. One never counted, however old, is not stale."""
+        instrument, trade = str(getattr(event, 'instrument_id', None)), str(getattr(event, 'trade_id', None))
+        if (instrument, str(getattr(event, 'client_order_id', None)), trade) in self._fills:
             return False
-        key = tuple(str(getattr(event, n, None)) for n in ('instrument_id', 'client_order_id', 'trade_id'))
-        return key not in self._fills
+        return mark(instrument, trade, getattr(event, 'order_side', None)) in self._marks
+
+    def _void_mark(self, fields, *, reverse):
+        """Remember a void; with ``reverse`` (the voided fill's facts have aged out) also take its quantity back from the
+        books, once, if that fill was counted."""
+        instrument, trade, side = (str(fields.get(k)) for k in ('instrument_id', 'trade_id', 'side'))
+        void = mark(instrument, trade, side, void_of=fields.get('event_id'))
+        if reverse and void not in self._marks:
+            quantity = self._marks.get(mark(instrument, trade, side))
+            if quantity is not False:
+                quantity = fields.get('voided_qty') or quantity
+                if quantity is not None:
+                    self._book(dict(fields, quantity=quantity, price='0'), quantity)
+        self._marks.add(void)
 
     def has_execution(self, instrument_id, trade_id):
         """Whether this trade of the instrument is recorded, under whatever client order id."""
@@ -325,10 +336,10 @@ class TradeLogger:
             # as of the newest record written: the books already hold whatever it and every earlier one changed
             self._booked_ns = max(self._booked_ns, self._last_obs_ns)
             self._counted[self.run_id] = self.writer.seq
+            self._marks.save()  # before the books: what they count is marked
             save_state(self.settings, open_ids, booked_ns=self._booked_ns, counted=self._counted,
                        positions=self._positions, holdings=self._holdings)
-            self._saved_ns = self._booked_ns
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, sqlite3.Error):
             self._diagnostics.report('order_state_write_failed')
 
     def _book(self, fields, quantity=None):
@@ -371,7 +382,8 @@ class TradeLogger:
         booked = set()  # a record kept by the recovery index may still be in its segment: book each execution once
         # The books were saved as of one record: only later ones are added, so records past the window may be gone.
         self._booked_ns, self._counted, self._positions, self._holdings = load_books(self.settings)
-        self._saved_ns = saved_ns = self._booked_ns
+        saved_ns = self._booked_ns
+        self._marks = TradeMarks(self.settings.state_dir)
         counted = dict(self._counted)
         if time.time_ns() < saved_ns:
             logging.getLogger(__name__).warning(
@@ -430,6 +442,11 @@ class TradeLogger:
             old = self._fills.get(execution)
             revision = fields.get('revision', 0)
             self._window.touch(execution[1], seen_ns, execution=execution, event_id=fields['event_id'])
+            counts = line['seq'] > counted.get(line['run'], -1)
+            if kind == 'order_filled':
+                self._marks.add(mark(execution[0], execution[2], fields.get('side')), fields.get('quantity'))
+            else:
+                self._void_mark(fields, reverse=counts and old is None)
             once = hash((execution, revision, kind))  # an int per execution: startup only, but days of them
             if once not in booked and line['seq'] > counted.get(line['run'], -1):
                 booked.add(once)
@@ -710,8 +727,7 @@ class TradeLogger:
                 raise ValueError('event identity does not match connector binding')
         if kind == 'order_filled' and self.stale_fill(event):
             logging.getLogger(__name__).warning(
-                'fill %s of order %s is older than the retention window and already covered by the saved positions: '
-                'not recorded again', event.trade_id, event.client_order_id)
+                'fill %s of order %s was counted before and its record has aged out: not recorded again', event.trade_id, event.client_order_id)
             return None
         fields = public_fields(event, EVENT_FIELDS)
         if origin or adopt:
@@ -827,10 +843,13 @@ class TradeLogger:
             text = {k: None if v is None else str(v) for k, v in fields.items()}
             if replay is None:
                 if kind == 'order_filled' and previous is None:
+                    self._marks.add(mark(execution[0], execution[2], text.get('side')), text.get('quantity'))
                     self._book(text)
                 elif kind == 'order_fill_voided' and previous is not None:
                     before = {k: None if v is None else str(v) for k, v in previous['fields'].items()}
                     self._book(before, text.get('voided_qty') or before.get('quantity'))
+                if kind == 'order_fill_voided':
+                    self._void_mark(text, reverse=previous is None)
                 self._booked_ns = max(self._booked_ns, self._last_obs_ns)
             self._window.touch(execution[1], self._last_obs_ns, execution=execution, event_id=event_id)
             self._fill_events[event_id] = dict(fields)
@@ -1138,6 +1157,7 @@ class TradeLogger:
             close = getattr(history, 'close', None)
             if callable(close):
                 close()
+        self._marks.close()  # what is not yet written is brought back by the records at the next start
         result = json.loads(self.recorder.close())
         if self.sender is not None:
             self.sender.stop.set()

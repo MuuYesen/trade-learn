@@ -109,13 +109,14 @@ class RecoveryIndex:
         return line
 
     def _expired(self):
-        """``(cutoff, open order ids, records counted per run)``: a record older than the cutoff, of an order not open
+        """``(cutoff, open order ids, records counted per run, time of the saved books)``: a record older than the cutoff, of an order not open
         and already counted into the saved books (by its number, so a clock step changes nothing) is dropped. None
         while nothing may age out: before the first run reported its open orders."""
         path=Path(self.settings.state_dir)/OPEN_ORDERS_FILE
         if self.retention_seconds is None or not path.exists():return None
         open_ids=_read(path,lambda ids:{str(i) for i in ids},'nothing then ages out until the run has read the account again')
-        return time.time_ns()-self.retention_seconds*1_000_000_000,open_ids,load_books(self.settings)[1]
+        booked_ns,counted=load_books(self.settings)[:2]
+        return time.time_ns()-self.retention_seconds*1_000_000_000,open_ids,counted,booked_ns
 
     @staticmethod
     def _is_counted(record_id,counted):
@@ -128,12 +129,13 @@ class RecoveryIndex:
         db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs') IS NULL")
         expired=self._expired()
         if expired is None:return
-        cutoff,open_ids,counted=expired
+        cutoff,open_ids,counted,booked_ns=expired
         keep=json.dumps(sorted(open_ids))
         db.create_function('lq_counted',1,lambda record_id:self._is_counted(record_id,counted))
         db.execute("DELETE FROM facts WHERE json_extract(body,'$.obs')<? AND lq_counted(record_id) "
                    "AND coalesce(cid,'') NOT IN (SELECT value FROM json_each(?))",(cutoff,keep))
-        db.execute('DELETE FROM own_orders WHERE obs<? AND client_id NOT IN (SELECT value FROM json_each(?))',(cutoff,keep))
+        db.execute('DELETE FROM own_orders WHERE obs<? AND client_id NOT IN (SELECT value FROM json_each(?))',
+                   (min(cutoff,booked_ns+1),keep))  # an order accepted after the last save is not yet safe to forget
 
     def _open(self):
         if self.path.is_symlink():raise ValueError('unsafe strategy recovery index')
@@ -178,6 +180,7 @@ class RecoveryIndex:
                     aged=(expired is not None and fact.get('obs',0)<expired[0] and cid not in expired[1]
                           and self._is_counted(self.record_key(fact),expired[2]))
                     if fact.get('kind')=='order_accepted':
+                        aged=expired is not None and fact.get('obs',0)<min(expired[0],expired[3]+1) and cid not in expired[1]
                         order=fact.get('p') or {}
                         if cid and order.get('origin') is None and not aged:
                             db.execute('INSERT OR REPLACE INTO own_orders(client_id,venue_id,obs) VALUES(?,?,?)',

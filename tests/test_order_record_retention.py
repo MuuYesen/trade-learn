@@ -198,7 +198,6 @@ def test_a_fill_reported_again_after_it_aged_out_is_not_counted_twice(tmp_path, 
     held = logger.held_position('P1')
     logger.expire_orders([], time.time_ns() + DAY)
     time.sleep(1.1)
-    logger.record('signal', dict(trace_id='later'))
     lines = len(recorder.lines)
     again = order_filled('C1', 'T1', venue_order_id='V1', ts_event=fill.ts_event, commission='0.07')
     assert logger.stale_fill(again) and logger.reconciled_fill_decision(again) == 'stale'
@@ -281,3 +280,75 @@ def test_cancelling_a_finished_order_is_ignored():
     broker = NautilusBroker(SimpleNamespace(cancel=refuse))
     finished = SimpleNamespace(info=dict(client_oid='gone'), alive=lambda: False)
     assert broker.cancel(finished) is None
+
+
+@pytest.mark.parametrize('saves', [1, 3])
+def test_a_fill_never_recorded_is_counted_however_late_it_arrives(tmp_path, saves):
+    make_private_test_directory(tmp_path)
+    logger = TradeLogger(settings(tmp_path, history_retention_seconds=1), recorder=Recorder())
+    logger.record_event('order_accepted', order_accepted('C1', venue_order_id='V1'))
+    for n in range(saves):  # the link to the broker is down; the books keep being saved
+        logger.expire_orders(['C1'], time.time_ns() + n * DAY)
+    time.sleep(1.1)
+    late = order_filled('C1', 'T1', venue_order_id='V1', ts_event=time.time_ns() - 5 * DAY)
+    assert not logger.stale_fill(late) and logger.record_event('order_filled', late) is not None
+    assert logger.held_position('P1') is not None
+
+
+def test_counted_fills_stay_known_across_restarts_however_long_and_memory_holds_none_of_them(tmp_path, monkeypatch):
+    make_private_test_directory(tmp_path)
+    logger = TradeLogger(settings(tmp_path), recorder=Recorder())
+    fill = order_filled('C1', 'T1', ts_event=time.time_ns())
+    logger.record_event('order_filled', fill)
+    now = time.time_ns()
+    logger.expire_orders([], now)
+    logger.expire_orders([], now + 4 * DAY)
+    assert not logger.owns_order('C1', 'x') and logger.stale_fill(fill) and not logger._marks._pending
+    monkeypatch.setattr(time, 'time_ns', lambda: now + 400 * DAY)
+    restored = TradeLogger(settings(tmp_path), recorder=Recorder())
+    assert restored.stale_fill(fill) and restored.record_event('order_filled', fill) is None
+
+
+@pytest.mark.parametrize('restart', [False, True])
+def test_a_void_after_the_fill_aged_out_still_takes_it_back_once(tmp_path, restart):
+    from nautilus_trader.core import UUID4
+    from nautilus_trader.model import OrderFillVoided
+    make_private_test_directory(tmp_path)
+    recorder = Recorder()
+    logger = TradeLogger(settings(tmp_path), recorder=recorder)
+    fill = order_filled('C1', 'T1', venue_order_id='V1', ts_event=time.time_ns())
+    logger.record_event('order_filled', fill)
+    logger.expire_orders([], time.time_ns() + 4 * DAY)
+    assert logger.held_position('P1') is not None and not logger.has_execution('BTCUSD.TESTVENUE', 'T1')
+    void = OrderFillVoided(
+        trader_id=fill.trader_id, strategy_id=fill.strategy_id, instrument_id=fill.instrument_id,
+        client_order_id=fill.client_order_id, venue_order_id=fill.venue_order_id, account_id=fill.account_id,
+        correction_id='CORR-1', trade_id=fill.trade_id, voided_qty=fill.last_qty, order_side=fill.order_side,
+        order_type=fill.order_type, last_px=fill.last_px, currency=fill.currency, liquidity_side=fill.liquidity_side,
+        event_id=UUID4(), ts_event=time.time_ns(), ts_init=time.time_ns(), reconciliation=True, is_reopened=False,
+        commission_voided=fill.commission, position_id=fill.position_id)
+    logger.record_event('order_fill_voided', void)
+    assert logger.held_position('P1') is None and logger.net_quantity('BTCUSD.TESTVENUE') == 0
+    if restart:
+        segment(tmp_path, recorder)
+        logger = TradeLogger(settings(tmp_path), recorder=Recorder())
+        assert logger.held_position('P1') is None and logger.net_quantity('BTCUSD.TESTVENUE') == 0
+    logger.record_event('order_fill_voided', void)  # reported again: nothing more is taken back
+    assert logger.net_quantity('BTCUSD.TESTVENUE') == 0
+
+
+
+def test_an_order_accepted_after_the_last_save_keeps_its_venue_id_through_a_long_stop(tmp_path, monkeypatch):
+    from leafquant_monitor.recovery import RecoveryIndex
+    make_private_test_directory(tmp_path)
+    recorder = Recorder()
+    logger = TradeLogger(settings(tmp_path), recorder=recorder)
+    logger.record_event('order_accepted', order_accepted('C0', venue_order_id='V0'))
+    logger.expire_orders([])
+    logger.record_event('order_accepted', order_accepted('C1', venue_order_id='V1'))
+    path = segment(tmp_path, recorder)
+    RecoveryIndex.standard(settings(tmp_path)).preserve(path)
+    path.unlink()
+    now = time.time_ns()
+    monkeypatch.setattr(time, 'time_ns', lambda: now + 4 * DAY)
+    assert TradeLogger(settings(tmp_path), recorder=Recorder()).owns_order('x', 'V1')
