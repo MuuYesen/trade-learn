@@ -384,7 +384,7 @@ class TradeLogStrategy(Strategy):
         self._observe(self._emit_monitor_tick, event)
 
     def _session_is_open(self, observed_ns):
-        """Whether the declared exchange calendar is trading now; without a calendar (or if it cannot say) the session counts as
+        """Whether the declared exchange calendar is trading now (a lunch break is not: the same rule as the Monitor read side); without a calendar (or if it cannot say) the session counts as
         open, which keeps the mid-price marks of continuous markets."""
         if self.monitor_calendar is None:
             return True
@@ -393,7 +393,7 @@ class TradeLogStrategy(Strategy):
             import pandas as pd
             calendar = self.__dict__.get('_session_calendar') or exchange_calendars.get_calendar(self.monitor_calendar)
             self._session_calendar = calendar
-            return bool(calendar.is_open_on_minute(pd.Timestamp(observed_ns, unit='ns', tz='UTC'), ignore_breaks=True))
+            return bool(calendar.is_open_on_minute(pd.Timestamp(observed_ns, unit='ns', tz='UTC')))
         except Exception:
             logging.getLogger(__name__).warning('exchange calendar could not tell whether the session is open', exc_info=False)
             return True
