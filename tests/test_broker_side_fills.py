@@ -438,3 +438,24 @@ def test_a_broker_position_that_arrives_late_is_looked_at_again_before_it_is_onl
     for _ in range(3):
         scan()
     assert reported == ['adds', 'never']
+
+
+def test_after_segment_gc_an_accepted_orders_ids_are_still_known_and_bounded(tmp_path):
+    from dataclasses import replace
+    from leafquant_monitor.recovery import RecoveryIndex
+    from tests.log_events import order_accepted
+    state = _state(tmp_path, 'ids')
+    settings = replace(MonitorSettings('TESTSRC', 'ic-test', '123', str(state), framework_strategy_id='IC-001',
+                                       framework_account_id='TESTSRC-123'), capacity=3)
+    recorder = _Recorder()
+    logger = TradeLogger(settings, recorder=recorder)
+    for number in range(6):
+        logger.record_event('order_accepted', order_accepted(f'C{number}', venue_order_id=f'V{number}'))
+    (state / 'segments').mkdir(parents=True, exist_ok=True)
+    segment = state / 'segments' / '1.log'
+    segment.write_text(''.join(line.rstrip('\n') + '\n' for line in recorder.lines))
+    RecoveryIndex.standard(settings).preserve(segment)
+    segment.unlink()
+    assert RecoveryIndex.standard(settings).recent_orders() == [('C3', 'V3'), ('C4', 'V4'), ('C5', 'V5')]
+    restored = TradeLogger(settings, recorder=_Recorder())
+    assert restored.owns_order('x', 'V5') and restored.owns_order('C3', 'x') and not restored.owns_order('C0', 'V0')

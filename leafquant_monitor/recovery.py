@@ -11,7 +11,7 @@ import base64
 import hashlib
 import zlib
 
-KINDS={'order_intent','order_accepted','order_filled','order_fill_voided'}
+KINDS={'order_intent','order_filled','order_fill_voided'}
 # The index is a sliding window over the raw-log retention (30 days), not a forever-growing archive: a strategy that
 # trades ~3k orders a day holds ~200k compact facts (~350 MB measured on a demo account) in that window, so the byte budget
 # and the identity count leave about 80% headroom; emptied pages are returned to the filesystem after every sweep. Facts older than the window are dropped by ``_maintain`` before the budget check.
@@ -86,6 +86,9 @@ class RecoveryIndex:
         if self.path.is_symlink():raise ValueError('unsafe strategy recovery index')
         db=sqlite3.connect(self.path)
         os.chmod(self.path,0o600);db.execute('PRAGMA synchronous=FULL')
+        # Of an accepted order only its two ids are kept, for the most recent ``capacity`` orders: enough to recognise an
+        # own order that fills while the process is down, at a few hundred KB instead of a line per order for 30 days.
+        db.execute('CREATE TABLE IF NOT EXISTS recent_orders(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,client_id TEXT UNIQUE NOT NULL,venue_id TEXT)')
         db.executescript('CREATE TABLE IF NOT EXISTS binding(value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS facts(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,record_id TEXT UNIQUE NOT NULL,body TEXT NOT NULL);')
         with db:
             row=db.execute('SELECT value FROM binding').fetchone()
@@ -113,6 +116,12 @@ class RecoveryIndex:
                     if len(raw)>96*1024:raise ValueError('invalid recovery source line')
                     fact=json.loads(raw)
                     if 'run' not in fact:continue  # not a line of this format: never a restart fact
+                    if fact.get('kind')=='order_accepted':
+                        order=fact.get('p') or {}
+                        if order.get('client_order_id') and order.get('origin') is None:
+                            db.execute('INSERT OR REPLACE INTO recent_orders(client_id,venue_id) VALUES(?,?)',
+                                       (order['client_order_id'],order.get('venue_order_id')))
+                        continue
                     fact=self._compact(fact)
                     if fact is None:continue
                     key=self.record_key(fact)
@@ -128,9 +137,18 @@ class RecoveryIndex:
                         db.execute('INSERT INTO facts(record_id,body) VALUES(?,?)',(key,body))
                 if db.execute('SELECT count(*) FROM facts').fetchone()[0]>self.settings.max_event_history*IDENTITY_FACTOR:
                     raise BufferError('strategy recovery identity capacity exhausted')
+                db.execute('DELETE FROM recent_orders WHERE ordinal<=(SELECT max(ordinal) FROM recent_orders)-?',
+                           (self.settings.capacity,))
         finally:db.close()
         from .filesystem import sync_committed_database
         sync_committed_database(self.path)
+
+    def recent_orders(self):
+        """``(client order id, venue order id)`` of the most recently accepted orders, oldest first."""
+        if not self.path.exists():return []
+        db=self._open()
+        try:return db.execute('SELECT client_id,venue_id FROM recent_orders ORDER BY ordinal').fetchall()
+        finally:db.close()
 
     def records(self):
         if not self.path.exists():return

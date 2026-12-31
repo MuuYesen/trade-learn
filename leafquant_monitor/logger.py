@@ -264,7 +264,7 @@ class TradeLogger:
             if key:
                 self._own_orders[str(key)] = None
                 self._own_orders.move_to_end(str(key))
-        while len(self._own_orders) > self.settings.capacity:
+        while len(self._own_orders) > 2 * self.settings.capacity:  # two ids per order
             self._own_orders.popitem(last=False)
 
     def _book(self, fields, quantity=None):
@@ -305,6 +305,8 @@ class TradeLogger:
         identity = {k: getattr(self.settings, k) for k in (
             'source', 'strategy_id', 'account_id', 'framework_strategy_id', 'framework_account_id')}
         booked = set()  # a record kept by the recovery index may still be in its segment: book each execution once
+        for client_id, venue_id in RecoveryIndex.standard(self.settings).recent_orders():
+            self._remember_order(dict(client_order_id=client_id, venue_order_id=venue_id))
         for raw in durable_records():
             if not raw.endswith(b'\n'):
                 continue  # Interrupted tail is archive-only, never a recovered business fact.
@@ -355,7 +357,7 @@ class TradeLogger:
             execution = self._execution_key(fields)
             old = self._fills.get(execution)
             revision = fields.get('revision', 0)
-            once = (execution, revision, kind)
+            once = hash((execution, revision, kind))  # an int per execution: startup only, but a month of them
             if once not in booked:
                 booked.add(once)
                 if kind == 'order_filled' and old is None:
