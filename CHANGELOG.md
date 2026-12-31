@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Changed
+- `annual_risk`：日收益样本不足 `MIN_ANNUAL_SAMPLES`（20）时，年化波动与夏普/索提诺/卡玛一律不给值（原因码 `insufficient_annualization_samples`）。
+
 #### Removed
 - **接口变更（破坏性）**：`qualified_return_day` 删除 `daily_observation` 参数——进入累计链的已收盘日一律是年化指标与日统计的样本。
 
