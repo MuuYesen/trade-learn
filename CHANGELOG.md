@@ -14,6 +14,7 @@
 - **接口变更（破坏性）**：`qualified_return_day` 删除 `daily_observation` 参数——进入累计链的已收盘日一律是年化指标与日统计的样本。
 
 #### Added
+- 账户快照 `ext.account.accrued_interest`：已计未入账利息（账户币种）。取适配器描述 `account_info.accrued_interest` 指明的 `AccountState.info` 键（IBKR `AccruedCash`），缺该键或非数值时不写。
 - `tradelearn.metrics` 账户与区间指标（仅标准库，Decimal/float 同进同出，分母无效为 `None`）：`rate_bps`、`gross_leverage`、`traded_notional_ratio`、`one_way_turnover`、`drawdown_episodes`、`monthly_returns`、`concentration`，供平台与报告共用。
 - 账户快照每个持仓带 `ext.positions[*].unrealized_pnl`：与同条 `mark_price` 同一标记价算出（`Position.unrealized_pnl`），无标记价或币种与估值不同则不写；与其他行情推算字段一样不单独触发写快照。
 - `log_rebalance(..., targets=)`：`rebalance_batch` 的 `started` 可带 `targets`（标的 → 计划权重，取自当次计划原值、不重算），读方据此得到真实的目标权重（此前只有目标股数，复盘只能由股数反算，目标必然等于实际）。可选字段，旧日志不受影响。

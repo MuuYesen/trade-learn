@@ -502,6 +502,17 @@
         }
       }
     },
+    "account_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accrued_interest": {
+          "type": "string",
+          "minLength": 1,
+          "description": "key of AccountState.info carrying interest accrued but not yet booked into cash, in the account currency; absent = the adapter does not report it"
+        }
+      }
+    },
     "account_updates": {
       "enum": [
         "push",

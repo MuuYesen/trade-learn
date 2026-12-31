@@ -7,6 +7,7 @@ pytest.importorskip("nautilus_trader")
 from nautilus_trader.model import (AccountId, ClientOrderId, InstrumentId, OrderSide, OrderStatus, OrderType, PositionId,
                                    PositionSide, Price, Quantity, TimeInForce, VenueOrderId)
 
+from leafquant_monitor.log import reports
 from leafquant_monitor.log.reports import order_report, position_report
 
 ACCOUNT = AccountId("TESTSRC-99000001")
@@ -162,3 +163,12 @@ def test_session_is_open_follows_the_declared_exchange_calendar():
     assert open_at(datetime(2026, 12, 30, 15, 0, tzinfo=timezone.utc)) is True        # 10:00 ET, a trading Wednesday
     assert open_at(datetime(2026, 12, 30, 22, 0, tzinfo=timezone.utc)) is False       # 17:00 ET: closed
     assert TradeLogStrategy._session_is_open(NS(monitor_calendar=None), 0) is True    # no calendar: mids stay
+
+
+def test_accrued_interest_is_read_only_where_the_adapter_names_it():
+    state = NS(info={"AccruedCash": "100.55", "Other": "1"})
+    assert reports.accrued_interest(state, "IBKR") == "100.55"
+    assert reports.accrued_interest(NS(info={}), "IBKR") is None
+    assert reports.accrued_interest(NS(info={"AccruedCash": "n/a"}), "IBKR") is None
+    assert reports.accrued_interest(state, "BYBIT") is None
+    assert reports.accrued_interest(state, "UNKNOWN") is None
