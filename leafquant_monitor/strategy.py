@@ -260,11 +260,20 @@ class TradeLogStrategy(Strategy):
 
     def _close_account_scalars(self):
         """Closing account scalars of the official cache and the clock of the state they come from, or None."""
-        from nautilus_trader.model import AccountId
+        from nautilus_trader.model import AccountId, StrategyId
+        from .log import reports
         settings = self.logger.settings
-        account = self._monitor_cache.account(AccountId(settings.framework_account_id or settings.account_id))
+        account_id = AccountId(settings.framework_account_id or settings.account_id)
+        account = self._monitor_cache.account(account_id)
         event = getattr(account, 'last_event', None)
-        return None if event is None else _close_scalars_of(event)
+        closing = None if event is None else _close_scalars_of(event)
+        if closing is None:
+            return None
+        scalars, state_ns = closing
+        positions = self._monitor_cache.positions_open(
+            strategy_id=StrategyId(settings.framework_strategy_id or settings.strategy_id), account_id=account_id)
+        scalars.update(self.logger.account_info(event, reports.account_state_dict(event), positions))
+        return scalars, state_ns
 
     def _benchmark_close(self, day):
         return self._monitor_benchmark_closes.get(day)
