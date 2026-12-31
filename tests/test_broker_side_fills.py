@@ -48,7 +48,7 @@ def _logger(state_dir, recorder):
                                        framework_account_id=str(ACCOUNT)), recorder=recorder)
 
 
-def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_side='SELL', holds=True, held='0.01', other=False, age_ns=0, broker=True, fill_own=True):
+def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_side='SELL', holds=True, held='0.01', other=False, age_ns=0, broker=True, fill_own=True, purge=False):
     position, opening, opened_at, closing, closed_at, venue_order, _ = SAMPLES[sample]
     recorder, seen = _Recorder(), {}
     oms = m.OmsType.NETTING if netting else m.OmsType.HEDGING
@@ -116,7 +116,16 @@ def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_s
                 if holds:
                     self.submit_order(self.order_factory.limit(INSTRUMENT.id, m.OrderSide.BUY, m.Quantity.from_str(held),
                                                                m.Price.from_str(opened_at)))
+                if purge:  # the node has forgotten the closed opening order before the broker closes the position
+                    await asyncio.sleep(.2)
+                    self._purge()
             self.task = asyncio.get_running_loop().create_task(trade())
+
+        def _purge(self):
+            before = len(self.cache.orders())
+            self.cache.purge_closed_orders(self.clock.timestamp_ns(), 0)
+            self.cache.purge_closed_positions(self.clock.timestamp_ns(), 0)
+            seen.setdefault('purged', []).append(before - len(self.cache.orders()))
 
         def _wall_ns(self):
             return self.clock.timestamp_ns()
@@ -132,6 +141,9 @@ def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_s
 
         def on_stop(self):
             for _ in range(4):  # account periods: reading the cache again writes nothing twice
+                self._record_broker_fills(periodic=True)
+            if purge:  # and purged broker orders are not written again either
+                self._purge()
                 self._record_broker_fills(periodic=True)
 
     async def main():
@@ -162,6 +174,8 @@ def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_s
     asyncio.run(main())
     decoder = Decoder()
     records = [decoder.feed(line) for line in recorder.lines]
+    if purge:
+        assert sum(seen['purged']) >= 1
     return records, recorder, seen.get('unmatched', [])
 
 
@@ -195,6 +209,14 @@ def test_a_broker_side_close_of_a_position_the_log_traded_is_recorded_with_its_r
     restored = _logger(state, _Recorder())
     assert restored.has_execution('BTCUSD.MT5', closing) and restored.held_position(position) is None
     assert restored.net_quantity('BTCUSD.MT5') == 0
+
+
+@pytest.mark.parametrize('netting', [False, True])
+def test_the_node_purging_closed_orders_changes_nothing_in_the_log(tmp_path, netting):
+    position, opening, _, closing, _, _, _ = SAMPLES['a']
+    _, recorder, unmatched = _run(_state(tmp_path, 'purge'), netting=netting, purge=True)
+    assert [r['p']['trade_id'] for r in _raw(recorder, 'order_filled')] == [opening, closing] and not unmatched
+    assert len(_raw(recorder, 'fill_detail')) == 1
 
 
 def test_netting_accounts_record_a_reducing_fill_that_agrees_with_the_broker_position(tmp_path):
@@ -418,7 +440,7 @@ def test_a_broker_position_that_arrives_late_is_looked_at_again_before_it_is_onl
         return event
     fills = [event('good'), event('adds', side='BUY')]
     host = N(logger=N(settings=N(framework_account_id=str(ACCOUNT), account_id='1'), broker_fill_floor_ns=0,
-                      has_execution=lambda *a: False, owns_order=lambda *a: False, net_quantity=lambda i: Decimal('0.02')),
+                      has_execution=lambda *a: False, stale_fill=lambda e: False, owns_order=lambda *a: False, net_quantity=lambda i: Decimal('0.02')),
              _monitor_cache=N(orders=lambda **k: [N(events=lambda: fills)], positions_open=lambda **k: positions),
              BROKER_FILL_RETRIES=3, _note_unrecognised_fill=lambda e: reported.append(e.trade_id),
              _write_broker_fill=lambda e, **k: (written.append(e.trade_id), host._broker_seen.add(e.trade_id)))
@@ -440,15 +462,13 @@ def test_a_broker_position_that_arrives_late_is_looked_at_again_before_it_is_onl
     assert reported == ['adds', 'never']
 
 
-def test_after_segment_gc_an_accepted_orders_ids_are_still_known_and_bounded(tmp_path, monkeypatch):
+def test_after_segment_gc_an_accepted_orders_ids_are_still_known(tmp_path):
     from dataclasses import replace
-    from leafquant_monitor import recovery
     from leafquant_monitor.recovery import RecoveryIndex
     from tests.log_events import order_accepted
-    monkeypatch.setattr(recovery, 'RECENT_ORDERS', 3)
     state = _state(tmp_path, 'ids')
     settings = replace(MonitorSettings('TESTSRC', 'ic-test', '123', str(state), framework_strategy_id='IC-001',
-                                       framework_account_id='TESTSRC-123'), capacity=3)
+                                       framework_account_id='TESTSRC-123'), capacity=3)  # no count limit on ids
     recorder = _Recorder()
     logger = TradeLogger(settings, recorder=recorder)
     for number in range(6):
@@ -458,9 +478,9 @@ def test_after_segment_gc_an_accepted_orders_ids_are_still_known_and_bounded(tmp
     segment.write_text(''.join(line.rstrip('\n') + '\n' for line in recorder.lines))
     RecoveryIndex.standard(settings).preserve(segment)
     segment.unlink()
-    assert RecoveryIndex.standard(settings).recent_orders() == [('C3', 'V3'), ('C4', 'V4'), ('C5', 'V5')]
+    assert [row[:2] for row in RecoveryIndex.standard(settings).own_orders()] == [(f'C{n}', f'V{n}') for n in range(6)]
     restored = TradeLogger(settings, recorder=_Recorder())
-    assert restored.owns_order('x', 'V5') and restored.owns_order('C3', 'x') and not restored.owns_order('C0', 'V0')
+    assert restored.owns_order('x', 'V5') and restored.owns_order('C3', 'x') and restored.owns_order('C0', 'V0')
 
 
 def test_an_own_close_that_fills_after_the_strategy_stopped_is_recorded_with_its_result(tmp_path):

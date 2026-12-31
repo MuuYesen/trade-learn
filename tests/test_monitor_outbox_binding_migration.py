@@ -37,6 +37,7 @@ def _settings(state_dir: Path, **overrides):
         receipt_origin='https://receipt.example.com',
         archive_binding_id='archive-binding-v1',
         max_disk_bytes=1024 * 1024 * 64,
+        history_retention_seconds=3 * 24 * 3600,
     )
     data.update(overrides)
     return SimpleNamespace(**data)

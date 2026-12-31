@@ -102,14 +102,3 @@ def test_a_conflicting_recovery_fact_for_the_same_record_fails_closed(tmp_path):
     segment.write_text(json.dumps(fact) + "\n")
     with pytest.raises(ValueError, match="conflict"):
         index.preserve(segment)
-
-
-def test_the_checkpoint_byte_budget_rolls_the_preserve_back(tmp_path):
-    make_private_test_directory(tmp_path)
-    settings = replace(_settings(tmp_path), max_disk_bytes=32)
-    index = RecoveryIndex(settings)
-    segment = tmp_path / "raw.log"
-    segment.write_text(_fill_line(tmp_path) + "\n")
-    with pytest.raises(BufferError):
-        index.preserve(segment)
-    assert segment.exists() and list(index.records()) == []
