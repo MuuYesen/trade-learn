@@ -165,10 +165,17 @@ def test_session_is_open_follows_the_declared_exchange_calendar():
     assert TradeLogStrategy._session_is_open(NS(monitor_calendar=None), 0) is True    # no calendar: mids stay
 
 
-def test_accrued_interest_is_read_only_where_the_adapter_names_it():
-    state = NS(info={"AccruedCash": "100.55", "Other": "1"})
-    assert reports.accrued_interest(state, "IBKR") == "100.55"
-    assert reports.accrued_interest(NS(info={}), "IBKR") is None
-    assert reports.accrued_interest(NS(info={"AccruedCash": "n/a"}), "IBKR") is None
-    assert reports.accrued_interest(state, "BYBIT") is None
-    assert reports.accrued_interest(state, "UNKNOWN") is None
+def test_venue_account_facts_are_read_only_where_the_adapter_names_them():
+    state = NS(info={"AccruedCash": "100.55", "TotalCashValue": "52450.46"})
+    facts = {"accrued_interest": "100.55", "cash_balance": "52450.46"}
+    assert reports.account_info_facts(state, "IBKR", ["USD", "USD"]) == (facts, False)
+    assert reports.account_info_facts(NS(info={}), "IBKR", ["USD"]) == ({}, False)
+    assert reports.account_info_facts(NS(info={"AccruedCash": "n/a", "TotalCashValue": "NaN"}), "IBKR", ["USD"]) == ({}, False)
+    assert reports.account_info_facts(state, "BYBIT", ["USD"]) == ({}, False)
+    assert reports.account_info_facts(state, "UNKNOWN", ["USD"]) == ({}, False)
+
+
+def test_an_account_with_more_than_one_currency_gets_no_value_rather_than_the_last_one():
+    state = NS(info={"AccruedCash": "7", "TotalCashValue": "9"})
+    assert reports.account_info_facts(state, "IBKR", ["USD", "HKD"]) == ({}, True)
+    assert reports.account_info_facts(NS(info={}), "IBKR", ["USD", "HKD"]) == ({}, False)  # nothing to withhold
