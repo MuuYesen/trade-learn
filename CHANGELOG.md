@@ -21,6 +21,7 @@
 
 #### Added
 - `run_start` 新增 `log_lead_seconds`、`log_tail_seconds`(类属性 `monitor_log_lead_seconds/monitor_log_tail_seconds` 或 `run(monitor={...})` 声明,与 `calendar` 一起决定何时应有日志);`instruments[]` 带 `lot_size`(品种有才写)。
+- `broker.getinstrument(data)` 多给 `price_increment`、`lot_size`(品种原值),下单按每手与价位取整用。
 - 收盘记录 `session_close.account` 带 `accrued_interest`、`cash_balance`（与账户快照同键同规则；此前收盘记录没有这两项，收盘日的现金与利息停在盘中最后一条快照）。
 - 账户快照 `ext.account.accrued_interest`：已计未入账利息（账户币种）。取适配器描述 `account_info.accrued_interest` 指明的 `AccountState.info` 键（IBKR `AccruedCash`），缺该键或非数值时不写。
 - 账户快照 `ext.account.cash_balance`：券商原样现金余额（`account_info.cash_balance`，IBKR `TotalCashValue`），只记录不参与计算。结余或持仓出现一种以上币种时 `accrued_interest`/`cash_balance` 都不写（原来会取到最后一个币种的值），记诊断 `account_info_multi_currency`。
