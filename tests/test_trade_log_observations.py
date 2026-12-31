@@ -60,19 +60,6 @@ def test_measurement_clock_failure_keeps_business_hook_and_exception(tmp_path):
 
 
 
-
-
-
-def test_reference_budget_fails_visible_without_evicting_old_bindings(tmp_path):
-    from dataclasses import replace
-    logger=TradeLogger(replace(settings(tmp_path),max_event_history=1),recorder=Recorder())
-    logger.bind_order('first','trace',reference=reference())
-    with pytest.raises(RuntimeError,match='budget'):
-        logger.bind_order('second','trace',reference=reference())
-    assert set(logger._order_references)=={'first'}
-    assert logger.health()['error']=='OrderReferenceCapacityExhausted'
-
-
 def _kinds(recorder, kind):
     return [r for r in recorder.records if r['kind'] == kind]
 
@@ -139,16 +126,12 @@ def test_every_record_of_the_strategy_logger_uses_the_declared_monotonic_domain(
     assert recorder.records[0]['p']['clock_domain'] == 'POSIX_MONOTONIC'
 
 
-def test_a_bound_reference_is_immutable_and_its_budget_fails_visibly(tmp_path):
-    from dataclasses import replace
-    logger = TradeLogger(replace(settings(tmp_path), max_event_history=1), recorder=Recorder())
+def test_a_bound_reference_is_immutable(tmp_path):
+    logger = TradeLogger(settings(tmp_path), recorder=Recorder())
     logger.bind_order('first', 'trace', reference=reference())
     with pytest.raises(ValueError, match='reference'):
         logger.bind_order('first', 'trace', reference=dict(reference(), price='99'))
-    with pytest.raises(RuntimeError, match='budget'):
-        logger.bind_order('second', 'trace', reference=reference())
     assert set(logger._order_references) == {'first'}
-    assert logger.health()['error'] == 'OrderReferenceCapacityExhausted'
 
 
 def _bound_logger(tmp_path):
@@ -224,7 +207,8 @@ def test_framework_binds_the_submit_touch_as_the_order_reference_when_the_strate
 def test_reconciliation_fill_decisions_keep_own_orders_and_flag_unknown_broker_fills():
     from types import SimpleNamespace as NS
     from leafquant_monitor.logger import TradeLogger
-    logger = NS(_fills={("ALLE.X", "C1", "T1"): {}}, _order_traces={"C2": "t"}, _order_references={})
+    logger = NS(_fills={("ALLE.X", "C1", "T1"): {}}, _order_traces={"C2": "t"}, _order_references={},
+                stale_fill=lambda event: False, owns_order=lambda cid, venue: cid == "C3")
 
     def decide(**kw):
         return TradeLogger.reconciled_fill_decision(logger, NS(
@@ -236,6 +220,7 @@ def test_reconciliation_fill_decisions_keep_own_orders_and_flag_unknown_broker_f
     assert decide(cid="CX", trade="T7") == "unrecognised"               # real broker fill of an order we never saw
     assert decide(cid="C2", trade="T8") == "keep"                       # our own order, fill missed while the node was down
     assert decide(cid="C1", trade="T3") == "keep"                       # same known order, a new execution id
+    assert decide(cid="C3", trade="T4") == "keep"                       # an order the log only saw accepted
 
 
 def test_skipped_reconciliation_fills_leave_no_trade_record_and_unknown_real_ones_are_reported_together():

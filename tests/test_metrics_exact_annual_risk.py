@@ -32,14 +32,15 @@ def test_quantile_linear_and_type_preserving():
 
 
 def test_annual_risk_rules():
-    noisy = [0.01, -0.02, 0.015, -0.005, 0.02]
+    noisy = [0.01, -0.02, 0.015, -0.005, 0.02] * 4
     out = annual_risk(noisy, 252)
     assert set(out) == {"volatility", "sharpe", "sortino", "calmar"} and all(v[1] is None for v in out.values())
-    assert annual_risk([0.01], 252)["sharpe"] == (None, "insufficient_annualization_samples")
+    # 19 days annualise nothing, 20 do (all five published risk figures come from this one rule)
+    assert set(annual_risk(noisy[:19], 252).values()) == {(None, "insufficient_annualization_samples")}
     assert annual_risk(noisy, None)["volatility"] == (None, "missing_registered_annualization_periods")
-    flat = annual_risk([0.0001, 0.0001, 0.0001], 365)
+    flat = annual_risk([0.0001] * 20, 365)
     assert flat["sharpe"] == (None, "volatility_too_small") and flat["volatility"][1] is None
-    assert annual_risk([0.02, 0.03, 0.04], 252)["sortino"] == (None, "no_downside_returns")
+    assert annual_risk([0.02, 0.03, 0.04, 0.05] * 5, 252)["sortino"] == (None, "no_downside_returns")
     assert list(annual_risk(noisy, 252, ratios=("sharpe",))) == ["volatility", "sharpe"]
 
 

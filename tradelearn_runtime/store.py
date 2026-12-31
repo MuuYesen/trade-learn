@@ -16,6 +16,23 @@ from .broker import NautilusBroker
 from leafquant_monitor.log.declared import RUN_KEYS as REGISTRY_KEYS
 
 
+# Nautilus keeps every closed order, closed position and account event in memory until told otherwise (its own suggested
+# start: every 15 minutes, closed for 60). One value for every strategy; an explicit value of the node config wins.
+CACHE_PURGE = dict(
+    purge_closed_orders_interval_mins=15, purge_closed_orders_buffer_mins=60,
+    purge_closed_positions_interval_mins=15, purge_closed_positions_buffer_mins=60,
+    purge_account_events_interval_mins=15, purge_account_events_lookback_mins=60,
+)
+
+
+def with_cache_purge(config):
+    """``config`` (LiveExecutionEngineConfig) with the unset cache purge settings filled in."""
+    names = [name for name in dir(config) if not name.startswith('_') and not callable(getattr(config, name))]
+    values = {name: getattr(config, name) for name in names}
+    values.update({name: value for name, value in CACHE_PURGE.items() if values.get(name) is None})
+    return type(config)(**values)
+
+
 class _Disconnected:
     def __getattr__(self, name):
         raise RuntimeError('NautilusStore is not started')
@@ -459,6 +476,7 @@ class NautilusStore:
         builder = LiveNodeBuilder.from_config(
             name, self.config, data_factories=self.data_factories, exec_factories=self.exec_factories,
         )
+        builder = builder.with_exec_engine_config(with_cache_purge(self.config.exec_engine))
         if self._routed_execution is not None:
             name, client_config, routing = self._routed_execution
             builder.add_exec_client(name, self.exec_factories[name], client_config, routing=routing)

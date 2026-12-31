@@ -26,7 +26,7 @@ def test_other_account_order_and_position_never_reach_business_projection():
     value=host()
     value.cache.order=lambda _:NS(account_id=AccountId('OTHER-001'),strategy_id=value.strategy_id,
         instrument_id=value._instrument_ids['EURUSD'])
-    value.frontend_broker=NS(apply=lambda *a,**k:pytest.fail('foreign order projected'))
+    value.frontend_broker=NS(expire_orders=lambda:None,apply=lambda *a,**k:pytest.fail('foreign order projected'))
     ExecutionHost._project_order(value,NS(client_order_id='foreign'))
     value._position_events=set()
     ExecutionHost._project_position(value,NS(account_id=AccountId('OTHER-001'),strategy_id=value.strategy_id))
