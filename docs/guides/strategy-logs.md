@@ -101,6 +101,7 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 | 类属性 | 含义 |
 |---|---|
 | `monitor_display_name` / `monitor_timezone` / `monitor_market` / `monitor_trading_calendar` | 同上表的 `display_name` / `timezone` / `market` / `trading_calendar` |
+| `monitor_log_lead_seconds` / `monitor_log_tail_seconds` | 有交易所日历(`calendar`)时日志应到的时间:开盘前多少秒起(负数=开盘后宽限)、收盘后多少秒止;不声明就没有应日志义务 |
 | `monitor_calendar` / `monitor_benchmark_instrument` | 同上表的 `calendar` / `benchmark`（收盘观察；两者都为 `None` 则不写 `session_close`） |
 | `monitor_decision_interval_ns` | 正整数纳秒，策略显式声明的决策时钟粒度，只表粒度；缺失读方不得用 K 线粒度猜 |
 | `monitor_expected_order_interval_seconds` | 正整数秒，订单最长预期间隔，订单停滞告警用；缺失即未声明 |

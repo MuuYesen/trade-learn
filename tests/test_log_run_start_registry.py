@@ -36,7 +36,7 @@ def test_undeclared_fields_are_not_written_or_guessed():
     assert not {"display_name", "timezone", "market", "trading_calendar"} & set(run_start)
 
 
-@pytest.mark.parametrize("bad", [dict(timezone="Not/AZone"), dict(market="EU"),
+@pytest.mark.parametrize("bad", [dict(timezone="Not/AZone"), dict(market="us"),
                                  dict(trading_calendar="weekdays"), dict(display_name=" x"), dict(display_name="a\nb"), dict(decision_interval_ns=0),
                                  dict(decision_interval_ns=True), dict(decision_interval_ns=1.5)])
 def test_invalid_declarations_are_refused_at_the_writer(bad):
@@ -44,7 +44,7 @@ def test_invalid_declarations_are_refused_at_the_writer(bad):
         declared_registry_fields(**bad)
 
 
-@pytest.mark.parametrize("bad", [dict(market="EU"), dict(timezone="Not/AZone"),
+@pytest.mark.parametrize("bad", [dict(market="us"), dict(timezone="Not/AZone"),
                                  dict(trading_calendar="weekdays"), dict(decision_interval_ns=-1)])
 def test_decoder_refuses_an_invalid_run_start(bad):
     line = _start(**bad)[0]

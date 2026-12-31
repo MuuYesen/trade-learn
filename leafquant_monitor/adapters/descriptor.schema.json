@@ -14,7 +14,6 @@
     "credential_schema",
     "quantity_unit",
     "bar_price",
-    "calendar",
     "run_state_policy",
     "valuation_policy",
     "funds_shape",
@@ -234,9 +233,7 @@
       "additionalProperties": false,
       "required": [
         "mode",
-        "timeout_s",
-        "open_grace_s",
-        "close_grace_s"
+        "timeout_s"
       ],
       "properties": {
         "mode": {

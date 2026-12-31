@@ -15,10 +15,13 @@ from .decode import FORMAT
 _ENUMS = FORMAT["kinds"]["run_start"]["enum"]
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 FIELDS = ("display_name", "timezone", "market", "trading_calendar",
-          "decision_interval_ns", "expected_order_interval_seconds")
+          "decision_interval_ns", "expected_order_interval_seconds", "log_lead_seconds", "log_tail_seconds")
 # The registry facts ``cerebro.run(monitor={...})`` can declare (the class attributes ``monitor_<key>`` carry the same).
-RUN_KEYS = ("display_name", "timezone", "market", "trading_calendar", "decision_interval_ns",
-            "expected_order_interval_seconds")
+RUN_KEYS = FIELDS
+# When logs are due around a session of the declared exchange calendar: from this long before the open (negative = a grace
+# after it) until this long after the close.
+_SECONDS = {"log_lead_seconds": (-3600, 3600), "log_tail_seconds": (0, 3600)}
+_MARKET = re.compile(r"[A-Z]{2,8}")
 
 
 def check_registry_fields(payload):
@@ -33,6 +36,13 @@ def check_registry_fields(payload):
             ZoneInfo(zone)
         except (ZoneInfoNotFoundError, ValueError, TypeError, OSError) as error:
             raise ValueError(f"timezone must be an IANA time zone name: {zone!r}") from error
+    market = payload.get("market")
+    if market is not None and (not isinstance(market, str) or not _MARKET.fullmatch(market)):
+        raise ValueError("market must be a short upper-case code such as US or JP")
+    for key, (low, high) in _SECONDS.items():
+        value = payload.get(key)
+        if value is not None and (type(value) is not int or not low <= value <= high):
+            raise ValueError(f"{key} must be an integer number of seconds between {low} and {high}")
     for key, allowed in _ENUMS.items():
         if key in payload and payload[key] not in allowed:
             raise ValueError(f"{key} must be one of {allowed}")
