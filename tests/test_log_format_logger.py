@@ -304,3 +304,15 @@ def test_snapshot_fingerprint_ignores_what_quotes_derive_but_not_real_changes():
     assert key(reports_=[{**reports[0], "quantity": "159"}]) != base                              # a position changed
     assert key(ext_=ext("1.0", "999.0", "183.80", "99999")) != base                               # open-price valuation changed
     assert TradeLogger._snapshot_fingerprint(state, reports, [{"client_order_id": "C1"}], ext("1.0", "999.0", "183.80"), True) != base
+
+
+def test_the_adapter_descriptors_are_read_once_however_many_snapshots_are_taken(tmp_path, monkeypatch):
+    from leafquant_monitor import adapters
+    calls, real = [], adapters.registry
+    monkeypatch.setattr(adapters, "registry", lambda: calls.append(1) or real())
+    logger, recorder = _logger(tmp_path)
+    cache, t0 = _cache(_account_state()), 1_797_000_100_000_000_000
+    for n in range(50):
+        assert logger.sample_account(cache, observed_ts_ns=t0 + n, force=True)
+    assert len(calls) == 1
+    logger.close()
