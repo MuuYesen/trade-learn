@@ -440,7 +440,7 @@ def test_a_broker_position_that_arrives_late_is_looked_at_again_before_it_is_onl
         return event
     fills = [event('good'), event('adds', side='BUY')]
     host = N(logger=N(settings=N(framework_account_id=str(ACCOUNT), account_id='1'), broker_fill_floor_ns=0,
-                      has_execution=lambda *a: False, owns_order=lambda *a: False, net_quantity=lambda i: Decimal('0.02')),
+                      has_execution=lambda *a: False, stale_fill=lambda e: False, owns_order=lambda *a: False, net_quantity=lambda i: Decimal('0.02')),
              _monitor_cache=N(orders=lambda **k: [N(events=lambda: fills)], positions_open=lambda **k: positions),
              BROKER_FILL_RETRIES=3, _note_unrecognised_fill=lambda e: reported.append(e.trade_id),
              _write_broker_fill=lambda e, **k: (written.append(e.trade_id), host._broker_seen.add(e.trade_id)))

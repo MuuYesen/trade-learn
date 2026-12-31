@@ -46,3 +46,13 @@ def test_volume_never_fails_and_memory_returns():
     b = broker(*[Order(f'o{n}') for n in range(5000)])
     b.expire_orders(lambda: [], max(b._closed_ns.values()) + ORDER_RETENTION_SECONDS * 10**9 + 10**9)
     assert not b._orders and not b._seen and not b._closed_ns
+
+
+def test_cancelling_a_forgotten_order_by_its_id_is_ignored():
+    def refuse(_):
+        raise ValueError('cancel requires this strategy/account native order')
+
+    b = broker(Order('done'))
+    b.gateway = SimpleNamespace(cancel=refuse, lookup_order=lambda oid: None)
+    b.expire_orders(lambda: [], max(b._closed_ns.values()) + 4 * DAY)
+    assert b.cancel('done') is None

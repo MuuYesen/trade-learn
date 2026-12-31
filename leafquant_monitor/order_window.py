@@ -5,10 +5,10 @@ from __future__ import annotations
 
 
 class Order:
-    __slots__ = ('seen_ns', 'venue_id', 'executions', 'event_ids')
+    __slots__ = ('seen_ns', 'written_ns', 'venue_id', 'executions', 'event_ids')
 
     def __init__(self, seen_ns):
-        self.seen_ns, self.venue_id, self.executions, self.event_ids = seen_ns, None, (), ()
+        self.seen_ns, self.written_ns, self.venue_id, self.executions, self.event_ids = seen_ns, seen_ns, None, (), ()
 
 
 class OrderWindow:
@@ -45,15 +45,18 @@ class OrderWindow:
     def has_trade(self, instrument_id, trade_id):
         return (str(instrument_id), str(trade_id)) in self._trades
 
-    def expire(self, cutoff_ns, open_ids, now_ns):
-        """``(dropped [(client order id, Order)], still open [(client order id, Order)])`` of the orders idle since
-        before ``cutoff_ns``. An open one starts a new window."""
-        dropped, kept = [], []
-        for cid, order in [(c, o) for c, o in self._orders.items() if o.seen_ns < cutoff_ns]:
-            if cid in open_ids:
-                order.seen_ns = now_ns
-                kept.append((cid, order))
-                continue
+    def due_rewrite(self, open_ids, now_ns, every_ns):
+        """``[(client order id, Order)]`` of the open orders not written for ``every_ns``; marks them written."""
+        due = [(cid, self._orders[cid]) for cid in open_ids
+               if cid in self._orders and now_ns - self._orders[cid].written_ns >= every_ns]
+        for _, order in due:
+            order.written_ns = now_ns
+        return due
+
+    def expire(self, cutoff_ns, open_ids):
+        """``[(client order id, Order)]`` dropped: idle since before ``cutoff_ns`` and not open."""
+        dropped = []
+        for cid, order in [(c, o) for c, o in self._orders.items() if o.seen_ns < cutoff_ns and c not in open_ids]:
             del self._orders[cid]
             self._own.discard(cid)
             if order.venue_id and self._venues.get(order.venue_id) == cid:
@@ -62,4 +65,4 @@ class OrderWindow:
                 if self._trades.get((instrument, trade)) == cid:
                     del self._trades[(instrument, trade)]
             dropped.append((cid, order))
-        return dropped, kept
+        return dropped

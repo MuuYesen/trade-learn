@@ -30,7 +30,7 @@ def fill(index, observed_ns, note='x'):
 
 def open_orders(tmp_path, *ids):
     (tmp_path / OPEN_ORDERS_FILE).write_text(json.dumps(list(ids)))
-    (tmp_path / BOOKS_FILE).write_text(json.dumps(dict(booked_ns=time.time_ns(), positions={}, holdings={})))
+    (tmp_path / BOOKS_FILE).write_text(json.dumps(dict(booked_ns=time.time_ns(), counted={'run': 10**9}, positions={}, holdings={})))
 
 
 def kept(index):

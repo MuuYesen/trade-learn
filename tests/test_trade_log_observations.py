@@ -208,7 +208,7 @@ def test_reconciliation_fill_decisions_keep_own_orders_and_flag_unknown_broker_f
     from types import SimpleNamespace as NS
     from leafquant_monitor.logger import TradeLogger
     logger = NS(_fills={("ALLE.X", "C1", "T1"): {}}, _order_traces={"C2": "t"}, _order_references={},
-                owns_order=lambda cid, venue: cid == "C3")
+                stale_fill=lambda event: False, owns_order=lambda cid, venue: cid == "C3")
 
     def decide(**kw):
         return TradeLogger.reconciled_fill_decision(logger, NS(

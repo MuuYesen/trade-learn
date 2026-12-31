@@ -98,6 +98,16 @@ def _unclosed_native_orders(cache,strategy_id):
 # Native redelivery happens within the reconciliation look-back (hours); a day of events is far beyond that.
 POSITION_EVENT_GUARD=50_000
 
+def _require_loaded_instruments(instrument_ids, cache):
+    """Every bound instrument must be in the cache. The error names the absent ones and how many loaded: "none loaded" (the
+    gateway was down) and "one was refused" (a wrong ticker) call for different reactions."""
+    instrument_ids = list(instrument_ids)
+    absent = sorted(str(iid) for iid in instrument_ids if cache.instrument(iid) is None)
+    if absent:
+        raise ValueError(f'required instrument is not loaded: missing={",".join(absent)}; '
+                         f'loaded={len(instrument_ids) - len(absent)}/{len(instrument_ids)}')
+
+
 class _RuntimeBridge(RiskGateway):
     def __new__(cls, config, **kwargs):
         return super().__new__(cls, config)
@@ -336,9 +346,7 @@ class _RuntimeBridge(RiskGateway):
             raise RuntimeError('native pending orders lack durable frontend intent; startup blocked')
         if set(self._feeds)!=set(self._instrument_ids):
             raise ValueError('startup requires explicit instrument bindings')
-        for iid in self._instrument_ids.values():
-            if self.cache.instrument(iid) is None:
-                raise ValueError('required instrument is not loaded')
+        _require_loaded_instruments(self._instrument_ids.values(), self.cache)
         provided_broker=getattr(self,'_provided_broker',None)
         self.frontend_broker=provided_broker if provided_broker is not None else NautilusBroker(self)
         self.frontend_broker.bind_gateway(self)

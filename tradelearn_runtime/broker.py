@@ -7,6 +7,7 @@ converted into a broker rejection.
 from itertools import count
 from contextlib import contextmanager
 from threading import get_ident
+import logging
 import math
 import time
 from decimal import Decimal
@@ -76,6 +77,7 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         self._seen = {}
         self._void_event_payloads = {}
         self._closed_ns = {}         # client order id -> when it was first seen closed
+        self._forgotten = False      # whether any order has aged out of this run
         self._next_expiry_ns = 0
         self._unresolved = set()
         self._recovery_blocks = set()
@@ -174,6 +176,7 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
                   if order.alive() or getattr(order, '_pending_transmit', False) or oid in keep} - {None}
         dropped = {oid for oid in aged - keep
                    if oid not in hot or getattr(hot[oid], '_group_root', None) not in groups}
+        self._forgotten = self._forgotten or bool(dropped)
         for oid in dropped:
             del self._closed_ns[oid]
             hot.pop(oid, None)
@@ -673,6 +676,13 @@ class NautilusBroker(_RiskBroker, ExecutionBroker):
         self._check_mutation()
         oid=order if isinstance(order,str) else order.info['client_oid']
         staged = self._orders.get(oid)
+        finished = staged if staged is not None else (None if isinstance(order,str) else order)
+        if finished is not None and not finished.alive():
+            return  # cancelling a finished order does nothing, however long ago it finished
+        if (staged is None and isinstance(order,str) and self._forgotten
+                and self.gateway.lookup_order(oid) is None):
+            logging.getLogger(__name__).warning('cancel of %s ignored: no open order has that id', oid)
+            return
         if staged is not None and getattr(staged, '_pending_transmit', False):
             group = [value for value in self._hot_orders().values()
                      if getattr(value, '_pending_transmit', False)

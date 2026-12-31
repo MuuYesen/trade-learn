@@ -13,6 +13,7 @@ import logging
 import math
 from pathlib import Path
 import re
+import threading
 import time
 import uuid
 
@@ -25,6 +26,7 @@ from .log.emit import bar_payload, order_event_payload, order_intent_payload, wi
 from .log.render import ConsoleLogEmitter
 from .log.writer import LogWriter
 from .order_window import OrderWindow
+from .trade_marks import TradeMarks, mark
 
 
 
@@ -131,7 +133,11 @@ class MonitorSettings:
 
     @classmethod
     def from_file(cls, path):
-        return cls(**json.loads(Path(path).read_text()))
+        values = json.loads(Path(path).read_text())
+        if 'max_event_history' in values:
+            raise ValueError(f'{path}: max_event_history was removed (order records now age out by time, not by count): '
+                             'delete that key')
+        return cls(**values)
 
 
 EVENT_FIELDS = ('client_order_id', 'venue_order_id', 'trade_id', 'instrument_id', 'account_id', 'strategy_id',
@@ -183,9 +189,12 @@ class TradeLogger:
         self._fill_events = make_packed_history(settings, 'fill_event')
         self._fills = _PackedHistory()
         self._window = OrderWindow()
-        self._booked_ns = 0          # the newest record counted into the books below
+        self._booked_ns = 0          # time of the newest record counted into the books below (saved with them)
+        self._counted = {}           # run id -> last record of that run counted into the books: by number, not by clock
         self._last_obs_ns = 0
         self._next_expiry_ns = 0
+        self._state_writer = None    # the thread writing the saved state; never more than one, nothing queues behind it
+        self._state_written = None   # the fill marks it put on disk, to be dropped from memory here
         self._watched_until_ns = 0    # the newest account snapshot a previous run wrote: it had read the account up to then
         self._first_record_ns = 0     # the oldest record of this log still on disk
         # The log's own books, independent of the bounded fill history above: what it holds (open positions and instruments
@@ -245,6 +254,8 @@ class TradeLogger:
         Only ``reconciliation`` fills are ever filtered; a fill of one of our own orders that arrived while the node was down is
         kept. Fills that are not reconciliation fills are always kept.
         """
+        if self.stale_fill(event):
+            return 'stale'
         if not getattr(event, 'reconciliation', False):
             return 'keep'
         cid = str(event.client_order_id)
@@ -255,6 +266,64 @@ class TradeLogger:
         known = (self.owns_order(cid, getattr(event, 'venue_order_id', '')) or cid in self._order_traces
                  or cid in self._order_references or any(k[1] == cid for k in self._fills))
         return 'keep' if known else 'unrecognised'
+
+    def _save_state(self, open_ids):
+        """Hand a consistent copy of the state to a writer thread: nothing here waits for a disk. While the last write
+        is still running this round is skipped, the next one carries it."""
+        if self._state_writer is not None and self._state_writer.is_alive():
+            return
+        self._forget_written_marks()
+        # as of the newest record written: the books already hold whatever it and every earlier one changed
+        self._booked_ns = max(self._booked_ns, self._last_obs_ns)
+        self._counted[self.run_id] = self.writer.seq
+        state = dict(booked_ns=self._booked_ns, counted=dict(self._counted), positions=dict(self._positions),
+                     holdings=dict(self._holdings))
+        self._state_writer = threading.Thread(target=self._write_state, name='lq-order-state', daemon=True,
+                                              args=(open_ids, self._marks.pending(), state))
+        self._state_writer.start()
+
+    def _write_state(self, open_ids, marks, state):
+        from .recovery import save_state
+        try:
+            # in this order: the records, what they counted, the open orders, the books
+            if json.loads(self.recorder.flush()).get('error'):
+                raise RuntimeError('records not on disk')
+            self._marks.write(marks)
+            save_state(self.settings, open_ids, **state)
+            self._state_written = marks
+        except Exception:
+            self._diagnostics.report('order_state_write_failed')
+
+    def _forget_written_marks(self):
+        written, self._state_written = self._state_written, None
+        if written:
+            self._marks.forget(written)
+
+    def wait_state_saved(self, timeout=30):
+        if self._state_writer is not None:
+            self._state_writer.join(timeout)
+        self._forget_written_marks()
+
+    def stale_fill(self, event):
+        """A fill the log has counted and whose facts have since aged out (a report repeated days later): it must not
+        be counted again. One never counted, however old, is not stale."""
+        execution = tuple(str(getattr(event, n, None)) for n in ('instrument_id', 'client_order_id', 'trade_id'))
+        if execution in self._fills:
+            return False
+        return mark(*execution, getattr(event, 'order_side', None)) in self._marks
+
+    def _void_mark(self, fields, *, reverse):
+        """Remember a void; with ``reverse`` (the voided fill's facts have aged out) also take its quantity back from the
+        books, once, if that fill was counted."""
+        fill = tuple(str(fields.get(k)) for k in ('instrument_id', 'client_order_id', 'trade_id', 'side'))
+        void = mark(*fill, void_of=fields.get('event_id'))
+        if reverse and void not in self._marks:
+            quantity = self._marks.get(mark(*fill))
+            if quantity is not False:
+                quantity = fields.get('voided_qty') or quantity
+                if quantity is not None:
+                    self._book(dict(fields, quantity=quantity, price='0'), quantity)
+        self._marks.add(void)
 
     def has_execution(self, instrument_id, trade_id):
         """Whether this trade of the instrument is recorded, under whatever client order id."""
@@ -283,9 +352,9 @@ class TradeLogger:
         if now_ns < self._next_expiry_ns:
             return
         self._next_expiry_ns = now_ns + 60 * 10**9
-        open_ids = {str(cid) for cid in open_ids}
+        open_ids = {str(cid) for cid in (open_ids() if callable(open_ids) else open_ids)}
         cutoff = now_ns - self.settings.history_retention_seconds * 10**9
-        dropped, kept = self._window.expire(cutoff, open_ids, now_ns)
+        dropped = self._window.expire(cutoff, open_ids)
         for cid, order in dropped:
             self._order_references.pop(cid, None)
             self._order_traces.pop(cid, None)
@@ -293,22 +362,14 @@ class TradeLogger:
                 self._fills.pop(execution, None)
             for event_id in order.event_ids:
                 self._fill_events.pop(event_id, None)
-        for cid, order in kept:
-            # written again so that a spilled copy starts a new window too
+        # an open order's spilled copies are written again well before the spill would expire them
+        for cid, order in self._window.due_rewrite(open_ids, now_ns, self.settings.history_retention_seconds * 10**9 // 3):
             for history, key in ((self._order_references, cid), *((self._fill_events, e) for e in order.event_ids)):
                 value = history.get(key)
                 if value is not None and hasattr(history, 'acknowledge'):
                     history[key] = value
                     history.acknowledge(key, f'{self.run_id}:{self.writer.seq}', accepted=self._history_accepted)
-        from .recovery import save_state
-        try:
-            self.recorder.flush()  # the saved books never run ahead of the records on disk
-            # as of the newest record written: the books already hold whatever it and every earlier one changed
-            self._booked_ns = max(self._booked_ns, self._last_obs_ns)
-            save_state(self.settings, open_ids, booked_ns=self._booked_ns,
-                       positions=self._positions, holdings=self._holdings)
-        except (OSError, RuntimeError):
-            self._diagnostics.report('order_state_write_failed')
+        self._save_state(open_ids)
 
     def _book(self, fields, quantity=None):
         """Apply one execution to the log's books; ``quantity`` (a void) takes that much of it back."""
@@ -349,8 +410,10 @@ class TradeLogger:
             'source', 'strategy_id', 'account_id', 'framework_strategy_id', 'framework_account_id')}
         booked = set()  # a record kept by the recovery index may still be in its segment: book each execution once
         # The books were saved as of one record: only later ones are added, so records past the window may be gone.
-        self._booked_ns, self._positions, self._holdings = load_books(self.settings)
+        self._booked_ns, self._counted, self._positions, self._holdings = load_books(self.settings)
         saved_ns = self._booked_ns
+        self._marks = TradeMarks(self.settings.state_dir)
+        counted = dict(self._counted)
         if time.time_ns() < saved_ns:
             logging.getLogger(__name__).warning(
                 'the wall clock is %.0f s behind the saved log state: fills stamped before it may be left out of the '
@@ -408,14 +471,20 @@ class TradeLogger:
             old = self._fills.get(execution)
             revision = fields.get('revision', 0)
             self._window.touch(execution[1], seen_ns, execution=execution, event_id=fields['event_id'])
+            counts = line['seq'] > counted.get(line['run'], -1)
+            if kind == 'order_filled':
+                self._marks.add(mark(*execution, fields.get('side')), fields.get('quantity'))
+            else:
+                self._void_mark(fields, reverse=counts and old is None)
             once = hash((execution, revision, kind))  # an int per execution: startup only, but days of them
-            if once not in booked and seen_ns > saved_ns:
+            if once not in booked and line['seq'] > counted.get(line['run'], -1):
                 booked.add(once)
                 if kind == 'order_filled' and old is None:
                     self._book(fields)
                 elif kind == 'order_fill_voided' and old is not None:
                     self._book(old['fields'], fields.get('voided_qty') or old['fields'].get('quantity'))
                 self._booked_ns = max(self._booked_ns, seen_ns)
+                self._counted[line['run']] = max(self._counted.get(line['run'], -1), line['seq'])
             if old is None or revision > old['revision']:
                 self._fills[execution] = dict(event_id=fields['event_id'], revision=revision, fields=_execution_facts(fields))
                 self._fills.move_to_end(execution)
@@ -685,6 +754,10 @@ class TradeLogger:
             value = getattr(event, field, None)
             if value is not None and str(value) != expected and not ((origin or adopt) and field == 'strategy_id'):
                 raise ValueError('event identity does not match connector binding')
+        if kind == 'order_filled' and self.stale_fill(event):
+            logging.getLogger(__name__).warning(
+                'fill %s of order %s was counted before and its record has aged out: not recorded again', event.trade_id, event.client_order_id)
+            return None
         fields = public_fields(event, EVENT_FIELDS)
         if origin or adopt:
             fields['strategy_id'] = bindings['strategy_id']
@@ -799,10 +872,13 @@ class TradeLogger:
             text = {k: None if v is None else str(v) for k, v in fields.items()}
             if replay is None:
                 if kind == 'order_filled' and previous is None:
+                    self._marks.add(mark(*execution, text.get('side')), text.get('quantity'))
                     self._book(text)
                 elif kind == 'order_fill_voided' and previous is not None:
                     before = {k: None if v is None else str(v) for k, v in previous['fields'].items()}
                     self._book(before, text.get('voided_qty') or before.get('quantity'))
+                if kind == 'order_fill_voided':
+                    self._void_mark(text, reverse=previous is None)
                 self._booked_ns = max(self._booked_ns, self._last_obs_ns)
             self._window.touch(execution[1], self._last_obs_ns, execution=execution, event_id=event_id)
             self._fill_events[event_id] = dict(fields)
@@ -940,9 +1016,10 @@ class TradeLogger:
         native_account = AccountId(account_id)
         account = cache.account(native_account)
         actor = StrategyId(settings.framework_strategy_id or settings.strategy_id)
-        scope = dict(account_id=native_account)  # an own order read back after a restart may sit under EXTERNAL
-        self.expire_orders([o.client_order_id for o in (*cache.orders_open(**scope), *cache.orders_inflight(**scope))],
-                           observed_ts_ns)
+        # every order not closed, emulated and waiting triggers included; the account's too (an own order read back
+        # after a restart may sit under EXTERNAL)
+        self.expire_orders(lambda: [o.client_order_id for o in (*cache.orders(strategy_id=actor),
+                                    *cache.orders(account_id=native_account)) if not o.is_closed], observed_ts_ns)
         if account is None or getattr(account, 'last_event', None) is None:
             return None
         state = reports.account_state_dict(account.last_event)
@@ -1109,6 +1186,8 @@ class TradeLogger:
             close = getattr(history, 'close', None)
             if callable(close):
                 close()
+        self.wait_state_saved()
+        self._marks.close()  # what is not yet written is brought back by the records at the next start
         result = json.loads(self.recorder.close())
         if self.sender is not None:
             self.sender.stop.set()
