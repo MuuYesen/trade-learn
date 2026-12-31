@@ -9,6 +9,7 @@
 
 #### Fixed
 - 账户快照 `ext.account.margin_used`：券商报了保证金时取同币种初始保证金之和（空仓为 0），不再取 `locked`（权益−可用，部分券商含应计利息）；未报保证金的账户（CFD 等）不变。
+- 日志发送登记(monitor binding)与 `tradelearn.query` 连接不再受本机时钟偏差影响(原来偏差超过 60 秒时平台 403,发送登记会当成永久拒绝、策略起不来):有效期与 STS 签名时间都取平台时间(响应 `Date` 头),虚拟机时钟漂移不会再让登记被本机拒绝;本机校验拒绝时单独提示是哪一项(含时钟偏差秒数)并最长 30 秒重试一次,不再一律报 `binding_unavailable`。
 
 #### Changed
 - `annual_risk`：日收益样本不足 `MIN_ANNUAL_SAMPLES`（20）时，年化波动与夏普/索提诺/卡玛一律不给值（原因码 `insufficient_annualization_samples`）。
@@ -17,6 +18,7 @@
 - **接口变更（破坏性）**：`qualified_return_day` 删除 `daily_observation` 参数——进入累计链的已收盘日一律是年化指标与日统计的样本。
 
 #### Added
+- 账户快照 `ext.account.accrued_interest`：已计未入账利息（账户币种）。取适配器描述 `account_info.accrued_interest` 指明的 `AccountState.info` 键（IBKR `AccruedCash`），缺该键或非数值时不写。
 - `tradelearn.metrics` 账户与区间指标（仅标准库，Decimal/float 同进同出，分母无效为 `None`）：`rate_bps`、`gross_leverage`、`traded_notional_ratio`、`one_way_turnover`、`drawdown_episodes`、`monthly_returns`、`concentration`，供平台与报告共用。
 - 账户快照每个持仓带 `ext.positions[*].unrealized_pnl`：与同条 `mark_price` 同一标记价算出（`Position.unrealized_pnl`），无标记价或币种与估值不同则不写；与其他行情推算字段一样不单独触发写快照。
 - `log_rebalance(..., targets=)`：`rebalance_batch` 的 `started` 可带 `targets`（标的 → 计划权重，取自当次计划原值、不重算），读方据此得到真实的目标权重（此前只有目标股数，复盘只能由股数反算，目标必然等于实际）。可选字段，旧日志不受影响。
