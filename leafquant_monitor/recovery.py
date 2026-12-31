@@ -11,7 +11,7 @@ import base64
 import hashlib
 import zlib
 
-KINDS={'order_intent','order_filled'}
+KINDS={'order_intent','order_accepted','order_filled','order_fill_voided'}
 # The index is a sliding window over the raw-log retention (30 days), not a forever-growing archive: a strategy that
 # trades ~3k orders a day holds ~200k compact facts (~350 MB measured on a demo account) in that window, so the byte budget
 # and the identity count leave about 80% headroom; emptied pages are returned to the filesystem after every sweep. Facts older than the window are dropped by ``_maintain`` before the budget check.
@@ -48,7 +48,7 @@ class RecoveryIndex:
         """The line itself when it is a restart fact, else None (an intent only matters with a reference)."""
         kind=line.get('kind')
         if kind not in KINDS:return None
-        if kind=='order_intent' and 'reference_id' not in line.get('p',{}):return None
+        if kind=='order_intent' and 'reference_id' not in line.get('p',{}):return None  # order_accepted carries the ids
         return line
 
     @staticmethod

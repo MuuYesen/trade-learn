@@ -402,7 +402,7 @@ class TradeLogStrategy(Strategy):
                         if not getattr(getattr(self, '_account_refresh', None), 'active', False):
                             self._account_detector().queried(observed, self._account_marker(), period)
                     self._monitor_last_account_ns = observed
-                    self._record_broker_fills()  # netting accounts get no callback at all for them
+                    self._record_broker_fills(periodic=True)  # netting accounts get no callback at all for them
                 # Atomic snapshot of the official cache; written only on change plus the 60 s heartbeat.
                 self.logger.sample_account(self._monitor_cache, observed_ts_ns=observed,
                                            prefer_last=not self._session_is_open(observed))
@@ -767,82 +767,106 @@ class TradeLogStrategy(Strategy):
                    'Broker fills of unknown orders were not logged; check them by hand'))
         pending.update(count=0, trades=[], last_ns=now)
 
-    def _record_broker_fills(self):
-        """Fills the broker made on this strategy's holdings without an order of the strategy (a stop-out, a manual or
-        server-side close, also while running). Nautilus books them to the EXTERNAL actor, so the strategy gets no fill
-        callback; they are read from the node cache and recorded when they belong here:
+    BROKER_FILL_RETRIES = 3  # account periods the broker's position may lag its fill before the fill is only reported
 
-        - the position is this strategy's and this log traded it (accounts with position ids), or
-        - netting accounts: the fills reduce what this log holds of the instrument and, counted in, the log's net quantity
-          equals the broker's (every open position of the instrument) - otherwise it may be another source on the account.
+    def _record_broker_fills(self, *, periodic=False):
+        """Fills Nautilus books to the EXTERNAL actor, so the strategy gets no fill callback: the broker's own (stop-out, a
+        manual or server-side close, also while running) and, after a restart, fills of orders this strategy sent. They are
+        read from the node cache; the log itself says which are this strategy's:
 
-        Anything else only raises the unrecognised-fill run event."""
+        - an order the log sent (client or venue order id): its own fill;
+        - a position id the log still holds, the fill reducing it by no more than it holds;
+        - netting (no position of its own): reducing fills of an instrument the log holds which, counted in, leave the log's
+          quantity equal to the broker's (every open position of the instrument). The broker's position may arrive later,
+          so a disagreement is looked at again for a few account periods.
+
+        Anything else only raises the unrecognised-fill run event. Read-only: no orders, no strategy state."""
         cache = self._monitor_cache
         if cache is None:
             return
         from nautilus_trader.model import StrategyId
         settings = self.logger.settings
         account = settings.framework_account_id or settings.account_id
-        seen = self.__dict__.setdefault('_broker_seen', set())  # trades already recorded or reported: looked up once
+        done = self.__dict__.setdefault('_broker_seen', set())  # trades already recorded or reported: looked at once
         fills = []
         for order in cache.orders(strategy_id=StrategyId('EXTERNAL')):
             for event in order.events():
                 if (type(event).__name__ == 'OrderFilled' and str(event.account_id) == account
                         and not str(event.venue_order_id).startswith('S-')  # made up by reconciliation: never a trade
                         and event.ts_event >= self.logger.broker_fill_floor_ns
-                        and str(event.trade_id) not in seen):
+                        and str(event.trade_id) not in done):
                     if self.logger.has_execution(event.instrument_id, event.trade_id):
-                        seen.add(str(event.trade_id))
+                        done.add(str(event.trade_id))
                     else:
                         fills.append(event)
         netted = {}
         for event in sorted(fills, key=lambda e: e.ts_event):
-            position = None if event.position_id is None else cache.position(event.position_id)
-            if event.position_id is None or str(event.position_id).endswith('-EXTERNAL'):  # netting: no position of its own
+            if self.logger.owns_order(event.client_order_id, event.venue_order_id):
+                self._write_broker_fill(event, origin=None)
+            elif event.position_id is None or str(event.position_id).endswith('-EXTERNAL'):
                 netted.setdefault(str(event.instrument_id), []).append(event)
-            elif (position is not None and str(position.strategy_id) == str(self.strategy_id)
-                    and self.logger.holds_position(event.position_id) and str(event.order_side) != str(position.entry)):
-                self._write_broker_fill(event, position)
-            else:  # another strategy's position, one this log never traded, or an addition: not ours to claim
-                seen.add(str(event.trade_id))
-                self._note_unrecognised_fill(event)
-        for instrument, events in netted.items():
-            own = self.logger.net_quantity(instrument)
-            change = sum((self._signed(e.order_side, e.last_qty) for e in events), Decimal(0))
-            broker = sum((self._signed(p.entry, p.quantity) for p in cache.positions_open(instrument_id=events[0].instrument_id)
-                          if str(p.account_id) == account), Decimal(0))
-            reduces = own != 0 and all((self._signed(e.order_side, e.last_qty) > 0) != (own > 0) for e in events)
-            if reduces and abs(change) <= abs(own) and own + change == broker:
-                for event in events:
-                    self._write_broker_fill(event, None)
             else:
-                for event in events:
-                    seen.add(str(event.trade_id))
+                held = self.logger.held_position(event.position_id)
+                if held is not None and self._reduces(event, held[0]):
+                    self._write_broker_fill(event)
+                else:  # a position this log does not hold, or an addition: not ours to claim
+                    done.add(str(event.trade_id))
+                    self._note_unrecognised_fill(event)
+        retries = self.__dict__.setdefault('_broker_retries', {})
+        for instrument, events in netted.items():
+            own, left, matched = self.logger.net_quantity(instrument), None, []
+            left = abs(own)
+            for event in events:
+                if self._reduces(event, own) and Decimal(str(event.last_qty)) <= left:
+                    matched.append(event)
+                    left -= Decimal(str(event.last_qty))
+                else:
+                    done.add(str(event.trade_id))
+                    self._note_unrecognised_fill(event)
+            if not matched:
+                continue
+            broker = sum((self._signed(p.entry, p.quantity) for p in cache.positions_open(instrument_id=matched[0].instrument_id)
+                          if str(p.account_id) == account), Decimal(0))
+            if own + sum((self._signed(e.order_side, e.last_qty) for e in matched), Decimal(0)) == broker:
+                for event in matched:
+                    self._write_broker_fill(event)
+                continue
+            for event in matched:
+                trade = str(event.trade_id)
+                retries[trade] = retries.get(trade, 0) + bool(periodic)
+                if retries[trade] >= self.BROKER_FILL_RETRIES:
+                    done.add(trade)
                     self._note_unrecognised_fill(event)
 
     @staticmethod
     def _signed(side, quantity):
         return (-1 if str(side).endswith('SELL') else 1) * Decimal(str(quantity))
 
-    def _write_broker_fill(self, event, position):
-        """``order_filled`` (origin broker) and its ``fill_detail``. The realized result is stated only where the position it
-        closed is this log's own (its entry price is then the node's own record); otherwise it is unknown."""
-        observed = self._wall_ns()
-        self.logger.record_event('order_filled', event, observed_ts_ns=observed, origin='broker')
+    def _reduces(self, event, held):
+        change = self._signed(event.order_side, event.last_qty)
+        return bool(held) and (change > 0) != (held > 0) and abs(change) <= abs(held)
+
+    def _write_broker_fill(self, event, *, origin='broker'):
+        """``order_filled`` and its ``fill_detail``. The realized result is stated only where the log itself holds the position
+        the fill reduced (its average entry price); a netting account's is unknown."""
+        held = None if event.position_id is None else self.logger.held_position(event.position_id)
+        reduces = self._reduces(event, self.logger.net_quantity(event.instrument_id))
+        if held is not None:
+            reduces = self._reduces(event, held[0])
+        self.logger.record_event('order_filled', event, observed_ts_ns=self._wall_ns(), origin=origin, adopt=origin is None)
         self._broker_seen.add(str(event.trade_id))
         commission = event.commission
-        realized = dict(status='unknown', position_effect='CLOSE')
+        realized = dict(status='unknown' if reduces else 'not_applicable', position_effect='CLOSE' if reduces else 'OPEN')
         if commission is not None:
             fee = Decimal(str(commission.as_decimal()))
             realized.update(fee_gross_paid=format(max(fee, Decimal(0)), 'f'), fee_gross_rebate=format(max(-fee, Decimal(0)), 'f'))
-        instrument = None if position is None else self._monitor_cache.instrument(event.instrument_id)
-        if instrument is not None and not instrument.is_inverse:
-            # (close price - the position's entry price) x quantity x contract multiplier, rounded once to the currency
+        instrument = self._monitor_cache.instrument(event.instrument_id)
+        if held is not None and reduces and instrument is not None and not instrument.is_inverse:
+            # (close price - the average entry price) x quantity x contract multiplier, rounded once to the currency
             currency = str(instrument.quote_currency)
             if commission is None or str(commission.currency) == currency:
-                sign = 1 if str(position.entry).endswith('BUY') else -1
-                move = Decimal(str(event.last_px)) - Decimal(repr(position.avg_px_open))
-                gross = (sign * move * Decimal(str(event.last_qty)) * Decimal(str(instrument.multiplier))).quantize(
+                move = (Decimal(str(event.last_px)) - held[1]) * (1 if held[0] > 0 else -1)
+                gross = (move * Decimal(str(event.last_qty)) * Decimal(str(instrument.multiplier))).quantize(
                     Decimal(1).scaleb(-instrument.quote_currency.precision)) + 0
                 amount = gross - (Decimal(0) if commission is None else Decimal(str(commission.as_decimal())))
                 realized.update(status='complete', amount=format(amount, 'f'), ccy=currency,

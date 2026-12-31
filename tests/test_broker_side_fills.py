@@ -48,7 +48,7 @@ def _logger(state_dir, recorder):
                                        framework_account_id=str(ACCOUNT)), recorder=recorder)
 
 
-def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_side='SELL', holds=True, held='0.01', other=False, age_ns=0):
+def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_side='SELL', holds=True, held='0.01', other=False, age_ns=0, broker=True, fill_own=True):
     position, opening, opened_at, closing, closed_at, venue_order, _ = SAMPLES[sample]
     recorder, seen = _Recorder(), {}
     oms = m.OmsType.NETTING if netting else m.OmsType.HEDGING
@@ -71,7 +71,7 @@ def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_s
                 self._handle_report(m.FillReport(ACCOUNT, INSTRUMENT.id, m.VenueOrderId(venue_order), m.TradeId(closing), side, quantity,
                                                  m.Price.from_str(closed_at), m.Money(0, USD), m.LiquiditySide.NO_LIQUIDITY_SIDE, now, now,
                                                  **where))
-            self.task = asyncio.create_task(broker_side())
+            self.task = asyncio.create_task(broker_side()) if broker else None
 
         async def _submit_order(self, command):
             order = command.order
@@ -81,6 +81,8 @@ def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_s
             await asyncio.sleep(.02)
             self.generate_order_accepted(order, venue, self.clock.timestamp_ns())
             await asyncio.sleep(.02)
+            if not fill_own:
+                return  # the process stops before the fill
             self.generate_order_filled(order, venue, None if netting else m.PositionId(position if mine else '42'),
                                        m.TradeId(opening if mine else '42'), order.quantity,
                                        m.Price.from_str(opened_at), USD, m.Money(0, USD), m.LiquiditySide.TAKER,
@@ -101,6 +103,8 @@ def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_s
         """The log's broker-fill path on a real node, with only what it reads from its strategy."""
         _record_broker_fills = TradeLogStrategy._record_broker_fills
         _write_broker_fill = TradeLogStrategy._write_broker_fill
+        _reduces = TradeLogStrategy._reduces
+        BROKER_FILL_RETRIES = TradeLogStrategy.BROKER_FILL_RETRIES
         _signed = staticmethod(TradeLogStrategy._signed)
 
         def on_start(self):
@@ -120,12 +124,15 @@ def _run(state_dir, *, netting, sample='a', external_quantity='0.01', external_s
         def _note_unrecognised_fill(self, event):
             self.unmatched.append(str(event.trade_id))
 
+        def on_order_accepted(self, event):
+            self.logger.record_event('order_accepted', event)
+
         def on_order_filled(self, event):
             self.logger.record_event('order_filled', event)
 
         def on_stop(self):
-            self._record_broker_fills()
-            self._record_broker_fills()  # reading the cache again writes nothing twice
+            for _ in range(4):  # account periods: reading the cache again writes nothing twice
+                self._record_broker_fills(periodic=True)
 
     async def main():
         node = LiveNode.build('BROKER', LiveNodeConfig(
@@ -186,7 +193,7 @@ def test_a_broker_side_close_of_a_position_the_log_traded_is_recorded_with_its_r
     (state / 'segments').mkdir(parents=True, exist_ok=True)
     (state / 'segments' / '1.log').write_text(''.join(line.rstrip('\n') + '\n' for line in recorder.lines))
     restored = _logger(state, _Recorder())
-    assert restored.has_execution('BTCUSD.MT5', closing) and restored.holds_position(position)
+    assert restored.has_execution('BTCUSD.MT5', closing) and restored.held_position(position) is None
     assert restored.net_quantity('BTCUSD.MT5') == 0
 
 
@@ -233,3 +240,201 @@ def test_another_strategy_on_the_account_is_never_claimed_from(tmp_path, netting
 def test_the_account_history_from_before_this_log_is_never_taken(tmp_path, netting):
     _, recorder, unmatched = _run(_state(tmp_path, 'old'), netting=netting, age_ns=3600 * 10**9)
     assert [r['p'].get('origin') for r in _raw(recorder, 'order_filled')] == [None] and not unmatched
+
+
+def _restart(state, recorder, *, netting, reports, held):
+    """A new process: the log restored from its segments, an empty node cache, and the venue's mass status at start-up.
+    ``reports(now)`` -> (order reports, fill reports, position reports)."""
+    (state / 'segments').mkdir(parents=True, exist_ok=True)
+    (state / 'segments' / '1.log').write_text(''.join(line.rstrip('\n') + '\n' for line in recorder.lines))
+    after, unmatched = _Recorder(), []
+    oms = m.OmsType.NETTING if netting else m.OmsType.HEDGING
+
+    class Exec(ExecutionClient):
+        async def _connect(self):
+            self._handle_instrument(INSTRUMENT)
+            cash = m.Money(10000, USD)
+            self.generate_account_state([m.AccountBalance(cash, m.Money(0, USD), cash)], [], True, self.clock.timestamp_ns())
+
+        async def _disconnect(self):
+            pass
+
+        async def _generate_mass_status(self, lookback):
+            now = self.clock.timestamp_ns()
+            status = m.ExecutionMassStatus(m.ClientId('MT5'), ACCOUNT, m.Venue('MT5'), now)
+            orders, fills, positions = reports(now)
+            status.add_order_reports(orders)
+            status.add_fill_reports(fills)
+            status.add_position_reports(positions)
+            return status
+
+    class Factory(ExecutionClientFactory):
+        def create(self, **kwargs):
+            return Exec(**kwargs, venue=m.Venue('MT5'), account_id=ACCOUNT, account_type=m.AccountType.MARGIN, oms_type=oms,
+                        base_currency=USD)
+
+    class Host(Strategy):
+        _record_broker_fills = TradeLogStrategy._record_broker_fills
+        _write_broker_fill = TradeLogStrategy._write_broker_fill
+        _reduces = TradeLogStrategy._reduces
+        _signed = staticmethod(TradeLogStrategy._signed)
+        BROKER_FILL_RETRIES = TradeLogStrategy.BROKER_FILL_RETRIES
+
+        def on_start(self):
+            self.logger, self._monitor_cache = _logger(state, after), self.cache
+
+        def _wall_ns(self):
+            return self.clock.timestamp_ns()
+
+        def _note_unrecognised_fill(self, event):
+            unmatched.append(str(event.trade_id))
+
+        def on_order_filled(self, event):  # reconciliation may hand an own fill to the strategy: the logger decides as usual
+            if self.logger.reconciled_fill_decision(event) == 'keep':
+                self.logger.record_event('order_filled', event)
+
+        def on_stop(self):
+            for _ in range(4):
+                self._record_broker_fills(periodic=True)
+
+    async def main():
+        node = LiveNode.build('RESTART', LiveNodeConfig(
+            environment=Environment.SANDBOX, trader_id=m.TraderId('TEST-001'), logging=LoggerConfig(bypass_logging=True),
+            exec_engine=LiveExecutionEngineConfig(reconciliation=True, reconciliation_startup_delay_secs=0),
+            timeout_connection_secs=2, timeout_disconnection_secs=1, delay_post_stop_secs=0,
+            exec_clients={'MT5': ExecutionClientConfig()}), exec_factories={'MT5': Factory()})
+        node.add_strategy(Host(StrategyConfig(strategy_id=m.StrategyId('S-001'), oms_type=oms)))
+        handle = node.handle()
+
+        async def stop():
+            await asyncio.sleep(1.0)
+            handle.stop()
+        stopper = asyncio.create_task(stop())
+        async with asyncio.timeout(10):
+            await node.run_async()
+            await stopper
+    asyncio.run(main())
+    return [r['p'] for r in _raw(after, 'order_filled')], [r['p'] for r in _raw(after, 'fill_detail')], unmatched
+
+
+def _order(venue_order, side, at, quantity='0.01', cid=None, position=None):
+    quantity = m.Quantity.from_str(quantity)
+    extra = dict(venue_position_id=m.PositionId(position)) if position else {}
+    if cid:
+        extra['client_order_id'] = m.ClientOrderId(cid)
+    return m.OrderStatusReport(ACCOUNT, INSTRUMENT.id, m.VenueOrderId(venue_order), side, m.OrderType.MARKET, m.TimeInForce.GTC,
+                               m.OrderStatus.FILLED, quantity, quantity, at, at, at, **extra)
+
+
+def _fill(venue_order, trade, side, price, at, quantity='0.01', cid=None, position=None):
+    extra = dict(venue_position_id=m.PositionId(position)) if position else {}
+    if cid:
+        extra['client_order_id'] = m.ClientOrderId(cid)
+    return m.FillReport(ACCOUNT, INSTRUMENT.id, m.VenueOrderId(venue_order), m.TradeId(trade), side, m.Quantity.from_str(quantity),
+                        m.Price.from_str(price), m.Money(0, USD), m.LiquiditySide.NO_LIQUIDITY_SIDE, at, at, **extra)
+
+
+@pytest.mark.parametrize('netting', [False, True])
+def test_a_close_made_while_the_process_was_down_is_recorded_after_the_restart(tmp_path, netting):
+    position, opening, opened_at, closing, closed_at, venue_order, pnl = SAMPLES['b']
+    state = _state(tmp_path, 'down')
+    _, recorder, _ = _run(state, netting=netting, sample='b', broker=False)
+    [first] = _raw(recorder, 'order_filled')
+    where = None if netting else position
+    cid, opened_ns = first['p']['client_order_id'], first['p']['ts_event']
+
+    def reports(now):
+        return ([_order('880001', m.OrderSide.BUY, opened_ns, cid=cid, position=where),
+                 _order(venue_order, m.OrderSide.SELL, now, position=where)],
+                [_fill('880001', opening, m.OrderSide.BUY, opened_at, opened_ns, cid=cid, position=where),
+                 _fill(venue_order, closing, m.OrderSide.SELL, closed_at, now, position=where)], [])
+    filled, details, unmatched = _restart(state, recorder, netting=netting, reports=reports, held='0.01')
+    assert [(p['trade_id'], p.get('origin')) for p in filled] == [(closing, 'broker')] and not unmatched
+    [detail] = details
+    if netting:
+        assert detail['realized']['status'] == 'unknown'
+    else:
+        assert Decimal(detail['realized']['amount']) == Decimal(pnl) and detail['realized']['status'] == 'complete'
+
+
+@pytest.mark.parametrize('netting,with_cid', [(False, True), (False, False), (True, True), (True, False)])
+def test_an_own_order_filled_while_the_process_was_down_is_recorded_as_own(tmp_path, netting, with_cid):
+    """Accepted, then the process stops; the fill comes back only through start-up reconciliation."""
+    position, opening, opened_at, *_ = SAMPLES['a']
+    state = _state(tmp_path, 'own')
+    _, recorder, _ = _run(state, netting=netting, broker=False, fill_own=False)
+    [accepted] = _raw(recorder, 'order_accepted')
+    cid = accepted['p']['client_order_id'] if with_cid else None
+    where = None if netting else position
+
+    def reports(now):
+        side = m.OrderSide.BUY
+        report = [] if netting else []
+        return ([_order('880001', side, now, cid=cid, position=where)],
+                [_fill('880001', opening, side, opened_at, now, cid=cid, position=where)], report)
+    filled, details, unmatched = _restart(state, recorder, netting=netting, reports=reports, held='0')
+    assert [(p['trade_id'], p.get('origin'), p['strategy_id']) for p in filled] == [(opening, None, 'S-001')] and not unmatched
+    assert all(d['realized']['position_effect'] == 'OPEN' for d in details)
+
+
+def test_the_books_survive_history_eviction_and_take_voided_fills_out(tmp_path):
+    """Positions and holdings are the log's own books, not the bounded fill history (4096 rows, a day of a busy strategy)."""
+    from dataclasses import replace
+    from nautilus_trader.core import UUID4
+    from tests.log_events import order_filled
+    state = _state(tmp_path, 'books')
+    settings = replace(MonitorSettings('TESTSRC', 'ic-test', '123', str(state), framework_strategy_id='IC-001',
+                                       framework_account_id='TESTSRC-123'), capacity=4)
+    recorder = _Recorder()
+    logger = TradeLogger(settings, recorder=recorder)
+    for number in range(12):
+        logger.record_event('order_filled', order_filled(f'C{number}', f'T{number}'))
+    assert logger.net_quantity('BTCUSD.TESTVENUE') == Decimal('0.12')
+    assert logger.held_position('P1') == (Decimal('0.12'), Decimal('100.25'))
+    last = order_filled('CL', 'TL', qty='0.05', venue_order_id='VL')
+    logger.record_event('order_filled', last)
+    logger.record_event('order_fill_voided', m.OrderFillVoided(
+        trader_id=last.trader_id, strategy_id=last.strategy_id, instrument_id=last.instrument_id,
+        client_order_id=last.client_order_id, venue_order_id=last.venue_order_id, account_id=last.account_id,
+        correction_id='K1', trade_id=last.trade_id, voided_qty=last.last_qty, order_side=last.order_side,
+        order_type=last.order_type, last_px=last.last_px, currency=last.currency, liquidity_side=last.liquidity_side,
+        event_id=UUID4(), ts_event=last.ts_event, ts_init=last.ts_init, reconciliation=False, is_reopened=False,
+        position_id=last.position_id))
+    assert logger.net_quantity('BTCUSD.TESTVENUE') == Decimal('0.12')
+    (state / 'segments').mkdir(parents=True, exist_ok=True)
+    (state / 'segments' / '1.log').write_text(''.join(line.rstrip('\n') + '\n' for line in recorder.lines))
+    restored = TradeLogger(settings, recorder=_Recorder())
+    assert restored.net_quantity('BTCUSD.TESTVENUE') == Decimal('0.12') and restored.held_position('P1')[0] == Decimal('0.12')
+
+
+def test_a_broker_position_that_arrives_late_is_looked_at_again_before_it_is_only_reported(tmp_path):
+    from types import SimpleNamespace as N
+    positions, reported, written = [], [], []
+
+    def event(trade, side='SELL', quantity='0.01'):
+        event = type('OrderFilled', (), {})()
+        event.__dict__.update(account_id=str(ACCOUNT), venue_order_id=trade, client_order_id=trade, trade_id=trade,
+                              instrument_id='X', position_id=None, order_side=side, last_qty=quantity, ts_event=1)
+        return event
+    fills = [event('good'), event('adds', side='BUY')]
+    host = N(logger=N(settings=N(framework_account_id=str(ACCOUNT), account_id='1'), broker_fill_floor_ns=0,
+                      has_execution=lambda *a: False, owns_order=lambda *a: False, net_quantity=lambda i: Decimal('0.02')),
+             _monitor_cache=N(orders=lambda **k: [N(events=lambda: fills)], positions_open=lambda **k: positions),
+             BROKER_FILL_RETRIES=3, _note_unrecognised_fill=lambda e: reported.append(e.trade_id),
+             _write_broker_fill=lambda e, **k: (written.append(e.trade_id), host._broker_seen.add(e.trade_id)))
+    host._signed = TradeLogStrategy._signed
+    host._reduces = lambda e, held: TradeLogStrategy._reduces(host, e, held)
+
+    def scan(periodic=True):
+        TradeLogStrategy._record_broker_fills(host, periodic=periodic)
+    scan()
+    assert reported == ['adds'] and not written           # the ineligible one alone; the other is not written off yet
+    scan(periodic=False)                                  # position events do not use up the retries
+    positions.append(N(account_id=str(ACCOUNT), entry='BUY', quantity='0.01'))
+    scan()
+    assert written == ['good'] and reported == ['adds']   # the broker position caught up
+    fills.append(event('never'))
+    positions.clear()                                     # the broker disagrees and stays so
+    for _ in range(3):
+        scan()
+    assert reported == ['adds', 'never']
