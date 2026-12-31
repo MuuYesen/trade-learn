@@ -7,6 +7,7 @@ Import of ``nautilus_trader`` is deferred so the decoder/renderer stay usable wi
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 from ..snapshots import public_value
 from .emit import without_nulls
@@ -87,6 +88,23 @@ def account_info_facts(account_state, keys, currencies):
             facts[name] = format(value, 'f')
     mixed = len({str(c) for c in currencies if c}) > 1
     return ({}, bool(facts)) if mixed else (facts, False)
+
+
+def used_margin(account, state):
+    """已用保证金 (the one rule; the log viewer and the Monitor both call it). Only an account block that records both broker facts
+    (``accrued_interest`` and ``cash_balance``) is read this way: the initial margin of the state's entries in the account
+    currency (an entry without a currency covers it too). The logged ``margin_used`` is equity less free funds and also holds
+    accruals, so it is not a substitute: without a margin entry (a ``session_close`` has none) the figure is unknown and the
+    day's snapshots give it. Older records keep ``margin_used``. Returns a Decimal or None."""
+    used = account.get("margin_used")
+    if used is None:
+        return None
+    if account.get("accrued_interest") is None or account.get("cash_balance") is None:
+        return Decimal(str(used))
+    state = state or {}
+    currency = account.get("currency") or ((state.get("balances") or [{}])[0]).get("currency")
+    entries = [m for m in state.get("margins") or () if m.get("initial") is not None and m.get("currency") in (None, currency)]
+    return sum((Decimal(str(m["initial"])) for m in entries), Decimal(0)) if entries else None
 
 
 def account_balance(state):
