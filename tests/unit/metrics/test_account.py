@@ -77,3 +77,16 @@ def test_concentration_discloses_missing_weights() -> None:
     assert metrics.concentration([None, None]) == dict(
         count=2, top5=None, top10=None, hhi=None, max_single=None, coverage=None
     )
+
+
+def test_figures_of_values_that_cannot_be_divided_are_unknown():
+    from datetime import datetime
+
+    from tradelearn.metrics import account
+
+    assert account.rate_bps("1", 1) is None
+    assert account.gross_leverage("1", 1) is None
+    assert account.traded_notional_ratio("1", 1) is None
+    assert account.one_way_turnover("1", 1) is None
+    assert account._day(datetime(2026, 1, 2, 3)) == datetime(2026, 1, 2).date()
+    assert account._day(7) is None  # a label that is not a date
