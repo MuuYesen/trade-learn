@@ -38,13 +38,19 @@ def _deny():
     raise ValueError("Query credentials or challenge are not acceptable")
 
 
+def _platform_time(response):
+    from leafquant_monitor._monitor_binding import _server_time
+    return _server_time(response) if hasattr(response, "getheader") else None
+
+
 def expected_context(issuer, challenge_id, nonce):
     raw = json.dumps([issuer, AUDIENCE, challenge_id, nonce], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def proof_for(credentials, envelope, issuer):
-    """Sign only a challenge bound to this client's issuer and the query audience."""
+def proof_for(credentials, envelope, issuer, at=None):
+    """Sign only a challenge bound to this client's issuer and the query audience. ``at``: the platform's time of that
+    challenge, so a wrong local clock cannot make the signature look expired."""
     if not isinstance(envelope, dict) or not _EXTRA <= set(envelope):
         raise ValueError("Query challenge envelope required")
     if envelope["issuer"] != issuer or envelope["audience"] != AUDIENCE or not isinstance(envelope["nonce"], str):
@@ -55,7 +61,7 @@ def proof_for(credentials, envelope, issuer):
             issuer, base.get("challenge_id"), envelope["nonce"]):
         raise ValueError("Query challenge context mismatch")
     from leafquant_monitor._monitor_binding import _sign  # Only signing needs it; a delegated connection never does.
-    return _sign(credentials, base, _deny)
+    return _sign(credentials, base, _deny, at=at)
 
 
 class QueryClient:
@@ -74,6 +80,7 @@ class QueryClient:
         self._max_response = max_response_bytes
         self.issuer = f"https://{parts.netloc}/oidc" if parts.scheme == "https" else None
         self.connection_id = None
+        self._answered_at = None  # the platform's clock from the last response
 
     @classmethod
     def delegated(cls, connection_id, endpoint=DEFAULT_ENDPOINT, *, internal=False, timeout=10,
@@ -103,6 +110,7 @@ class QueryClient:
             conn.request("POST", "/api/query/v1/" + route, body=body, headers=headers)
             response = conn.getresponse()  # http.client never follows redirects.
             raw = response.read(self._max_response + 1)
+            self._answered_at = _platform_time(response)
         finally:
             conn.close()
         if len(raw) > self._max_response:
@@ -121,7 +129,8 @@ class QueryClient:
             raise ValueError("A delegated connection has no credentials; it cannot connect")
         issuer = issuer or self.issuer
         envelope = self._post("challenge", {})
-        issued = self._post("connect", {"proof": proof_for(self._credentials, envelope, issuer)})
+        issued = self._post("connect", {"proof": proof_for(self._credentials, envelope, issuer,
+                                                             self._answered_at)})
         self.connection_id = issued["connection_id"]
         return issued
 

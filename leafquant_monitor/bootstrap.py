@@ -4,6 +4,7 @@ No platform token, configuration HTTP endpoint, default AWS identity chain or
 credential file is used. Source bytes, outbox and proof-gated GC stay unchanged.
 """
 from dataclasses import replace
+import logging
 import re
 from urllib.parse import urlsplit
 
@@ -13,6 +14,10 @@ from .sender import BackgroundSender, require_sqs_dependencies
 
 class MonitorBindingUnavailable(RuntimeError):
     """Remote delivery has no verified queue/archive registration."""
+
+
+class MonitorBindingRejected(MonitorBindingUnavailable):
+    """The platform answered and this machine refused the answer; the message says which check."""
 
 
 class MonitorBindingRefused(RuntimeError):
@@ -123,6 +128,7 @@ class BindingRetry:
     verdict). The run keeps writing its local log meanwhile and never waits; once the binding is verified the sender
     is attached and ships the local segments from the persisted breakpoint. One implementation for every run."""
     DELAYS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 300)
+    REJECTED_DELAY = 30  # the platform is up and answering: a local check that fails can be retried soon
 
     def __init__(self, connection, settings, attach, *, delays=None):
         import threading
@@ -146,14 +152,24 @@ class BindingRetry:
             self.thread.join(timeout)
 
     def _run(self):
+        rejected = False
         while not self.stopped.is_set():
             delay = self.delays[min(self.attempts, len(self.delays) - 1)]
+            if rejected:
+                delay = min(delay, self.REJECTED_DELAY)
             if self.stopped.wait(delay):
                 return
             self.attempts += 1
             try:
                 bound, factory = self.connection.bind(self.settings)
+            except MonitorBindingRejected as error:
+                if not rejected:
+                    logging.getLogger(__name__).warning('%s', error)
+                rejected = True
+                self.diagnostics.report('binding_rejected_by_local_check')
+                continue
             except MonitorBindingUnavailable:
+                rejected = False
                 self.diagnostics.report('binding_unavailable')
                 continue
             except Exception:  # Permanent binding failure; the local writer can keep running.
