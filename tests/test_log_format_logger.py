@@ -3,6 +3,7 @@ import json
 from types import SimpleNamespace as NS
 
 import pytest
+from leafquant_monitor.log import reports
 
 pytest.importorskip("nautilus_trader")
 
@@ -263,6 +264,17 @@ def test_the_adapter_private_info_of_the_account_state_is_never_logged(tmp_path)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert "info" not in snap.payload["state"] and "vendor_" not in json.dumps(snap.payload)
     logger.close()
+
+
+def test_used_margin_is_the_brokers_initial_margin_and_locked_only_without_margins():
+    """An IBKR account with an empty book: equity minus free funds is accrued interest, the required margin is zero."""
+    balance = dict(total="1007112.22", locked="2652.14", free="1004460.08", currency="USD")
+    zero = [dict(initial="0.00", maintenance="0.00", currency="USD")]
+    assert reports.account_scalars(balance, margins=zero)["margin_used"] == "0.00"
+    held = [dict(initial="234833.27", currency="USD"), dict(initial="100.5", currency="USD"), dict(initial="9", currency="EUR")]
+    assert reports.account_scalars(balance, margins=held)["margin_used"] == "234933.77"
+    for none in (None, [], [dict(initial="9", currency="EUR")]):  # CFD accounts report no margin entries: locked is the margin
+        assert reports.account_scalars(balance, margins=none)["margin_used"] == "2652.14"
 
 
 def test_an_ibkr_shaped_state_without_base_currency_still_writes_ext_account(tmp_path):

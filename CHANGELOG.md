@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+#### Fixed
+- 账户快照 `ext.account.margin_used`：券商报了保证金时取同币种初始保证金之和（空仓为 0），不再取 `locked`（权益−可用，部分券商含应计利息）；未报保证金的账户（CFD 等）不变。
+
 #### Changed
 - `annual_risk`：日收益样本不足 `MIN_ANNUAL_SAMPLES`（20）时，年化波动与夏普/索提诺/卡玛一律不给值（原因码 `insufficient_annualization_samples`）。
 

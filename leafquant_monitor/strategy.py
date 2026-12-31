@@ -43,7 +43,7 @@ def _close_scalars_of(event):
     balance = reports.account_balance(state)
     if balance is None:
         return None
-    return dict(reports.account_scalars(balance), ccy=balance['currency']), state['ts_event']
+    return dict(reports.account_scalars(balance, margins=state.get('margins')), ccy=balance['currency']), state['ts_event']
 
 
 class TradeLogStrategy(Strategy):
