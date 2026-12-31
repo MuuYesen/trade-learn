@@ -83,9 +83,9 @@ def test_restart_recovers_the_complete_prefix_and_ignores_a_crash_tail(tmp_path)
     restored.close()
 
 
-def test_an_old_fill_replay_is_safe_and_the_event_history_budget_fails_visibly(tmp_path):
+def test_an_old_fill_replay_is_safe_however_many_revisions_followed(tmp_path):
     recorder = _Recorder()
-    logger = TradeLogger(_settings(tmp_path, capacity=2, max_event_history=12), recorder=recorder)
+    logger = TradeLogger(_settings(tmp_path, capacity=2), recorder=recorder)
     original = order_filled("C1", "T1", px="100", venue_order_id="V1", commission="1")
     logger.record_event("order_filled", original)
     for i in range(1, 12):
@@ -96,9 +96,6 @@ def test_an_old_fill_replay_is_safe_and_the_event_history_budget_fails_visibly(t
     fills = [r.payload for r in (decoder.feed(line) for line in recorder.lines) if r.kind == "order_filled"]
     assert fills[-1].get("revision", 0) == 0 and "correction_of" not in fills[-1]
     assert fills[-2]["revision"] == 11
-    with pytest.raises(RuntimeError, match="identity budget"):
-        logger.record_event("order_filled", order_filled("C1", "T1", px="100", venue_order_id="V1", commission="13"))
-    assert logger.health()["error"] == "EventHistoryCapacityExhausted"
 
 
 def test_the_v2_sender_needs_a_trusted_receipt_origin_and_an_archive_binding(tmp_path):

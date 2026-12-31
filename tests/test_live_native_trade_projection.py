@@ -131,7 +131,7 @@ def projection_host():
     class Feed:
         def __len__(self):return 5
     seen=[]
-    host=NS(_account_id='A',_callback_strategy_id='S',_instrument_ids={'X':'I'},_position_events={},_position_trade_views={},_next_position_trade_ref=1,_callback_cache=cache,_symbol=lambda key:'X',frontend_broker=NS(_orders={}),frontend=NS(feeds={'X':Feed()},step_broker=lambda *a,**kw:seen.append((a,kw))))
+    host=NS(_account_id='A',_callback_strategy_id='S',_instrument_ids={'X':'I'},_position_events={},_position_trade_views={},_next_position_trade_ref=1,_callback_cache=cache,_symbol=lambda key:'X',frontend_broker=NS(_orders={},hold=lambda *a:None,release=lambda *a:None),frontend=NS(feeds={'X':Feed()},step_broker=lambda *a,**kw:seen.append((a,kw))))
     return host,event,seen,ExecutionHost._project_position
 
 

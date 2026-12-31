@@ -45,7 +45,7 @@ def _account_state(equity="1000.00", ts=1_797_000_000_000_000_000):
 
 def _cache(state):
     account = NS(last_event=state)
-    return NS(account=lambda _id: account, positions_open=lambda **_: [], orders_open=lambda **_: [])
+    return NS(account=lambda _id: account, positions_open=lambda **_: [], orders_open=lambda **_: [], orders=lambda **_: [])
 
 
 def test_every_written_line_decodes_run_start_first_and_orders_carry_the_official_body(tmp_path):
@@ -147,7 +147,7 @@ def test_unrealized_and_cash_balance_come_from_the_cache_marks_and_are_absent_wi
                            (None, {})):
         logger, recorder = _logger(tmp_path)
         cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [position],
-                   orders_open=lambda **_: [], instrument=lambda _id: Instrument(), price=lambda _id, kind, m=mark: m)
+                   orders_open=lambda **_: [], orders=lambda **_: [], instrument=lambda _id: Instrument(), price=lambda _id, kind, m=mark: m)
         assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
         snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
         account = snap.ext["account"]
@@ -177,7 +177,7 @@ def test_without_adapter_facts_exposure_is_valued_at_the_open_price_from_the_cac
 
     logger, recorder = _logger(tmp_path)
     cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [_position()],
-               orders_open=lambda **_: [], instrument=lambda _id: Instrument(),
+               orders_open=lambda **_: [], orders=lambda **_: [], instrument=lambda _id: Instrument(),
                price=lambda _id, kind: None)
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
@@ -190,7 +190,7 @@ def test_without_adapter_facts_exposure_is_valued_at_the_open_price_from_the_cac
 def test_a_position_without_an_open_price_leaves_the_valuation_out_not_guessed(tmp_path):
     logger, recorder = _logger(tmp_path)
     cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [_position()],
-               orders_open=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
+               orders_open=lambda **_: [], orders=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert "gross_exposure" not in snap.ext and "positions" not in snap.ext
@@ -275,7 +275,7 @@ def test_an_ibkr_shaped_state_without_base_currency_still_writes_ext_account(tmp
     state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, None)
     logger, recorder = _logger(tmp_path)
     cache = NS(account=lambda _id: NS(last_event=state), positions_open=lambda **_: [_position()],
-               orders_open=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
+               orders_open=lambda **_: [], orders=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
     snap = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
     assert snap.ext["account"] == dict(equity="1006609.47", margin_used="1344.99", available_margin="1005264.48")

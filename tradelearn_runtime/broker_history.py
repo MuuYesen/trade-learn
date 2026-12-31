@@ -16,6 +16,7 @@ from weakref import WeakValueDictionary
 import pandas as pd
 
 from tradelearn.backtest.models import Order
+from tradelearn.core.retention import ORDER_RETENTION_SECONDS
 
 from .durable_history import DurabilityUnavailable, DurableHistory
 
@@ -164,7 +165,7 @@ def restore_seen(rows):
     return {_restore_key(row[0]): _restore_payload(row[1]) for row in rows}
 
 
-RETENTION_SECONDS = 30 * 24 * 3600
+RETENTION_SECONDS = ORDER_RETENTION_SECONDS
 SWEEP_INTERVAL_S = 600.0
 
 
@@ -545,8 +546,9 @@ def spill_terminal(broker):
         return
     spill.expire()
     orders = broker._orders
+    kept = broker._kept()  # spilled orders age out of the store: what must stay is never spilled
     eligible = [oid for oid, order in orders.hot.items()
-                if not order.alive() and oid not in broker._unresolved and oid not in broker._recovery_blocks
+                if oid not in kept and not order.alive() and oid not in broker._unresolved and oid not in broker._recovery_blocks
                 and oid not in broker._active_orders and not getattr(order, "_pending_transmit", False)
                 and getattr(order, "parent", None) is None and getattr(order, "oco", None) is None]
     excess = len(eligible) - spill.hot_terminal
