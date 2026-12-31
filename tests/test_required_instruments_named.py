@@ -3,7 +3,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from tradelearn_runtime.execution import _require_loaded_instruments
+pytest.importorskip("nautilus_trader")   # the main test job runs without nautilus
+
+from tradelearn_runtime.execution import _require_loaded_instruments  # noqa: E402
 
 
 def cache(loaded):
