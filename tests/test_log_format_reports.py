@@ -165,6 +165,22 @@ def test_session_is_open_follows_the_declared_exchange_calendar():
     assert TradeLogStrategy._session_is_open(NS(monitor_calendar=None), 0) is True    # no calendar: mids stay
 
 
+@pytest.mark.parametrize("calendar,morning,lunch,afternoon", [
+    ("XTKS", (1, 0), (3, 0), (4, 0)),       # Tokyo lunch 11:30-12:30 JST = 02:30-03:30 UTC
+    ("XHKG", (2, 0), (4, 30), (6, 0)),      # Hong Kong lunch 12:00-13:00 HKT = 04:00-05:00 UTC
+])
+def test_the_lunch_break_is_not_an_open_session(calendar, morning, lunch, afternoon):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace as NS
+    from leafquant_monitor.strategy import TradeLogStrategy
+
+    def open_at(hour, minute):
+        moment = datetime(2026, 12, 10, hour, minute, tzinfo=timezone.utc)
+        return TradeLogStrategy._session_is_open(NS(monitor_calendar=calendar), int(moment.timestamp() * 1e9))
+    assert open_at(*morning) is True and open_at(*afternoon) is True
+    assert open_at(*lunch) is False  # no continuous matching: the last trade marks, as after the close
+
+
 IBKR = reports.account_info_keys("IBKR")
 
 
