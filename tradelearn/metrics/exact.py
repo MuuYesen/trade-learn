@@ -29,14 +29,14 @@ def _divide(numerator, denominator):
     return numerator / denominator
 
 
-def qualified_return_day(value, *, coverage_gap=False, open_day=False, daily_observation=True):
+def qualified_return_day(value, *, coverage_gap=False, open_day=False):
     """``(linked, sample)`` for one day of a daily-return series.
 
     ``linked`` is the float to chain into the cumulative return and drawdown, or ``None`` for a
-    gap, a missing or non-finite return, or one at or below -100%. ``sample`` marks a daily
-    observation for annualized ratios: a verified interval return or a still-open day chains but
-    is no sample. Whether an open day is shown at all is the caller's choice (closed-day
-    summaries skip it, live views chain it).
+    gap, a missing or non-finite return, or one at or below -100%. ``sample`` marks a sample of
+    the annualized ratios and day statistics: every chained closed day is one (the same days as
+    the cumulative return); a still-open day chains but is no sample. Whether an open day is
+    shown at all is the caller's choice (closed-day summaries skip it, live views chain it).
     """
     try:
         number = float(value)
@@ -44,7 +44,7 @@ def qualified_return_day(value, *, coverage_gap=False, open_day=False, daily_obs
         return None, False
     if coverage_gap or not -1 < number < float("inf"):
         return None, False
-    return number, bool(daily_observation) and not open_day
+    return number, not open_day
 
 
 def pnl_totals(pnls):

@@ -17,5 +17,4 @@ def test_unqualified_values_are_neither_linked_nor_sampled():
 
 
 def test_interval_returns_and_open_days_chain_but_are_not_samples():
-    assert qualified_return_day(0.01, daily_observation=False) == (0.01, False)
     assert qualified_return_day(0.01, open_day=True) == (0.01, False)
