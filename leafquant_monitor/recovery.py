@@ -21,9 +21,13 @@ BOOKS_FILE='books.json'
 
 def _write(path,value):
     temporary=path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value,separators=(',',':')))
-    os.chmod(temporary,0o600)
+    with temporary.open('w') as stream:
+        os.chmod(temporary,0o600)
+        stream.write(json.dumps(value,separators=(',',':')))
+        stream.flush();os.fsync(stream.fileno())  # a power cut leaves the old file or the new one, never an empty one
     os.replace(temporary,path)
+    from .filesystem import sync_committed_database
+    sync_committed_database(path)
 
 
 def save_state(settings,open_ids,*,booked_ns,positions,holdings):

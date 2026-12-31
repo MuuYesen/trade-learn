@@ -108,3 +108,31 @@ def test_a_restart_counts_each_fill_into_the_books_once(tmp_path):
     segment(tmp_path, recorder)
     restored = TradeLogger(settings(tmp_path), recorder=Recorder())
     assert restored.held_position('P1') == logger.held_position('P1')
+
+
+def test_the_records_reach_disk_before_the_books_are_saved(tmp_path):
+    make_private_test_directory(tmp_path)
+    seen = []
+
+    class Flushing(Recorder):
+        def flush(self):
+            seen.append((tmp_path / 'books.json').exists())
+            return self.status()
+
+    logger = TradeLogger(settings(tmp_path), recorder=Flushing())
+    logger.record_event('order_filled', order_filled('C1', 'T1'))
+    logger.expire_orders([])
+    assert seen == [False] and (tmp_path / 'books.json').exists() and (tmp_path / 'open-orders.json').exists()
+
+
+def test_books_are_not_saved_when_the_records_cannot_reach_disk(tmp_path):
+    make_private_test_directory(tmp_path)
+
+    class Broken(Recorder):
+        def flush(self):
+            raise RuntimeError('disk')
+
+    logger = TradeLogger(settings(tmp_path), recorder=Broken())
+    logger.record_event('order_filled', order_filled('C1', 'T1'))
+    logger.expire_orders([])
+    assert not (tmp_path / 'books.json').exists() and not (tmp_path / 'open-orders.json').exists()

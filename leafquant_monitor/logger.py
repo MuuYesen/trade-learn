@@ -302,9 +302,10 @@ class TradeLogger:
                     history.acknowledge(key, f'{self.run_id}:{self.writer.seq}', accepted=self._history_accepted)
         from .recovery import save_state
         try:
+            self.recorder.flush()  # the saved books never run ahead of the records on disk
             save_state(self.settings, open_ids, booked_ns=self._booked_ns,
                        positions=self._positions, holdings=self._holdings)
-        except OSError:
+        except (OSError, RuntimeError):
             self._diagnostics.report('order_state_write_failed')
 
     def _book(self, fields, quantity=None):
