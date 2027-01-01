@@ -7,10 +7,16 @@
 
 ## [Unreleased]
 
-## [0.7.0]
+## [0.7.0] - 待发布
 
 ### Fixed
 - 停止运行(正常退出或收到停止信号)时,已封存的最后一段日志现在先发完再退出(最多 15 秒;超时或断网则留在本地,下次启动补发)。此前正常退出会丢在本地到下次启动,平台要到那时才计算这一段。直连 `TradeLogStrategy`、不经 Store 的进程,正常退出时同样先发完尾段。
+
+### 文档
+
+- README（中/英/日/zh）与 quickstart 不再写死版本号与 `tl-store` 版本（徽章改为 PyPI 动态徽章，安装命令不加 `==`）；新增测试 `tests/test_docs_versions.py` 防再过期。
+- `docs/guides/query-api.md`：单次上限 3 秒、超时 HTTP 504 `QUERY_TIMEOUT`；`describe()["metrics"]["bindings"]` 的新形状（`name`/`strategy_id`/`metric_strategy`）与 `metrics()` 完整示例（`strategy` 标签 = `metric_strategy`，原生 ID 在 `business_strategy_id`）；`logs()` 行；SQL 示例补 `generation`；`records` 的关键字参数；`views()` 返回键；导航标签。
+- `docs/guides/data.md`：复权取值词表（各家 `none` 的实际含义）与频率写法说明。
 
 ## [0.6.1] - 2027-01-01
 
