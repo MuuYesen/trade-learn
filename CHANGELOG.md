@@ -7,6 +7,28 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
+### 升级必读(删除了接口,有破坏性改动)
+
+| 旧写法 | 新写法 |
+|---|---|
+| `tradelearn.query` | `tradelearn.sentinel`(不留别名) |
+| `tradelearn.strategy_logging.{tradelearn,nautilustrader}.TradeLogStrategy` | `leafquant_monitor.tradelearn` / `leafquant_monitor.strategy` |
+| `tradelearn.integrations.search.grid_search` | `cerebro.optstrategy` / `Backtest.optimize` / `tradelearn.optimize` |
+| `from tradelearn.data import <某个 Provider 类>` | `market_data_provider("ssga"\|"tdx"\|"tradingview")` / `reference_data_provider("US"\|"CN")`;需要构造参数时从子模块导入 |
+| `SharadarProvider(api_key=...)` | `SharadarProvider(token=...)` |
+| 策略类上的 `monitor_*` 属性 | `cerebro.run(monitor={...})`(直连 Nautilus 用 `MonitorSettings(declarations=...)`);类上仍写会报错 |
+| `monitor={calendar, strategy_id, market, trading_calendar}` | 日历取 `cerebro.addcalendar()`/数据源;时区、市场、交易日类型自动得出;策略 ID 取类名 |
+| `LEAFQUANT_MONITOR_CONFIG`、`LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS` | 删除 |
+
+升级前请核对:
+
+- 股票、期货、期权策略发送监控但没写日历:**启动即报错**,加 `cerebro.addcalendar("XNYS")` 之类。只写本机日志不受影响。
+- 用 `monitor={"strategy_id": ...}` 手写 ID 的:启动即报错(不会静默换 ID)。
+- 只在 `StrategyConfig` 里写了 `strategy_id` 的:框架 ID 和状态目录不变,但**平台上的策略 ID 变成类名,会被当成新策略**。
+- 日志的 `source` 改按适配器客户端模块识别(IBKR 等官方适配器结果不变);自建适配器请写 `monitor={"source": ...}`,否则取包名大写。
+
 #### 接入参数精简(**接口变更**)
 - 监控设置只有 `cerebro.run(monitor={...})` 一处(直连 Nautilus 用 `MonitorSettings(declarations=...)`)。删除:策略类 `monitor_*` 属性(写了定义类时报错)、`monitor={calendar|strategy_id|market|trading_calendar}`、`LEAFQUANT_MONITOR_CONFIG`、`LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS`。
 - 日历取 `cerebro.addcalendar()`/数据源;时区、市场、交易日类型自动得出;来源按适配器识别;策略 ID 自动取类名。
