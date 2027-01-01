@@ -53,6 +53,75 @@ def test_boundary_second_late_by_a_few_milliseconds_still_joins_the_same_minute(
     assert emitted[0][1]['close'] == 129.25
 
 
+def test_missing_fifty_nine_second_still_waits_for_late_boundary_second():
+    view = _live()
+    start = pd.Timestamp('2026-01-02T09:00:01Z').value
+    emitted = _push_seconds(view, start, 58)
+    boundary = pd.Timestamp('2026-01-02T09:01:00Z').value
+    assert view.builder._last == boundary - 2 * SECOND
+    assert view.next_check_ns() == boundary + SECOND
+    assert view.check(boundary) is None
+    assert view.check(boundary + 200_000_000) is None
+    emitted.extend(view.push(boundary, _row(59)))
+    assert [item[0] for item in emitted] == [boundary]
+    assert emitted[0][1]['volume'] == 59.0
+    assert emitted[0][1]['close'] == 159.25
+
+
+def test_boundary_second_late_by_one_and_a_half_seconds_takelate_true():
+    view = _live(takelate=True)
+    start = pd.Timestamp('2026-01-02T09:00:31Z').value
+    emitted = _push_seconds(view, start, 29)
+    boundary = pd.Timestamp('2026-01-02T09:01:00Z').value
+    closed = view.check(boundary + SECOND)
+    emitted.append(closed)
+    first = dict(emitted[0][1])
+    emitted.extend(view.push(boundary, _row(29)))
+    emitted.extend(view.push(boundary + 2 * SECOND, _row(31)))
+    closed = view.check(boundary + MINUTE + SECOND)
+    if closed is not None:
+        emitted.append(closed)
+    assert [item[0] for item in emitted] == [boundary, boundary + MINUTE]
+    assert emitted[0][1] == first
+    assert emitted[1][1]['open'] == 129.0
+    assert emitted[1][1]['volume'] == 2.0
+    assert view.late_source_bars == 1
+
+
+def test_boundary_second_late_by_one_and_a_half_seconds_takelate_false():
+    view = _live(takelate=False)
+    start = pd.Timestamp('2026-01-02T09:00:31Z').value
+    emitted = _push_seconds(view, start, 29)
+    boundary = pd.Timestamp('2026-01-02T09:01:00Z').value
+    closed = view.check(boundary + SECOND)
+    emitted.append(closed)
+    first = dict(emitted[0][1])
+    emitted.extend(view.push(boundary, _row(29)))
+    emitted.extend(view.push(boundary + 2 * SECOND, _row(31)))
+    closed = view.check(boundary + MINUTE + SECOND)
+    if closed is not None:
+        emitted.append(closed)
+    assert [item[0] for item in emitted] == [boundary, boundary + MINUTE]
+    assert emitted[0][1] == first
+    assert emitted[1][1]['open'] == 131.0
+    assert emitted[1][1]['volume'] == 1.0
+    assert view.late_source_bars == 1
+
+
+def test_boundary_second_never_arrives_closes_after_one_source_period():
+    view = _live()
+    start = pd.Timestamp('2026-01-02T09:00:01Z').value
+    emitted = _push_seconds(view, start, 59)
+    boundary = pd.Timestamp('2026-01-02T09:01:00Z').value
+    assert view.check(boundary) is None
+    closed = view.check(boundary + SECOND)
+    assert closed is not None
+    emitted.append(closed)
+    assert [item[0] for item in emitted] == [boundary]
+    assert emitted[0][1]['volume'] == 59.0
+    assert view.check(boundary + 2 * SECOND) is None
+
+
 def test_missing_boundary_second_closes_after_one_source_period():
     view = _live()
     start = pd.Timestamp('2026-01-02T09:00:31Z').value
@@ -135,6 +204,23 @@ def test_consecutive_minutes_each_emit_once_with_distinct_labels():
         base = start + minute * MINUTE
         emitted.extend(_push_seconds(view, base, 60, offset=minute * 60))
     first_close = pd.Timestamp('2026-01-02T09:01:00Z').value
+    labels = [item[0] for item in emitted]
+    assert labels == [first_close, first_close + MINUTE, first_close + 2 * MINUTE]
+    assert [item[1]['volume'] for item in emitted] == [60.0, 60.0, 60.0]
+    assert len(labels) == len(set(labels))
+
+
+def test_consecutive_three_minutes_each_late_boundary_second_emits_once():
+    view = _live()
+    emitted = []
+    first_close = pd.Timestamp('2026-01-02T09:01:00Z').value
+    for minute in range(3):
+        start = pd.Timestamp('2026-01-02T09:00:01Z').value + minute * MINUTE
+        emitted.extend(_push_seconds(view, start, 59, offset=minute * 60))
+        boundary = first_close + minute * MINUTE
+        assert view.check(boundary) is None
+        assert view.check(boundary + 5_000_000) is None
+        emitted.extend(view.push(boundary, _row(minute * 60 + 59)))
     labels = [item[0] for item in emitted]
     assert labels == [first_close, first_close + MINUTE, first_close + 2 * MINUTE]
     assert [item[1]['volume'] for item in emitted] == [60.0, 60.0, 60.0]

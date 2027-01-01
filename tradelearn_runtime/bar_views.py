@@ -253,6 +253,7 @@ class LiveResample:
                         TimeFrame.Minutes:60_000_000_000}
         source_tf = recipe['source_period'].get('timeframe', TimeFrame.Days)
         source_comp = recipe['source_period'].get('compression', 1)
+        self._source_timeframe = source_tf
         self._source_period_ns = source_units.get(source_tf, 0) * int(source_comp)
 
     def next_check_ns(self):
@@ -266,9 +267,13 @@ class LiveResample:
             deadline=self.builder._label(True,boundary=True)
             if self.builder._eos is not None:deadline=min(deadline,self.builder._eos)
         if deadline<=self.builder._last:return None
-        # Live clock close: wait one source period past the boundary so the
-        # boundary source bar can still arrive. Historical resample is unchanged.
-        if self._source_period_ns:
+        # Sub-minute sources can stamp a bar on the bucket boundary and still
+        # arrive after the clock has reached it. Wait one source period,
+        # independent of whether the previous bar was one period before the
+        # boundary. Minute-or-coarser idle checks stay on the BT boundary so
+        # the existing idle对照 remains valid. Historical resample is unchanged.
+        if (self._source_period_ns and
+                self._source_timeframe < TimeFrame.Minutes):
             return deadline + self._source_period_ns
         return deadline
 
