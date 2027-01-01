@@ -1,6 +1,6 @@
-# 程序化读取：`tradelearn.sentinel` / `tradelearn.query`
+# 程序化读取：`tradelearn.sentinel`
 
-用查询密钥只读取自己的复盘结果、指标和原始日志。`tradelearn.sentinel` 与 `tradelearn.query` 指向同一只读客户端实现（`lq-query`，`leafquant.sts.v1` 签名连接）。
+用查询密钥只读取自己的复盘结果、指标和原始日志。`tradelearn.sentinel` 是平台的只读查询客户端（`lq-query`，`leafquant.sts.v1` 签名连接）。
 
 ## 取得查询凭据
 

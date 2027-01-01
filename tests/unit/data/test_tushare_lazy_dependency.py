@@ -10,7 +10,7 @@ class Block(importlib.abc.MetaPathFinder):
     def find_spec(self, name, path=None, target=None):
         if name.split('.')[0] == 'requests': raise AssertionError('unexpected requests import')
 sys.meta_path.insert(0, Block())
-from tradelearn.data import TushareProvider
+from tradelearn.data.tushare import TushareProvider
 TushareProvider(transport=lambda *args: None)
 """
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
@@ -18,7 +18,7 @@ TushareProvider(transport=lambda *args: None)
 
 
 def test_missing_requests_has_actionable_error_without_secret(monkeypatch):
-    from tradelearn.data import TushareProvider
+    from tradelearn.data.tushare import TushareProvider
 
     monkeypatch.setitem(sys.modules, "requests", None)
     with pytest.raises(ImportError, match=r"trade-learn\[research\]") as error:
@@ -29,7 +29,7 @@ def test_missing_requests_has_actionable_error_without_secret(monkeypatch):
 
 
 def test_unrelated_custom_transport_import_error_stays_redacted():
-    from tradelearn.data import TushareProvider
+    from tradelearn.data.tushare import TushareProvider
 
     def transport(*args):
         raise ImportError("custom SECRET")

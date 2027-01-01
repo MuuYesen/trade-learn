@@ -96,7 +96,7 @@ def _post(path, value, deadline):
 
 
 def _sign(credentials, challenge, deny=_deny, at=None):
-    """Sign the fixed STS GetCallerIdentity challenge; `deny` is raised for anything unexpected (shared with tradelearn.query).
+    """Sign the fixed STS GetCallerIdentity challenge; `deny` is raised for anything unexpected (shared with tradelearn.sentinel).
     ``at``: the platform's time when known, so a wrong local clock cannot make the signature look expired."""
     if (not isinstance(credentials,dict) or set(credentials)!={'access_key_id','secret_access_key'}
             or not re.fullmatch(r'AKIA[A-Z0-9]{16}',str(credentials.get('access_key_id','')))

@@ -48,6 +48,6 @@ CLI仅保留`tradelearn new 项目名`、`tradelearn lab`、`tradelearn doctor`�
 `tradelearn lab`只启动当前解释器的JupyterLab，沿已有tracking配置传入Notebook；默认`MLFLOW_TRACKING_URI=sqlite:///mlflow.db`，在当前工作目录本地记录，不要求启动服务。显式环境变量/配置URI继续有效。删除`tradelearn mcp`、`tradelearn mlflow`、doctor旧组件选择参数及lab的`--with-mlflow/--mlflow-host/--mlflow-port`，不保兼容别名。确需独立MLflow服务时直接使用上游`mlflow server`，TL不再编排后台服务。退出或异常仅终止并等待自己启动的Jupyter进程。
 
 
-参数网格位于 `tradelearn.integrations.search.grid_search`，独立于 Engine 和共同运行时核心。所有组合完成后，显式 `mlflow={...}` 会把已有策略列表一次交给 `log`，共享一个原生 Run；不会为每个组合隐式创建嵌套 Run。返回的每项策略引用同一 `mlflow_result`。
+参数寻优用 `cerebro.optstrategy`：运行结束后把返回的策略列表一次交给 `log`，共享一个原生 Run，不为每个组合隐式创建嵌套 Run。
 
 `lab` 收到 Ctrl-C 或 SIGTERM 时关闭并回收自有 Jupyter；SIGTERM 返回 143，恢复调用方原信号处理器。不会停止外部 MLflow 或其他既有进程。

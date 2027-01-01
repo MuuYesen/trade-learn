@@ -120,7 +120,7 @@ These examples use indicator providers and reports: install `trade-learn[researc
 
 ```python
 import tradelearn.lite as tl
-from tradelearn.data import TradingViewProvider
+from tradelearn.data import market_data_provider
 
 class LiteSmaCross(tl.Strategy):
     fast = 10
@@ -137,7 +137,7 @@ class LiteSmaCross(tl.Strategy):
         elif self.fast_ma[0] < self.slow_ma[0] and self.position():
             self.position().close()
 
-provider = TradingViewProvider(n_bars=5000)
+provider = market_data_provider("tradingview", n_bars=5000)
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 
 bt = tl.Backtest(bars, LiteSmaCross, cash=100_000, commission=0.0003, trade_on_close=True)
@@ -155,7 +155,7 @@ bt.report("report.html")
 
 ```python
 import tradelearn.engine as bt
-from tradelearn.data import TradingViewProvider
+from tradelearn.data import market_data_provider
 
 class SmaCross(bt.Strategy):
     params = (("fast", 10), ("slow", 20))
@@ -170,7 +170,7 @@ class SmaCross(bt.Strategy):
         elif self.position and self.fast[0] < self.slow[0]:
             self.close()
 
-provider = TradingViewProvider(n_bars=5000)
+provider = market_data_provider("tradingview", n_bars=5000)
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 
 cerebro = bt.Cerebro()
@@ -302,4 +302,4 @@ This project is for academic research and technical exchange only and does not c
 
 ### Research integration in 0.3.5
 
-Engine optstrategy, Lite optimize, grid_search and optional Optuna retain their existing returns while sharing isolated historical trials, effective configuration and complete success/failure/cancellation records. ResearchRun and explicit MLflow consume these records. Trusted local bundle inference only transforms/predicts, validates schema/currentness and never refits or reuses old scores. Provider/cache/Dataset/feed retain separate responsibilities and no implicit data retrieval or repair is added. See [optimization](docs/guides/optimization.md), [research](docs/guides/research.md) and [data](docs/guides/data.md). SDK APIv1 only adds explicit035 acceptance; Storea8/officialNA execution limits and existing consumers remain separate. Windows/ARM wheel and native-smoke coverage is not a full public research environment qualification.
+Engine optstrategy, Lite optimize and optional Optuna retain their existing returns while sharing isolated historical trials, effective configuration and complete success/failure/cancellation records. ResearchRun and explicit MLflow consume these records. Trusted local bundle inference only transforms/predicts, validates schema/currentness and never refits or reuses old scores. Provider/cache/Dataset/feed retain separate responsibilities and no implicit data retrieval or repair is added. See [optimization](docs/guides/optimization.md), [research](docs/guides/research.md) and [data](docs/guides/data.md). SDK APIv1 only adds explicit035 acceptance; Storea8/officialNA execution limits and existing consumers remain separate. Windows/ARM wheel and native-smoke coverage is not a full public research environment qualification.

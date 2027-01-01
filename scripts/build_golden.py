@@ -129,7 +129,7 @@ class _OpenTdxReferenceClient:
         end: str | None = None,
         adjust: str | None = None,
     ) -> Any:
-        from tradelearn.data import TdxProvider
+        from tradelearn.data.providers import TdxProvider
 
         global _LAST_REFERENCE_TDX_ERROR
         try:

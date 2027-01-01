@@ -86,39 +86,6 @@ def test_failure_recorded_and_original_exception_preserved():
     assert owner.trial_records[1]["reason"] == "search_aborted"
 
 
-def test_grid_uses_configured_isolated_cerebro_and_records():
-    from tradelearn.integrations.search import grid_search
-
-    def factory():
-        c = bt.Cerebro(stdstats=False)
-        c.broker.setcash(500)
-        c.broker.setcommission(0.01)
-        return c
-
-    results = grid_search(EngineTrial, bars(), {"amount": [1, 2]}, cerebro_factory=factory)
-    assert type(results) is list
-    assert [r.trial_record["config"]["broker"]["cash"] for r in results] == [500, 500]
-    assert all(r.trial_record["status"] == "completed" for r in results)
-    assert results[0].strategy.broker is not results[1].strategy.broker
-
-
-def test_grid_failure_has_prior_and_cancelled_records_without_changing_exception():
-    from tradelearn.integrations.search import grid_search
-
-    sentinel = RuntimeError("deliberate grid")
-
-    class Broken(EngineTrial):
-        def next(self):
-            if self.p.amount == 2:
-                raise sentinel
-
-    with pytest.raises(RuntimeError) as caught:
-        grid_search(Broken, bars(), {"amount": [1, 2, 3]})
-    assert caught.value is sentinel
-    assert [r["status"] for r in caught.value.trial_records] == ["completed", "failed", "cancelled"]
-    assert caught.value.trial_records[2]["config"]["strategies"][0]["params"]["amount"] == 3
-
-
 def test_lite_cancellation_retains_original_and_records_remaining():
     sentinel = KeyboardInterrupt()
 
@@ -326,9 +293,8 @@ def test_lite_optimize_no_parameters_does_not_reuse_last_run_parameters():
     assert owner.optimize().strategy.amount == 1
 
 
-@pytest.mark.parametrize("entry", ["engine", "lite", "grid", "optuna"])
+@pytest.mark.parametrize("entry", ["engine", "lite", "optuna"])
 def test_all_searches_materialize_mutable_defaults_without_mutating_class(entry):
-    from tradelearn.integrations.search import grid_search
     from tradelearn.optimize import OptunaBacktestSearch
 
     snapshots = []
@@ -362,8 +328,6 @@ def test_all_searches_materialize_mutable_defaults_without_mutating_class(entry)
         c.run()
     elif entry == "lite":
         Backtest(bars(), L).optimize(n=[1, 2])
-    elif entry == "grid":
-        grid_search(E, bars(), {"n": [1, 2]})
     else:
         OptunaBacktestSearch(
             backtest_factory=factory, param_space={"n": [1, 2]}, metric=lambda r: 1.0, n_trials=2
