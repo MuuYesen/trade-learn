@@ -36,8 +36,7 @@
 #### 接入
 - 非 ASCII 类名(如中文)不再启动崩溃:默认策略 ID 自动取 `S-<类名短哈希>`,原类名作 `display_name`;英文类名的 ID 不变。
 - 策略 ID 一律自动取类名,公开示例与指南不再写 `strategy_id`/`trader_id`;同类重名限制改为按账户(提示改类名)。只带 `oms_type` 等设置、没有 ID 的 `StrategyConfig` 同样按类名生成 ID。
-- 发送到监控但缺 `timezone`,或声明 `trading_calendar="trading_days"` 却没写 `calendar`,启动即报错并给出写法(只写本机日志不受影响)。
-- 示例与指南:`monitor={...}` 写明 `display_name`、`timezone`、`calendar`,不再教类属性写法。
+- 示例与指南:股票/期货用 `cerebro.addcalendar(...)` 写日历,`monitor={...}` 只写凭据(`display_name` 可选),不再教类属性写法。无日历时 `timezone` 为 UTC,可在 `monitor={...}` 覆盖。
 
 - 监控账户快照：声明了交易日历的策略，午休按非交易时段处理（持仓标记价取最新成交价而非中间价），与 Monitor 读侧一致。无午休的市场（美股、24x7）不变。
 
@@ -55,7 +54,7 @@
 - **接口变更**：市场与交易时段由策略声明,不再由适配器决定。官方适配器描述删除 `calendar` 与 `run_state_policy.calendar/open_grace_s/close_grace_s`(只留 `mode`、`timeout_s`);`run_start.market` 放开为任意大写短代码。
 
 #### Added
-- `run_start` 新增 `log_lead_seconds`、`log_tail_seconds`(类属性 `monitor_log_lead_seconds/monitor_log_tail_seconds` 或 `run(monitor={...})` 声明,与 `calendar` 一起决定何时应有日志);`instruments[]` 不带每手数:Nautilus 2.0.0rc7 的 IB 适配器对所有股票报 `lot_size=100`,是假值。
+- `run_start` 新增 `log_lead_seconds`、`log_tail_seconds`(`run(monitor={...})` 声明,与交易所日历一起决定何时应有日志);`instruments[]` 不带每手数:Nautilus 2.0.0rc7 的 IB 适配器对所有股票报 `lot_size=100`,是假值。
 - 收盘记录 `session_close.account` 带 `accrued_interest`、`cash_balance`（与账户快照同键同规则；此前收盘记录没有这两项，收盘日的现金与利息停在盘中最后一条快照）。
 - 账户快照 `ext.account.accrued_interest`：已计未入账利息（账户币种）。取适配器描述 `account_info.accrued_interest` 指明的 `AccountState.info` 键（IBKR `AccruedCash`），缺该键或非数值时不写。
 - 账户快照 `ext.account.cash_balance`：券商原样现金余额（`account_info.cash_balance`，IBKR `TotalCashValue`），只记录不参与计算。结余或持仓出现一种以上币种时 `accrued_interest`/`cash_balance` 都不写（原来会取到最后一个币种的值），记诊断 `account_info_multi_currency`。
