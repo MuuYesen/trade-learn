@@ -48,7 +48,7 @@ def test_protocol_only_closure_contains_platform_io_without_native_dependency():
     sources = transport_sources()
     # transport modules, the reader side (leafquant_monitor.log decode/declared/emit/execution/render/reports/timing and its
     # format.json) and the adapter descriptors (reader, schema, official descriptors) that source_file_contract reads
-    assert len(sources) == 22 and "leafquant_monitor/log/format.json" in sources
+    assert len(sources) == 26 and "leafquant_monitor/log/format.json" in sources
     assert {"leafquant_monitor/log/reports.py", "leafquant_monitor/snapshots.py", "leafquant_monitor/_diagnostics.py"} <= set(sources)
     assert {"leafquant_monitor/log/declared.py", "leafquant_monitor/log/execution.py",
             "leafquant_monitor/adapters/__init__.py",
