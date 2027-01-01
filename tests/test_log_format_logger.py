@@ -585,3 +585,70 @@ def test_sandbox_with_custom_venue_uses_wallet_valuation():
     cache.instrument = lambda _: instrument
     cache.price = lambda *_: Price.from_str("10010.0")
     assert NativeAccountProvider(account_id, source="SANDBOX")(cache)["equity"] == 1020.0
+
+
+@pytest.mark.parametrize("base_code", [None, "USDT"])
+def test_cash_wallet_spot_conversion_does_not_publish_partial_primary_equity(tmp_path, base_code):
+    from tradelearn.backtest.strategy import Strategy
+    from tradelearn_runtime.account_state import NativeAccountProvider
+    from tradelearn_runtime.broker import NautilusBroker
+
+    account_id = AccountId("BINANCE-TEST")
+    usdt, btc = Currency.from_str("USDT"), Currency.from_str("BTC")
+    base = None if base_code is None else Currency.from_str(base_code)
+    logger, recorder = _logger(tmp_path, source="BINANCE", account_id=str(account_id))
+    provider = NativeAccountProvider(account_id)
+    broker = NautilusBroker.__new__(NautilusBroker)
+    broker._check_thread = lambda: None
+    strategy = Strategy.__new__(Strategy)
+    strategy.broker = broker
+    strategy._resolve_data = lambda data: data
+    sized_orders = []
+    strategy.order_target_value = lambda **intent: sized_orders.append(intent)
+    decoder = Decoder()
+    ts = 1_797_000_000_000_000_000
+
+    for offset, (usdt_wallet, btc_wallet, expected_primary, expected_equity) in enumerate((
+        (101000, 0, "USDT", 101000.0),   # Before buying BTC.
+        (1000, 1, None, None),          # After conversion. Wealth did not fall to 1000 USDT.
+        (102000, 0, "USDT", 102000.0),  # Entire BTC holding sold back to USDT.
+        (0, 1, "BTC", 1.0),             # BTC is the only nonzero wallet.
+    )):
+        balances = [AccountBalance(Money(amount, ccy), Money(0, ccy), Money(amount, ccy))
+                    for amount, ccy in ((usdt_wallet, usdt), (btc_wallet, btc))]
+        state = AccountState(account_id, AccountType.CASH, balances, [], True, UUID4(), ts, ts, base)
+        cache = _cache(state)
+        broker._account_values = lambda: provider(cache)
+        assert logger.sample_account(cache, observed_ts_ns=ts + offset)
+        records, recorder.lines = recorder.lines, []
+        snapshot = next(r for r in map(decoder.feed, records) if r.kind == "account_snapshot")
+        assert {code: float(group["equity"]) for code, group in snapshot.ext["account_by_currency"].items()} == {
+            "USDT": usdt_wallet, "BTC": btc_wallet,
+        }
+        if expected_primary is None:
+            assert "account" not in snapshot.ext
+            count = len(sized_orders)
+            with pytest.raises(ValueError, match="account equity unavailable"):
+                strategy.order_target_percent(target=0.5)
+            assert len(sized_orders) == count
+        else:
+            assert snapshot.ext["account"]["currency"] == expected_primary
+            assert broker.getvalue() == expected_equity
+            strategy.order_target_percent(target=0.5)
+            assert sized_orders[-1]["target"] == expected_equity * 0.5
+    logger.close()
+
+
+def test_flat_multi_collateral_margin_wallet_has_groups_without_primary(tmp_path):
+    account_id = AccountId("OKX-TEST")
+    usdt, btc = Currency.from_str("USDT"), Currency.from_str("BTC")
+    balances = [AccountBalance(Money(1000, usdt), Money(0, usdt), Money(1000, usdt)),
+                AccountBalance(Money(1, btc), Money(0, btc), Money(1, btc))]
+    ts = 1_797_000_000_000_000_000
+    state = AccountState(account_id, AccountType.MARGIN, balances, [], True, UUID4(), ts, ts, usdt)
+    logger, recorder = _logger(tmp_path, source="OKX", account_id=str(account_id))
+    assert logger.sample_account(_cache(state), observed_ts_ns=ts + 1)
+    snapshot = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert "account" not in snapshot.ext
+    assert set(snapshot.ext["account_by_currency"]) == {"USDT", "BTC"}
+    logger.close()

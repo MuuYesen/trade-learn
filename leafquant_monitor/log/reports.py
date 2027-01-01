@@ -236,15 +236,23 @@ def wallet_account_groups(state, cache, account_id, prefer_last=False, *, previo
             if 'equity' in groups[code]:
                 groups[code]['equity_price_stale'] = True
     primary = state.get('base_currency')
-    if primary in groups:
+    if not settlements:
+        # A spot conversion changes the units held, not the account's net worth.
+        funded = [code for code, row in balances.items() if Decimal(row['total']) != 0]
+        if unclassified or len(funded) > 1:
+            return None, groups
+        if funded:
+            return funded[0], groups
+        if len(groups) == 1:
+            return next(iter(groups)), groups
+        return (primary if primary in groups else None), groups
+    if primary in settlements and primary in groups:
         return primary, groups
     if len(settlements) == 1:
         primary = next(iter(settlements))
         return (primary if primary in groups else None), groups
-    if 'USDT' in groups:
+    if 'USDT' in settlements and 'USDT' in groups:
         return 'USDT', groups
-    if not settlements and not unclassified and len(groups) == 1:
-        return next(iter(groups)), groups
     return None, groups
 
 
