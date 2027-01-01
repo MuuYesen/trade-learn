@@ -25,12 +25,12 @@ if __name__ == "__main__":
     instrument = InstrumentId.from_str("AAPL.NASDAQ")
     connection = dict(host="127.0.0.1", port=4002, client_id=101,
                       instrument_provider=InteractiveBrokersInstrumentProviderConfig(load_ids={instrument}))
-    # factory 的键与 client config 的键必须一致（见 docs/guides/live.md）
+    # factory 的键与 client config 的键必须一致（见 docs/guides/live.md）；账户号写成 IB-<你的账户号>
     store = bt.stores.NautilusStore(
         config=LiveNodeConfig(
             # 按需补上对账设置
             data_clients={"IB": InteractiveBrokersDataClientConfig(**connection)},
-            exec_clients={"IB": InteractiveBrokersExecutionClientConfig(**connection, account_id="DU1234567")},
+            exec_clients={"IB": InteractiveBrokersExecutionClientConfig(**connection, account_id="IB-DU1234567")},
         ),
         data_factories={"IB": InteractiveBrokersDataClientFactory()},
         exec_factories={"IB": InteractiveBrokersExecutionClientFactory()},

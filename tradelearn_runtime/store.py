@@ -4,6 +4,7 @@ The Store model is inspired by Backtrader's public API. No Backtrader source,
 metaclasses or singleton implementation are used here.
 """
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -36,6 +37,33 @@ def with_cache_purge(config):
 class _Disconnected:
     def __getattr__(self, name):
         raise RuntimeError('NautilusStore is not started')
+
+
+@contextmanager
+def _signals_seen():
+    """The stop signals this process receives while the node runs (SIGTERM: docker stop, host restart; SIGINT: Ctrl-C).
+    Only existing Python handlers are observed, and still called: a signal left at its default keeps killing the process."""
+    import signal
+    import threading
+    seen, installed = [], []
+    if threading.current_thread() is threading.main_thread():
+        for name in ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'):
+            number = getattr(signal, name, None)
+            previous = None if number is None else signal.getsignal(number)
+            if not callable(previous):
+                continue
+
+            def observe(received, frame, previous=previous):
+                seen.append(received)
+                previous(received, frame)
+            signal.signal(number, observe)
+            installed.append((number, previous, observe))
+    try:
+        yield seen
+    finally:
+        for number, previous, observe in installed:
+            if signal.getsignal(number) is observe:
+                signal.signal(number, previous)
 
 
 @dataclass(eq=False)
@@ -453,6 +481,7 @@ class NautilusStore:
     def stop(self, reason=None):
         """Request native shutdown; run() owns the awaited drain and disposal. ``reason`` (e.g. the session window
         closed) is written to the trading log as the stop's lifecycle reason."""
+        self._stop_requested = True
         if reason is not None:
             logger = getattr(getattr(self, '_host', None), 'logger', None)
             if logger is not None:
@@ -462,6 +491,16 @@ class NautilusStore:
                     logging.getLogger(__name__).warning('stop reason could not be written to the trading log', exc_info=False)
         if self._handle is not None:
             self._handle.stop()
+
+    def _record_finished(self):
+        """``lifecycle`` stopped/finished: the program ended its own run. Never written for a signal or an error, so a
+        reader may treat the silence after it as intended; without it, silence stays unexplained."""
+        logger = getattr(getattr(self, '_host', None), 'logger', None)
+        if logger is not None:
+            try:
+                logger.log_lifecycle('stopped', reason='finished')
+            except Exception:
+                logging.getLogger(__name__).warning('stop reason could not be written to the trading log', exc_info=False)
 
     def _record_stop(self, error):
         """The abnormal end of the run as one standard ``exception`` record (why it stopped / did not trade)."""
@@ -610,7 +649,11 @@ class NautilusStore:
         parameters = dict(parameters)
         monitor = None
         sender_factory = None
+        from leafquant_monitor.strategy import _REMOVED_CLASS_SETTINGS
         from leafquant_monitor.tradelearn import TradeLogStrategy
+        for name, instead in _REMOVED_CLASS_SETTINGS.items():   # written on a Backtrader strategy: refuse, never ignore
+            if any(name in base.__dict__ for base in strategy_cls.__mro__):
+                raise ValueError(f'{name} is not a class setting any more: {instead} / {name} 不再写在类里：{instead}')
         if getattr(self, '_monitor_disabled', False):
             if issubclass(strategy_cls, TradeLogStrategy):
                 raise ValueError('monitor=False conflicts with a TradeLogStrategy, which always logs')
@@ -875,6 +918,12 @@ class NautilusStore:
         return result
 
     async def _run_native(self, engine):
+        self._stop_requested = False     # of this run only
+        # Watched from the start: a signal that arrives while the node is being built counts too.
+        with _signals_seen() as signals:
+            return await self._drive_native(engine, signals)
+
+    async def _drive_native(self, engine, signals):
         from tradelearn.backtest.event_runtime import _safe_cleanup_diagnostic
         node = None
         primary = None
@@ -890,6 +939,8 @@ class NautilusStore:
             await node.run_async()
             if self._host.frontend is not None and self._host.frontend.failed:
                 raise RuntimeError('native business Runtime failed; reconciliation required')
+            if getattr(self, '_stop_requested', False) and not signals:
+                self._record_finished()
             return [self._host.frontend.strategy] if self._host.frontend is not None else []
         except BaseException as error:
             primary = error

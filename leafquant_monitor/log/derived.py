@@ -3,7 +3,9 @@
 * ``timezone``: the calendar's own time zone, else ``UTC`` (an explicit declaration overrides it);
 * ``market``: the country of the calendar's time zone (the system zone table), or ``CRYPTO`` when every instrument is a
   crypto asset and there is no calendar; omitted otherwise;
-* ``trading_calendar``: ``trading_days`` with an exchange calendar, ``24x7`` when every instrument is a crypto asset.
+* ``trading_calendar``: ``trading_days`` with an exchange calendar, ``24x7`` when every instrument is a crypto asset;
+* ``log_lead_seconds`` / ``log_tail_seconds``: with an exchange calendar, logs are due from five minutes after the
+  open to the close unless declared otherwise (without these the platform raises no "no logs" alert at all).
 """
 from __future__ import annotations
 
@@ -38,7 +40,7 @@ def derived_registry_fields(calendar, instruments):
         return fields
     import exchange_calendars
     zone = str(exchange_calendars.get_calendar(calendar).tz)
-    fields = {'timezone': zone, 'trading_calendar': 'trading_days'}
+    fields = {'timezone': zone, 'trading_calendar': 'trading_days', 'log_lead_seconds': -300, 'log_tail_seconds': 0}
     country = _country_of(zone)
     if country is not None:
         fields['market'] = country
