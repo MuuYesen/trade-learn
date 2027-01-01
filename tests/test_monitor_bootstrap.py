@@ -182,5 +182,5 @@ def test_a_refused_strategy_id_is_a_startup_error_not_an_outage(monkeypatch):
         def getresponse(self):return Response()
         def close(self):pass
     monkeypatch.setattr(mb.http.client, 'HTTPSConnection', Connection)
-    with pytest.raises(bootstrap.MonitorBindingRefused, match='同类多实例请设置策略 ID'):
+    with pytest.raises(bootstrap.MonitorBindingRefused, match='同类多实例请改类名'):
         mb.resolve(KEYS, 'SampleMomentum')

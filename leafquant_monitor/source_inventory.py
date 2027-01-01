@@ -2,7 +2,7 @@
 from pathlib import Path
 
 TRANSPORT_MODULES = ('__init__.py', 'sqs_transport.py', 'source_file_contract.py',
-                     'source_file_sender.py', 'archive_receipt_client.py', 'filesystem.py', 'snapshots.py')
+                     'source_file_sender.py', 'archive_receipt_client.py', 'filesystem.py', 'snapshots.py', '_diagnostics.py')
 # The reader side (Monitor, Batcher, Ledger) decodes through ``leafquant_monitor.log``. The package reads its format
 # description (format.json) at import, so that data file belongs to the closure as much as the modules do.
 LOG_MODULES = ('__init__.py', 'decode.py', 'declared.py', 'emit.py', 'execution.py', 'render.py', 'reports.py', 'timing.py',

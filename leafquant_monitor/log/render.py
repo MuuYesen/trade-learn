@@ -1045,7 +1045,7 @@ def _render_fields(record: Record, timing: dict | None) -> list[str]:
         state = p.get("state", {})
         balances = state.get("balances") if isinstance(state, dict) else None
         bal_ccy = balances[0].get("currency") if isinstance(balances, list) and balances and isinstance(balances[0], dict) else None
-        acct_ccy = _ccy(state.get("base_currency")) if isinstance(state, dict) else None
+        acct_ccy = _ccy(account.get("currency") or state.get("base_currency")) if isinstance(state, dict) else None
         exposure = record.ext.get("gross_exposure")
         exp_ccy = exposure.get("ccy") if isinstance(exposure, dict) else None
         scalar_prec = _currency_precision(record, None, acct_ccy or bal_ccy or exp_ccy)

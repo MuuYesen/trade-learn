@@ -121,3 +121,20 @@ def test_no_official_adapter_says_which_market_or_session_the_account_trades():
     for name in ("bybit", "ibkr", "qmt"):
         descriptor = adapters.describe(name)
         assert "calendar" not in descriptor and set(descriptor["run_state_policy"]) == {"mode", "timeout_s"}
+
+
+def test_each_official_execution_adapter_declares_account_total_semantics():
+    from importlib.resources import files
+
+    catalog = json.loads(files("tradelearn_runtime").joinpath("official_adapters.json").read_text())
+    descriptors = {d["distribution"]["package"]: d for d in adapters.registry().values()}
+    for entry in catalog["adapters"]:
+        if not entry["execution_factory"]:
+            continue
+        package = "nautilus_trader.adapters." + entry["package"]
+        declarations = [mode for mode in (entry.get("account_total"),
+                                          descriptors.get(package, {}).get("account_total")) if mode is not None]
+        assert len(declarations) == 1, package
+        descriptor = adapters.describe("ibkr")
+        descriptor["account_total"] = declarations[0]
+        adapters.validate(descriptor)

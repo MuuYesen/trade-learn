@@ -61,13 +61,9 @@ ACCOUNT_INFO_FACTS = ('accrued_interest', 'cash_balance')
 
 
 def account_info_keys(source):
-    """``{fact name: AccountState.info key}`` of the source's adapter descriptor, ``{}`` without one. Finding a descriptor
-    loads and validates every installed one: the caller does it once, not for every account sample."""
-    from .. import adapters
-    try:
-        return dict(adapters.find_by_source(source).get('account_info', {}))
-    except KeyError:
-        return {}
+    """Read the descriptor's mapping from normalized facts to native AccountState.info keys."""
+    from ..adapters import account_descriptor
+    return dict(account_descriptor(source).get('account_info', {}))
 
 
 def account_info_facts(account_state, keys, currencies):
@@ -158,10 +154,7 @@ def open_price_valuation(cache, positions, *, observed_ns, prefer_last=False):
 
 
 def unrealized_from_marks(cache, positions, currency, prefer_last=False):
-    """Sum of the positions' unrealized PnL at the cache's mark (mid, else last) as a ``Decimal`` in ``currency``;
-    ``None`` when any position has no mark or another PnL currency (never a guess); ``0`` without positions."""
-    from decimal import Decimal
-    from nautilus_trader.model import PriceType
+    """Legacy same-currency position PnL, or None when a mark or currency is unavailable."""
     total = Decimal(0)
     for position in positions:
         price = _mark(cache, position.instrument_id, prefer_last)
@@ -174,11 +167,111 @@ def unrealized_from_marks(cache, positions, currency, prefer_last=False):
     return total
 
 
-def account_scalars(balance, unrealized=None):
-    """Account amounts from the selected native balance; wallet balance needs unrealized PnL."""
-    scalars = dict(equity=balance['total'], margin_used=balance['locked'], available_margin=balance['free'])
+def account_mode_for_type(mode, account_type):
+    if mode == 'margin_equity':
+        return 'wallet' if str(account_type) == 'CASH' else 'equity'
+    return mode
+
+
+def account_amounts(total, mode, unrealized):
+    """Return equity and balance in the selected balance currency, with missing values as None."""
+    if mode == 'wallet':
+        return (None if unrealized is None else Decimal(total) + unrealized), total
+    if mode in ('equity', 'legacy_cash', 'legacy_mixed'):
+        return total, (None if unrealized is None else Decimal(total) - unrealized)
+    return None, None
+
+
+def wallet_account_groups(state, cache, account_id, prefer_last=False, *, previous_marks=None):
+    """Return the primary currency and separate wallet valuations for all reported currencies."""
+    from nautilus_trader.model import CurrencyPair, PriceType
+
+    balances = {}
+    for row in state['balances']:
+        currency = row['currency']
+        if currency in balances and balances[currency] != row:
+            return None, {}
+        balances[currency] = row
+    totals = dict.fromkeys(balances, Decimal(0))
+    settlements = set()
+    stale = set()
+    retained_marks = {}
+    unclassified = False
+    if state['account_type'] != 'CASH':
+        for position in cache.positions_open(account_id=account_id):
+            instrument = cache.instrument(position.instrument_id)
+            if isinstance(instrument, CurrencyPair):
+                continue
+            settlement = getattr(position, 'settlement_currency', None)
+            currency = getattr(settlement, 'code', None)
+            if currency is None:
+                unclassified = True
+                continue
+            settlements.add(currency)
+            if currency not in totals:
+                continue
+            instrument_id = position.instrument_id
+            mark = cache.price(instrument_id, PriceType.MARK) or _mark(cache, instrument_id, prefer_last)
+            if mark is not None and mark.as_decimal() > 0:
+                retained_marks[instrument_id] = mark
+            elif previous_marks is not None and instrument_id in previous_marks:
+                mark = retained_marks[instrument_id] = previous_marks[instrument_id]
+                stale.add(currency)
+            else:
+                mark = None
+            if instrument is None or mark is None:
+                totals[currency] = None
+                continue
+            if totals[currency] is None:
+                continue
+            pnl = position.unrealized_pnl(mark)
+            totals[currency] = totals[currency] + pnl.as_decimal() if pnl.currency.code == currency else None
+
+    groups = {code: account_scalars(balance, None if unclassified else totals[code], mode='wallet')
+              for code, balance in balances.items()}
+    if previous_marks is not None:
+        previous_marks.clear()
+        previous_marks.update(retained_marks)
+        for code in stale:
+            if 'equity' in groups[code]:
+                groups[code]['equity_price_stale'] = True
+    primary = state.get('base_currency')
+    if not settlements:
+        # A spot conversion changes the units held, not the account's net worth.
+        funded = [code for code, row in balances.items() if Decimal(row['total']) != 0]
+        if unclassified or len(funded) > 1:
+            return None, groups
+        if state['account_type'] == 'CASH':
+            if len(groups) == 1 and primary is None:
+                return next(iter(groups)), groups
+            # Keep the broker's cash denomination even when a conversion leaves it at zero.
+            if funded and funded != [primary]:
+                return None, groups
+            return (primary if primary in groups else None), groups
+        if funded:
+            return funded[0], groups
+        if len(groups) == 1:
+            return next(iter(groups)), groups
+        return (primary if primary in groups else None), groups
+    if primary in settlements and primary in groups:
+        return primary, groups
+    if len(settlements) == 1:
+        primary = next(iter(settlements))
+        return (primary if primary in groups else None), groups
+    if 'USDT' in settlements and 'USDT' in groups:
+        return 'USDT', groups
+    return None, groups
+
+
+def account_scalars(balance, unrealized=None, *, mode):
+    """The equity/balance interpretation is independent from the adapter's locked/free amounts."""
+    equity, cash_balance = account_amounts(balance['total'], mode, unrealized)
+    scalars = {}
+    if equity is not None:
+        scalars['equity'] = equity if isinstance(equity, str) else format(equity, 'f')
+    scalars.update(margin_used=balance['locked'], available_margin=balance['free'])
     if unrealized is not None:
-        from decimal import Decimal
         scalars['unrealized_pnl'] = format(unrealized, 'f')
-        scalars['balance'] = format(Decimal(balance['total']) - unrealized, 'f')
+    if cash_balance is not None:
+        scalars['balance'] = cash_balance if isinstance(cash_balance, str) else format(cash_balance, 'f')
     return scalars

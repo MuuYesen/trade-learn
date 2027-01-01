@@ -29,11 +29,11 @@ class Recorder:
     flush = close = status
 
 
-def _logger(tmp_path):
+def _logger(tmp_path, source="TESTSRC", account_id="TESTSRC-123"):
     make_private_test_directory(tmp_path)
     recorder = Recorder()
-    settings = MonitorSettings("TESTSRC", "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
-                               framework_account_id="TESTSRC-123")
+    settings = MonitorSettings(source, "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
+                               framework_account_id=account_id)
     return TradeLogger(settings, recorder=recorder), recorder
 
 
@@ -145,7 +145,7 @@ def test_unrealized_and_cash_balance_come_from_the_cache_marks_and_are_absent_wi
     position.unrealized_pnl = lambda price: Money(Decimal("-0.19"), Currency.from_str("USD"))
     for mark, expected in ((Price.from_str("47100.00"), {"unrealized_pnl": "-0.19", "balance": "1000.19"}),
                            (None, {})):
-        logger, recorder = _logger(tmp_path)
+        logger, recorder = _logger(tmp_path, source="IBKR")
         cache = NS(account=lambda _id: NS(last_event=_account_state()), positions_open=lambda **_: [position],
                    orders_open=lambda **_: [], orders=lambda **_: [], instrument=lambda _id: Instrument(), price=lambda _id, kind, m=mark: m)
         assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
@@ -273,7 +273,7 @@ def test_an_ibkr_shaped_state_without_base_currency_still_writes_ext_account(tmp
                              Money.from_str("1005264.48 USD"))
     ts = 1_797_000_000_000_000_000
     state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, None)
-    logger, recorder = _logger(tmp_path)
+    logger, recorder = _logger(tmp_path, source="IBKR")
     cache = NS(account=lambda _id: NS(last_event=state), positions_open=lambda **_: [_position()],
                orders_open=lambda **_: [], orders=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
     assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
@@ -325,8 +325,8 @@ def test_the_session_close_account_carries_the_same_venue_facts_as_the_snapshot_
     from leafquant_monitor import adapters
     from leafquant_monitor.strategy import TradeLogStrategy
 
-    reads, find = [], adapters.find_by_source
-    monkeypatch.setattr(adapters, "find_by_source", lambda name: reads.append(name) or find(name))
+    reads, find = [], adapters.account_descriptor
+    monkeypatch.setattr(adapters, "account_descriptor", lambda name, account: reads.append(name) or find(name, account))
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str("1000.00 USD"), Money.from_str("0.00 USD"), Money.from_str("1000.00 USD"))
     state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(),
@@ -360,3 +360,299 @@ def test_used_margin_is_the_initial_margin_once_the_broker_facts_are_logged():
     assert used_margin(dict(margin_used="2752.69", accrued_interest="2752.69", cash_balance="1"), {}) is None  # no entry: never subtract
     assert used_margin(dict(margin_used="5", accrued_interest="1"), state) == 5  # one fact alone: older record
     assert used_margin(dict(accrued_interest="1"), state) is None
+
+
+@pytest.mark.parametrize("source", ["IBKR", "MT5", "CTRADER", "KABU"])
+def test_existing_broker_account_bytes(tmp_path, source):
+    from decimal import Decimal
+    from nautilus_trader.model import Price
+    from leafquant_monitor.strategy import TradeLogStrategy
+
+    logger, recorder = _logger(tmp_path, source=source)
+    cache = _cache(_account_state())
+    position = _position()
+    position.unrealized_pnl = lambda price: Money(Decimal("-0.19"), Currency.from_str("USD"))
+    cache.positions_open = lambda **_: [position]
+    cache.instrument = lambda _: None
+    cache.price = lambda *_: Price.from_str("47001.00")
+    assert logger.sample_account(cache, observed_ts_ns=1_797_000_100_000_000_000)
+    snapshot = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert json.dumps(snapshot.ext["account"], separators=(",", ":")).encode() == (
+        b'{"equity":"1000.00","margin_used":"0.00","available_margin":"1000.00",'
+        b'"unrealized_pnl":"-0.19","balance":"1000.19"}'
+    )
+    closing, _ = TradeLogStrategy._close_account_scalars(NS(logger=logger, _monitor_cache=cache))
+    assert json.dumps(closing, separators=(",", ":")).encode() == (
+        b'{"equity":"1000.00","margin_used":"0.00","available_margin":"1000.00","ccy":"USD"}'
+    )
+    logger.close()
+
+
+def _wallet_position(instrument, account_id, side, quantity, entry):
+    from nautilus_trader.model import (ClientOrderId, LiquiditySide, OrderFilled, OrderType, Position, PositionId,
+                                       Price, Quantity, StrategyId, TradeId, TraderId, VenueOrderId)
+
+    tag = side.name
+    fill = OrderFilled(TraderId("TRADER-001"), StrategyId("EXTERNAL"), instrument.id, ClientOrderId(tag),
+                       VenueOrderId(tag), account_id, TradeId(tag), side, OrderType.MARKET,
+                       Quantity.from_str(quantity), Price.from_str(entry), instrument.quote_currency,
+                       LiquiditySide.TAKER, UUID4(), 1, 1, True, PositionId(tag))
+    return Position(instrument, fill)
+
+
+@pytest.mark.parametrize("venue", ["BINANCE", "BYBIT", "OKX"])
+def test_wallet_equity_uses_all_account_positions_and_preserves_missing_marks(tmp_path, venue):
+    from nautilus_trader.model import OrderSide, Price, PriceType
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+    from leafquant_monitor.strategy import TradeLogStrategy
+    from tradelearn_runtime.account_state import NativeAccountProvider
+
+    account_id = AccountId(f"{venue}-TEST")
+    instrument = TestInstrumentProvider.btcusdt_perp_binance()
+    currency = instrument.settlement_currency
+    balance = AccountBalance(Money(1000, currency), Money(200, currency), Money(800, currency))
+    ts = 1_797_000_000_000_000_000
+    state = AccountState(account_id, AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, currency)
+    cache = _cache(state)
+    cache.account(account_id).base_currency = currency
+    positions = [_wallet_position(instrument, account_id, OrderSide.BUY, "2", "10000.0"),
+                 _wallet_position(instrument, account_id, OrderSide.SELL, "1", "10000.0")]
+    cache.positions_open = lambda *, account_id, strategy_id=None: [] if strategy_id else positions
+    cache.instrument = lambda _: instrument
+    cache.price = lambda _, kind: Price.from_str("10010.0" if kind == PriceType.MARK else "10001.0")
+    logger, recorder = _logger(tmp_path, source="CUSTOM", account_id=str(account_id))
+    provider = NativeAccountProvider(account_id)
+    host = NS(logger=logger, _monitor_cache=cache)
+    decoder = Decoder()
+
+    for offset, expected_equity in [(1, "1010.00000000"), (2, None), (3, "1000.00000000")]:
+        if offset == 2:
+            cache.price = lambda *_: None
+        if offset == 3:
+            positions.clear()
+        assert logger.sample_account(cache, observed_ts_ns=ts + offset)
+        records, recorder.lines = recorder.lines, []
+        account = next(r.ext["account"] for r in map(decoder.feed, records) if r.kind == "account_snapshot")
+        closing, _ = TradeLogStrategy._close_account_scalars(host)
+        assert account.get("equity") == closing.get("equity") == expected_equity
+        assert account["balance"] == "1000.00000000"
+        runtime = provider(cache)
+        assert runtime["equity"] == (1010.0 if expected_equity is None else float(expected_equity))
+        assert bool(runtime.get("equity_price_stale")) == (offset == 2)
+        from tradelearn_runtime.execution import _RuntimeBridge
+        risk = _RuntimeBridge._risk_account(NS(_account_provider=provider, account=lambda: runtime))
+        assert risk["equity"] == (None if offset == 2 else runtime["equity"])
+    logger.close()
+
+
+def test_inverse_pnl_in_settlement_currency_and_multicurrency_wallet(tmp_path):
+    from nautilus_trader.model import OrderSide, Price
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+
+    account_id = AccountId("BYBIT-TEST")
+    instrument = TestInstrumentProvider.btcusd_bybit()
+    btc = instrument.settlement_currency
+    usd = Currency.from_str("USD")
+    wallet = AccountBalance(Money(1, btc), Money(0, btc), Money(1, btc))
+    other = AccountBalance(Money(20, usd), Money(0, usd), Money(20, usd))
+    ts = 1_797_000_000_000_000_000
+    logger, recorder = _logger(tmp_path, source="BYBIT", account_id=str(account_id))
+    decoder = Decoder()
+    position = _wallet_position(instrument, account_id, OrderSide.BUY, "100", "10000.0")
+    for offset, balances, base, equity in (
+        (1, [wallet], btc, "1.00500000"),
+        (2, [wallet, other], btc, "1.00500000"),
+        (3, [wallet, other], None, "1.00500000"),
+        (4, [AccountBalance(Money(0, Currency.from_str("USDT")), Money(0, Currency.from_str("USDT")),
+                            Money(0, Currency.from_str("USDT"))), wallet], None, "1.00500000"),
+    ):
+        state = AccountState(account_id, AccountType.MARGIN, balances, [], True, UUID4(), ts, ts, base)
+        cache = _cache(state)
+        cache.positions_open = lambda *, account_id, strategy_id=None: [] if strategy_id else [position]
+        cache.instrument = lambda _: instrument
+        cache.price = lambda *_: Price.from_str("20000.0")
+        assert logger.sample_account(cache, observed_ts_ns=ts + offset)
+        records, recorder.lines = recorder.lines, []
+        snapshot = next(r for r in map(decoder.feed, records) if r.kind == "account_snapshot")
+        account = snapshot.ext.get("account", {})
+        assert account.get("equity") == equity
+        assert account["currency"] == "BTC" and account["balance"] == "1.00000000"
+        if other in balances:
+            assert snapshot.ext["account_by_currency"]["USD"]["equity"] == "20.00"
+    logger.close()
+
+
+def test_wallet_spot_inventory_and_cross_currency_pnl():
+    from nautilus_trader.model import OrderSide, Price
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+    from leafquant_monitor.log.reports import wallet_account_groups
+
+    account_id = AccountId("BYBIT-TEST")
+    spot = TestInstrumentProvider.btcusdt_binance()
+    inverse = TestInstrumentProvider.btcusd_bybit()
+    positions = [_wallet_position(spot, account_id, OrderSide.BUY, "0.1", "10000.0")]
+    instruments = {spot.id: spot, inverse.id: inverse}
+    cache = NS(instrument=instruments.get, positions_open=lambda **_: positions, price=lambda *_: None)
+    state = dict(account_type="MARGIN",
+                 balances=[dict(currency="USDT", total="1000", free="1000", locked="0")])
+    assert wallet_account_groups(state, cache, account_id)[1]["USDT"]["equity"] == "1000"
+    positions.append(_wallet_position(inverse, account_id, OrderSide.BUY, "100", "10000.0"))
+    cache.price = lambda *_: Price.from_str("20000.0")
+    primary, groups = wallet_account_groups(state, cache, account_id)
+    assert primary is None and groups["USDT"]["equity"] == "1000"
+
+
+def test_undeclared_total_does_not_publish_equity_or_balance(tmp_path, caplog, monkeypatch):
+    from leafquant_monitor import _diagnostics
+    from tradelearn_runtime.account_state import NativeAccountProvider
+
+    monkeypatch.setattr(_diagnostics, "PROCESS", _diagnostics.LogDiagnostics())
+    logger, recorder = _logger(tmp_path)
+    assert logger.sample_account(_cache(_account_state()), observed_ts_ns=1_797_000_100_000_000_000)
+    snapshot = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert snapshot.ext["account"] == {"margin_used": "0.00", "available_margin": "1000.00"}
+    provider = NativeAccountProvider("TESTSRC-123")
+    assert provider(_cache(_account_state()))["equity"] == 1000.0
+    assert caplog.text.count("account_total_undeclared") == 1
+    logger.close()
+
+
+@pytest.mark.parametrize("source,secondary", [("BINANCE", "BNB"), ("BYBIT", "BTC"), ("OKX", "BTC")])
+def test_multicurrency_wallet_keeps_usdt_primary_and_values_additional_collateral(tmp_path, source, secondary):
+    from nautilus_trader.model import OrderSide, Price
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+    from tradelearn_runtime.account_state import NativeAccountProvider
+
+    account_id = AccountId(f"{source}-TEST")
+    instrument = TestInstrumentProvider.btcusdt_perp_binance()
+    usdt = instrument.settlement_currency
+    alt = Currency.from_str(secondary)
+    # Alternate collateral first, to verify the producer does not pick the first wallet.
+    balances = [AccountBalance(Money(1, alt), Money(0, alt), Money(1, alt)),
+                AccountBalance(Money(1000, usdt), Money(200, usdt), Money(800, usdt))]
+    ts = 1_797_000_000_000_000_000
+    state = AccountState(account_id, AccountType.MARGIN, balances, [], True, UUID4(), ts, ts, None)
+    cache = _cache(state)
+    position = _wallet_position(instrument, account_id, OrderSide.BUY, "2", "10000.0")
+    cache.positions_open = lambda *, account_id, strategy_id=None: [] if strategy_id else [position]
+    cache.instrument = lambda _: instrument
+    cache.price = lambda *_: Price.from_str("10010.0")
+    logger, recorder = _logger(tmp_path, source=source, account_id=str(account_id))
+    assert logger.sample_account(cache, observed_ts_ns=ts + 1)
+    snapshot = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    groups = snapshot.ext["account_by_currency"]
+    assert groups["USDT"]["equity"] == "1020.00000000"
+    assert groups[secondary]["equity"] == groups[secondary]["balance"]
+    assert groups[secondary]["unrealized_pnl"] == "0"
+    assert snapshot.ext["account"] == dict(groups["USDT"], currency="USDT")
+    assert "base_currency" not in snapshot.payload["state"]
+    assert NativeAccountProvider(account_id)(cache)["equity"] == 1020.0
+
+    cache.price = lambda *_: None
+    assert logger.sample_account(cache, observed_ts_ns=ts + 2)
+    snapshot = [r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot"][-1]
+    groups = snapshot.ext["account_by_currency"]
+    assert "equity" not in groups["USDT"] and "equity" in groups[secondary]
+    assert NativeAccountProvider(account_id)(cache)["equity"] is None  # No earlier mark in this provider.
+    logger.close()
+
+
+def test_bnb_only_wallet_has_its_own_equity_without_implying_usdt(tmp_path):
+    account_id = AccountId("BINANCE-TEST")
+    bnb = Currency.from_str("BNB")
+    balance = AccountBalance(Money(0.01, bnb), Money(0, bnb), Money(0.01, bnb))
+    ts = 1_797_000_000_000_000_000
+    state = AccountState(account_id, AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, None)
+    logger, recorder = _logger(tmp_path, source="BINANCE", account_id=str(account_id))
+    assert logger.sample_account(_cache(state), observed_ts_ns=ts + 1)
+    snapshot = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert set(snapshot.ext["account_by_currency"]) == {"BNB"}
+    assert snapshot.ext["account"]["currency"] == "BNB"
+    assert snapshot.ext["account"]["equity"] == "0.01000000"
+    logger.close()
+
+
+def test_sandbox_with_custom_venue_uses_wallet_valuation():
+    from nautilus_trader.model import OrderSide, Price
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+    from tradelearn_runtime.account_state import NativeAccountProvider
+
+    account_id = AccountId("SIM-TEST")
+    instrument = TestInstrumentProvider.btcusdt_perp_binance()
+    usdt = instrument.settlement_currency
+    balance = AccountBalance(Money(1000, usdt), Money(200, usdt), Money(800, usdt))
+    state = AccountState(account_id, AccountType.MARGIN, [balance], [], True, UUID4(), 1, 1, usdt)
+    cache = _cache(state)
+    cache.positions_open = lambda **_: [_wallet_position(instrument, account_id, OrderSide.BUY, "2", "10000.0")]
+    cache.instrument = lambda _: instrument
+    cache.price = lambda *_: Price.from_str("10010.0")
+    assert NativeAccountProvider(account_id, source="SANDBOX")(cache)["equity"] == 1020.0
+
+
+@pytest.mark.parametrize("base_code", [None, "USDT"])
+def test_cash_wallet_spot_conversion_does_not_publish_partial_primary_equity(tmp_path, base_code):
+    from tradelearn.backtest.strategy import Strategy
+    from tradelearn_runtime.account_state import NativeAccountProvider
+    from tradelearn_runtime.broker import NautilusBroker
+
+    account_id = AccountId("BINANCE-TEST")
+    usdt, btc = Currency.from_str("USDT"), Currency.from_str("BTC")
+    base = None if base_code is None else Currency.from_str(base_code)
+    logger, recorder = _logger(tmp_path, source="BINANCE", account_id=str(account_id))
+    provider = NativeAccountProvider(account_id)
+    broker = NautilusBroker.__new__(NautilusBroker)
+    broker._check_thread = lambda: None
+    strategy = Strategy.__new__(Strategy)
+    strategy.broker = broker
+    strategy._resolve_data = lambda data: data
+    sized_orders = []
+    strategy.order_target_value = lambda **intent: sized_orders.append(intent)
+    decoder = Decoder()
+    ts = 1_797_000_000_000_000_000
+
+    cases = [
+        ({"USDT": 101000}, "USDT", 101000.0),                     # Before buying BTC.
+        ({"USDT": 1000, "BTC": 1}, None, None),                  # Partial conversion.
+        ({"USDT": 0, "BTC": 1}, None, None),                     # Full conversion, two native balance rows.
+        ({"USDT": 102000, "BTC": 0}, base_code, 102000.0 if base_code else None),
+        ({"USDT": 102000}, "USDT", 102000.0),                    # All BTC sold back and zero row dropped.
+        ({"BTC": 1}, None if base_code else "BTC", None if base_code else 1.0),
+    ]
+    currencies = {"USDT": usdt, "BTC": btc}
+    for offset, (wallets, expected_primary, expected_equity) in enumerate(cases):
+        balances = [AccountBalance(Money(amount, currencies[code]), Money(0, currencies[code]),
+                                   Money(amount, currencies[code])) for code, amount in wallets.items()]
+        state = AccountState(account_id, AccountType.CASH, balances, [], True, UUID4(), ts, ts, base)
+        cache = _cache(state)
+        broker._account_values = lambda: provider(cache)
+        assert logger.sample_account(cache, observed_ts_ns=ts + offset)
+        records, recorder.lines = recorder.lines, []
+        snapshot = next(r for r in map(decoder.feed, records) if r.kind == "account_snapshot")
+        assert {code: float(group["equity"]) for code, group in snapshot.ext["account_by_currency"].items()} == wallets
+        if expected_primary is None:
+            assert "account" not in snapshot.ext
+            count = len(sized_orders)
+            with pytest.raises(ValueError, match="account equity unavailable"):
+                strategy.order_target_percent(target=0.5)
+            assert len(sized_orders) == count
+        else:
+            assert snapshot.ext["account"]["currency"] == expected_primary
+            assert broker.getvalue() == expected_equity
+            strategy.order_target_percent(target=0.5)
+            assert sized_orders[-1]["target"] == expected_equity * 0.5
+    logger.close()
+
+
+def test_flat_multi_collateral_margin_wallet_has_groups_without_primary(tmp_path):
+    account_id = AccountId("OKX-TEST")
+    usdt, btc = Currency.from_str("USDT"), Currency.from_str("BTC")
+    balances = [AccountBalance(Money(1000, usdt), Money(0, usdt), Money(1000, usdt)),
+                AccountBalance(Money(1, btc), Money(0, btc), Money(1, btc))]
+    ts = 1_797_000_000_000_000_000
+    state = AccountState(account_id, AccountType.MARGIN, balances, [], True, UUID4(), ts, ts, usdt)
+    logger, recorder = _logger(tmp_path, source="OKX", account_id=str(account_id))
+    assert logger.sample_account(_cache(state), observed_ts_ns=ts + 1)
+    snapshot = next(r for r in map(Decoder().feed, recorder.lines) if r.kind == "account_snapshot")
+    assert "account" not in snapshot.ext
+    assert set(snapshot.ext["account_by_currency"]) == {"USDT", "BTC"}
+    logger.close()

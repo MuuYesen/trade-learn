@@ -45,17 +45,6 @@ _RESERVED = _CALLBACKS | {'on_order_cancelled', 'on_quote_tick', 'on_order_book_
 from tradelearn.core.observation_clock import CLOCK_DOMAIN, monotonic_ns
 
 
-def _close_scalars_of(event):
-    """(closing account scalars with the real account currency, state clock) of an ``AccountState`` event, or None. The currency is
-    the base currency or else the balance currency; the string 'None' (Nautilus' rendering of a missing one) is never a currency."""
-    from .log import reports
-    state = reports.account_state_dict(event)
-    balance = reports.account_balance(state)
-    if balance is None:
-        return None
-    return dict(reports.account_scalars(balance), ccy=balance['currency']), state['ts_event']
-
-
 class TradeLogStrategy(Strategy):
     monitor_clock_domain = CLOCK_DOMAIN
 
@@ -277,14 +266,18 @@ class TradeLogStrategy(Strategy):
         account_id = AccountId(settings.framework_account_id or settings.account_id)
         account = self._monitor_cache.account(account_id)
         event = getattr(account, 'last_event', None)
-        closing = None if event is None else _close_scalars_of(event)
-        if closing is None:
+        if event is None:
             return None
-        scalars, state_ns = closing
+        state = reports.account_state_dict(event)
+        scalars, _ = self.logger.account_scalars(state, self._monitor_cache, account_id, (), closing=True)
+        if scalars is None:
+            return None
+        if 'currency' in scalars:
+            scalars['ccy'] = scalars.pop('currency')
         positions = self._monitor_cache.positions_open(
             strategy_id=StrategyId(settings.framework_strategy_id or settings.strategy_id), account_id=account_id)
-        scalars.update(self.logger.account_info(event, reports.account_state_dict(event), positions))
-        return scalars, state_ns
+        scalars.update(self.logger.account_info(event, state, positions))
+        return scalars, state['ts_event']
 
     def _benchmark_close(self, day):
         return self._monitor_benchmark_closes.get(day)

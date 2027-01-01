@@ -51,25 +51,33 @@ def test_account_state_without_a_base_currency_never_carries_the_string_None():
     assert "base_currency" not in state and state["balances"][0]["currency"] == "USD"
 
 
-def test_the_session_close_currency_is_the_real_balance_currency_not_the_string_None():
-    from leafquant_monitor.strategy import _close_scalars_of
+def _close_scalars_of(event, tmp_path):
+    from leafquant_monitor.strategy import TradeLogStrategy
+    from tests.test_log_format_logger import _cache, _logger
 
-    scalars, clock = _close_scalars_of(_multi_currency_state())
+    logger, _ = _logger(tmp_path, source="IBKR", account_id=str(ACCOUNT))
+    try:
+        return TradeLogStrategy._close_account_scalars(NS(logger=logger, _monitor_cache=_cache(event)))
+    finally:
+        logger.close()
+
+
+def test_the_session_close_currency_is_the_real_balance_currency_not_the_string_None(tmp_path):
+    scalars, clock = _close_scalars_of(_multi_currency_state(), tmp_path)
     assert scalars["ccy"] == "USD" and scalars["equity"] == "1006710.02" and clock == 1
 
 
-def test_close_uses_the_base_amount_and_currency_from_the_same_native_row():
+def test_close_uses_the_base_amount_and_currency_from_the_same_native_row(tmp_path):
     from nautilus_trader.core import UUID4
     from nautilus_trader.model import AccountBalance, AccountState, AccountType, Currency, Money
-    from leafquant_monitor.strategy import _close_scalars_of
 
     eur, usd = Currency.from_str("EUR"), Currency.from_str("USD")
     balances = [AccountBalance(Money(200, eur), Money(50, eur), Money(150, eur)),
                 AccountBalance(Money(1000, usd), Money(100, usd), Money(900, usd))]
     event = AccountState(ACCOUNT, AccountType.MARGIN, balances, [], True, UUID4(), 1, 1, usd)
-    assert _close_scalars_of(event) == (dict(equity="1000.00", margin_used="100.00", available_margin="900.00", ccy="USD"), 1)
+    assert _close_scalars_of(event, tmp_path) == (dict(equity="1000.00", margin_used="100.00", available_margin="900.00", ccy="USD"), 1)
     event = AccountState(ACCOUNT, AccountType.MARGIN, balances, [], True, UUID4(), 1, 1, None)
-    assert _close_scalars_of(event) is None
+    assert _close_scalars_of(event, tmp_path) is None
 
 
 def test_one_unvalued_position_does_not_erase_the_individually_valued_position():

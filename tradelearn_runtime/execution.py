@@ -499,9 +499,12 @@ class _RuntimeBridge(RiskGateway):
         if self._account_provider is None:
             return {}
         try:
-            return self.account()
+            account = self.account()
         except ValueError:
             return {}
+        if account.get('equity_price_stale'):
+            return dict(account, equity=None)
+        return account
 
     def _risk_exposures(self, currency):
         from .risk_inputs import native_risk_exposures
