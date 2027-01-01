@@ -8,6 +8,7 @@ import os
 import sqlite3
 import stat
 from pathlib import Path
+import inspect
 import re
 import threading
 import time
@@ -161,7 +162,7 @@ class SegmentSender:
         receipt_error = None
         current = deadline_value(deadline)
         try:
-            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline)
+            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline,stop=stop)
         except Exception as exc:
             receipt_error = exc
         current = deadline_value(deadline)
@@ -194,7 +195,7 @@ class SegmentSender:
         sent+=self.outbox.send_once(deadline=deadline, stop=stop)
         current = deadline_value(deadline)
         if (stop is None or not stop.is_set()) and (current is None or time.monotonic() < current):
-            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline)
+            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline,stop=stop)
         if receipt_error is not None:
             raise receipt_error
         return sent
@@ -218,7 +219,7 @@ class SegmentSender:
                         'sealed segment %s cannot be captured and stays in place (%s); later segments continue',
                         path.name,type(exc).__name__)
         self._bad_segments=bad
-        return self.outbox.send_once(deadline=deadline)
+        return self.outbox.send_once(deadline=deadline, skip_uncertain=True)
 
     def close(self):self.outbox.close()
 
@@ -270,6 +271,14 @@ class BackgroundSender:
 
     def __init__(self, settings, client_factory=None, queue_url=None, *, interval=1, flush=None, error_log_interval=60.0):
         self.settings, self.factory, self.queue_url = settings, client_factory, queue_url
+        self._factory_drain = False
+        if client_factory is not None:
+            try:
+                parameters = inspect.signature(client_factory).parameters
+            except (TypeError, ValueError):
+                parameters = {}
+            self._factory_drain = 'drain' in parameters or any(
+                item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values())
         self.interval, self.flush = interval, flush
         self.error_log_interval = float(error_log_interval)
         self._stop_deadline = None
@@ -341,7 +350,7 @@ class BackgroundSender:
         if self.factory is None:
             sqs, url = client_from_config(self.settings.sender_config, drain=drain)
         else:
-            sqs = self.factory()
+            sqs = self.factory(drain=drain) if self._factory_drain else self.factory()
             url = self.queue_url
         self._sqs = sqs
         return SegmentSender(self.settings, sqs, url)
@@ -349,8 +358,12 @@ class BackgroundSender:
     def _use_drain_client(self, sender):
         if self.factory is None:
             sqs, _url = client_from_config(self.settings.sender_config, drain=True)
-            sender.outbox.sqs = sqs
-            self._sqs = sqs
+        elif self._factory_drain:
+            sqs = self.factory(drain=True)
+        else:
+            return sender
+        sender.outbox.sqs = sqs
+        self._sqs = sqs
         return sender
 
     def _run(self):
