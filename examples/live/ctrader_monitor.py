@@ -34,10 +34,7 @@ if __name__ == "__main__":
     ))
     cerebro.addstrategy(MyStrategy)
     cerebro.run(monitor={
-        "display_name": "我的策略",      # 页面上显示的名称，可用中文
-        "timezone": "Asia/Tokyo",        # 必填：按哪个时区切日
-        # 股票、期货要写交易所日历，如 "calendar": "XNYS"：缺了不发收盘记录，收盘估值和基准超额出不来。
-        # BTCUSD 这类 7×24 品种不写。
+        # "display_name": "我的策略",    # 页面上显示的名称，可选，可用中文
         "credentials": {
             "access_key_id": "YOUR_RESTRICTED_SENDER_ACCESS_KEY_ID",
             "secret_access_key": "YOUR_RESTRICTED_SENDER_SECRET_ACCESS_KEY",
