@@ -3,7 +3,14 @@
 There is no source polling, execution state or synthetic EOF here. Closing a
 node leaves an incomplete aggregate incomplete.
 """
+import logging
+
 from tradelearn.engine.base import TimeFrame
+
+# Live resample waits this long past the bucket boundary for a late source bar.
+# Network lateness is independent of the source period; periods shorter than
+# this wait use the source period instead.
+LIVE_RESAMPLE_BOUNDARY_WAIT_NS = 1_000_000_000
 
 
 def register_resample(source, options, *, clone, kind='resample'):
@@ -240,21 +247,38 @@ class LiveResample:
         if timeframe in units:
             self.builder = (_ConfiguredSubdayResampler(source,timeframe,compression,values)
                 if configured or timeframe == TimeFrame.MicroSeconds else
-                _ClosedBarResampler(units[timeframe]*compression))
+                _ClosedBarResampler(units[timeframe]*compression, takelate=values['takelate']))
         else:
             self.builder = (_ConfiguredCalendarResampler(source,timeframe,compression,values)
                 if configured else _CalendarBarResampler(timeframe,compression,
                     source.p.timeframe,source.p.compression))
+        self.late_source_bars = 0
         self.pending = None
+        source_units = {TimeFrame.MicroSeconds:1000, TimeFrame.Seconds:1_000_000_000,
+                        TimeFrame.Minutes:60_000_000_000}
+        source_tf = recipe['source_period'].get('timeframe', TimeFrame.Days)
+        source_comp = recipe['source_period'].get('compression', 1)
+        self._source_period_ns = source_units.get(source_tf, 0) * int(source_comp)
+
+    def _boundary_wait_ns(self):
+        if self._source_period_ns and self._source_period_ns < LIVE_RESAMPLE_BOUNDARY_WAIT_NS:
+            return self._source_period_ns
+        return LIVE_RESAMPLE_BOUNDARY_WAIT_NS
 
     def next_check_ns(self):
         if self.pending is not None or self.builder._bar is None:return None
-        if hasattr(self.builder,'_end'):return self.builder._end
-        if (getattr(self.builder,'timeframe',TimeFrame.Days)>=TimeFrame.Days or
-                not self.builder.options['bar2edge']):return None
-        deadline=self.builder._label(True,boundary=True)
-        if self.builder._eos is not None:deadline=min(deadline,self.builder._eos)
-        return deadline if deadline>self.builder._last else None
+        if hasattr(self.builder,'_end'):
+            deadline=self.builder._end
+        elif (getattr(self.builder,'timeframe',TimeFrame.Days)>=TimeFrame.Days or
+                not self.builder.options['bar2edge']):
+            return None
+        else:
+            deadline=self.builder._label(True,boundary=True)
+            if self.builder._eos is not None:deadline=min(deadline,self.builder._eos)
+        if deadline<=self.builder._last:return None
+        # All live sources wait past the boundary for a late source bar.
+        # Historical resample is unchanged.
+        return deadline + self._boundary_wait_ns()
 
     def check(self,observed_ns):
         deadline=self.next_check_ns()
@@ -279,6 +303,12 @@ class LiveResample:
                 self.pending = None
             else:
                 return output
+        delivered = getattr(self.builder, '_delivered', None)
+        if delivered is not None and stamp <= delivered:
+            self.late_source_bars += 1
+            logging.getLogger(__name__).warning(
+                'late resample source bar stamp=%s delivered=%s count=%s',
+                stamp, delivered, self.late_source_bars)
         for label, values, ready in self.builder.push(stamp,row,stamp):
             if label > stamp:
                 if self.pending is not None:

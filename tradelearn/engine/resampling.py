@@ -11,18 +11,42 @@ class _ClosedBarResampler:
     Timestamps are source nanoseconds. EOF is an explicit feed-close signal,
     never inferred from one latest price or a wall-clock observation.
     """
-    def __init__(self, period_ns):
+    def __init__(self, period_ns, *, takelate=True):
         self.period_ns = period_ns
+        self.takelate = takelate
         self._end = None
         self._bar = None
         self._last = None
         self._closed = False
         self._eof_eos = None
         self._last_available = None
+        self._delivered = None
 
     def push(self, stamp, row, available=None):
         if self._closed:
             raise RuntimeError('resample source has closed')
+        if self._delivered is not None and stamp <= self._delivered:
+            # Same rule as backtrader Resampler.__call__ / _latedata:
+            # takelate merges into the next bar and parks its time just after
+            # the delivered label; otherwise the late source bar is discarded.
+            if self.takelate:
+                late = self._delivered + 1_000
+                if self._bar is None:
+                    self._bar = dict(row)
+                    day = late // 86_400_000_000_000 * 86_400_000_000_000
+                    self._end = day + -(-(late - day) // self.period_ns) * self.period_ns
+                else:
+                    self._bar['high'] = max(self._bar['high'], row['high'])
+                    self._bar['low'] = min(self._bar['low'], row['low'])
+                    self._bar['close'] = row['close']
+                    self._bar['volume'] += row['volume']
+                    for key, value in row.items():
+                        if key not in {'open', 'high', 'low', 'close', 'volume'}:
+                            self._bar[key] = value
+                # Keep the newest accepted source time. Rewinding _last would
+                # admit a duplicate of a later bar and double-count its volume.
+                self._last = late if self._last is None else max(self._last, late)
+            return []
         if self._last is not None and stamp <= self._last:
             raise ValueError('resample requires ordered distinct source bars; revisions need replay')
         previous = self._last
@@ -42,6 +66,7 @@ class _ClosedBarResampler:
             # Completion is discovered on this new-day source observation.
             eos = previous // 86_400_000_000_000 * 86_400_000_000_000 + 86_400_000_000_000 - 10_000
             output.append((eos, self._bar, available))
+            self._delivered = eos
             self._bar = None
             # If EOF follows immediately, BT retains its last session end for
             # the remaining bar as well. Keep both deliveries, even equal labels.
@@ -51,6 +76,7 @@ class _ClosedBarResampler:
         # which discovers completion delivers the old bar now, not at its label.
         if self._bar is not None and end != self._end and not onedge:
             output.append((self._end, self._bar, available))
+            self._delivered = self._end
             self._bar = None
         elif self._bar is not None and onedge:
             self._end = stamp
@@ -67,6 +93,7 @@ class _ClosedBarResampler:
         if onedge:
             output.append((stamp, self._bar, available))
             self._bar = None
+            self._delivered = stamp
         return output
 
     def finish(self):
@@ -147,7 +174,9 @@ class _ConfiguredSubdayResampler:
                 from tradelearn.backtest.clock import num2date
                 import pandas as pd
                 late=pd.Timestamp(num2date(self._number(self._delivered)+.000001)).value
+                previous=self._last
                 self._merge(row,late)
+                self._last=late if previous is None else max(previous, late)
             return []
         onedge=self._check_eos(stamp,True)
         if not onedge:
