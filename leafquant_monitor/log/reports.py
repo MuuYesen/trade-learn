@@ -241,6 +241,13 @@ def wallet_account_groups(state, cache, account_id, prefer_last=False, *, previo
         funded = [code for code, row in balances.items() if Decimal(row['total']) != 0]
         if unclassified or len(funded) > 1:
             return None, groups
+        if state['account_type'] == 'CASH':
+            if len(groups) == 1 and primary is None:
+                return next(iter(groups)), groups
+            # Keep the broker's cash denomination even when a conversion leaves it at zero.
+            if funded and funded != [primary]:
+                return None, groups
+            return (primary if primary in groups else None), groups
         if funded:
             return funded[0], groups
         if len(groups) == 1:

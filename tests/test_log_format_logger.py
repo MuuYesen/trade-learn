@@ -463,6 +463,8 @@ def test_inverse_pnl_in_settlement_currency_and_multicurrency_wallet(tmp_path):
         (1, [wallet], btc, "1.00500000"),
         (2, [wallet, other], btc, "1.00500000"),
         (3, [wallet, other], None, "1.00500000"),
+        (4, [AccountBalance(Money(0, Currency.from_str("USDT")), Money(0, Currency.from_str("USDT")),
+                            Money(0, Currency.from_str("USDT"))), wallet], None, "1.00500000"),
     ):
         state = AccountState(account_id, AccountType.MARGIN, balances, [], True, UUID4(), ts, ts, base)
         cache = _cache(state)
@@ -608,23 +610,25 @@ def test_cash_wallet_spot_conversion_does_not_publish_partial_primary_equity(tmp
     decoder = Decoder()
     ts = 1_797_000_000_000_000_000
 
-    for offset, (usdt_wallet, btc_wallet, expected_primary, expected_equity) in enumerate((
-        (101000, 0, "USDT", 101000.0),   # Before buying BTC.
-        (1000, 1, None, None),          # After conversion. Wealth did not fall to 1000 USDT.
-        (102000, 0, "USDT", 102000.0),  # Entire BTC holding sold back to USDT.
-        (0, 1, "BTC", 1.0),             # BTC is the only nonzero wallet.
-    )):
-        balances = [AccountBalance(Money(amount, ccy), Money(0, ccy), Money(amount, ccy))
-                    for amount, ccy in ((usdt_wallet, usdt), (btc_wallet, btc))]
+    cases = [
+        ({"USDT": 101000}, "USDT", 101000.0),                     # Before buying BTC.
+        ({"USDT": 1000, "BTC": 1}, None, None),                  # Partial conversion.
+        ({"USDT": 0, "BTC": 1}, None, None),                     # Full conversion, two native balance rows.
+        ({"USDT": 102000, "BTC": 0}, base_code, 102000.0 if base_code else None),
+        ({"USDT": 102000}, "USDT", 102000.0),                    # All BTC sold back and zero row dropped.
+        ({"BTC": 1}, None if base_code else "BTC", None if base_code else 1.0),
+    ]
+    currencies = {"USDT": usdt, "BTC": btc}
+    for offset, (wallets, expected_primary, expected_equity) in enumerate(cases):
+        balances = [AccountBalance(Money(amount, currencies[code]), Money(0, currencies[code]),
+                                   Money(amount, currencies[code])) for code, amount in wallets.items()]
         state = AccountState(account_id, AccountType.CASH, balances, [], True, UUID4(), ts, ts, base)
         cache = _cache(state)
         broker._account_values = lambda: provider(cache)
         assert logger.sample_account(cache, observed_ts_ns=ts + offset)
         records, recorder.lines = recorder.lines, []
         snapshot = next(r for r in map(decoder.feed, records) if r.kind == "account_snapshot")
-        assert {code: float(group["equity"]) for code, group in snapshot.ext["account_by_currency"].items()} == {
-            "USDT": usdt_wallet, "BTC": btc_wallet,
-        }
+        assert {code: float(group["equity"]) for code, group in snapshot.ext["account_by_currency"].items()} == wallets
         if expected_primary is None:
             assert "account" not in snapshot.ext
             count = len(sized_orders)
