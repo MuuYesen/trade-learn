@@ -61,6 +61,7 @@ def test_unverified_monitor_retains_local_log_without_sender(tmp_path, monkeypat
     monkeypatch.setattr(bootstrap, 'require_sqs_dependencies', lambda: pytest.fail('unverified binding loaded AWS'))
     with pytest.warns(RuntimeWarning, match='local logs retained'):
         engine.run(monitor={
+            'timezone': 'Asia/Tokyo',
             'credentials': {'access_key_id': 'synthetic-key', 'secret_access_key': 'synthetic-secret'},
         })
     assert value._host.logger.sender is None
@@ -95,8 +96,9 @@ def test_final_user_template_constructs_and_uses_one_native_entry(tmp_path, monk
     assert value._remote_monitor._closed
 
     assert value._engine.stdstats is False
-    assert str(value.config.trader_id)=='DEMO-001'
-    assert str(value.strategy_config.strategy_id)=='DEMO-001'
+    # The example declares no ID: a tl-store that still fills one in uses TL-001, a newer one leaves it to the class name.
+    assert str(value.config.trader_id)=='TL-001'
+    assert str(value.strategy_config.strategy_id) in ('TL-001', 'MyStrategy-001')
     assert str(value._engine.datas[0].bar_type)=='BTCUSD.CTRADER-1-SECOND-MID-INTERNAL'
     keys=value.data_factories['CTRADER'].options.credentials
     assert keys.access_token=='YOUR_CTRADER_ACCESS_TOKEN'
