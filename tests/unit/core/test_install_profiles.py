@@ -41,6 +41,7 @@ def test_base_ci_keeps_selected_profiles_and_mandatory_lock_gate():
     assert '--extra' not in workflow
     assert 'uv pip install -e . --group dev --group ci --group oracle' in workflow
     assert 'run: uv lock --check' in workflow
+    assert 'python3 scripts/export_guide_examples.py --check' in workflow
     assert 'official-na-boundary:' in workflow
     assert ("uv pip install -e '.[nautilus,tl-store]' "
             "--group dev --group ci --group oracle") in workflow

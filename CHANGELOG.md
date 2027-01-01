@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- 发布流水线在 Linux 轮子和门禁通过后先上 PyPI；Windows 与 macOS 轮子各自完成后补传。轮子构建下载失败会重试。改 tl-store 钉后必须重生成 `examples/live/guide-manifest.json`，CI 快速检查会执行 `scripts/export_guide_examples.py --check`。
+
 ## [0.7.1] - 2027-01-01
 
 ### Fixed

@@ -122,7 +122,9 @@ def test_release_workflow_builds_cross_platform_artifacts_and_publishes_with_oid
     assert "macos-26" in workflow
     assert "os: macos-26" in workflow and "cibw-archs: arm64" in workflow
     assert "publish-macos:" in workflow and "needs.release-metadata.outputs.publish" in workflow
+    assert "publish-windows:" in workflow
     assert "windows-latest" in workflow
+    assert "PIP_RETRIES" in workflow
     assert "CIBW_ARCHS: ${{ inputs.cibw-archs }}" in workflow
     assert "python -m build --sdist" in workflow
     assert "python -m cibuildwheel --output-dir wheelhouse" in workflow

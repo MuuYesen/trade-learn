@@ -1,7 +1,7 @@
 name: Build wheels
 
-# Called by Release for the Linux/Windows legs and, separately, for macOS so that publishing never waits for the macOS
-# runner queue.
+# Called by Release for the Linux legs and, separately, for Windows and macOS so that publishing never waits for those
+# runner queues.
 on:
   workflow_call:
     inputs:
@@ -44,7 +44,20 @@ jobs:
         env:
           CIBW_ARCHS: ${{ inputs.cibw-archs }}
           CIBW_BUILD: ${{ inputs.consumer_linux_only && inputs.consumer_python == '3.11' && 'cp311-manylinux_x86_64' || inputs.cibw-build }}
-        run: python -m cibuildwheel --output-dir wheelhouse
+          PIP_RETRIES: "5"
+          PIP_DEFAULT_TIMEOUT: "60"
+        shell: bash
+        run: |
+          attempt=1
+          until python -m cibuildwheel --output-dir wheelhouse; do
+            if [ "$attempt" -ge 3 ]; then
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            echo "cibuildwheel failed; retry ${attempt}/3"
+            rm -rf wheelhouse
+            sleep 10
+          done
       - name: Normalize SBOM source references without changing native bytes
         shell: bash  # the Windows runner defaults to PowerShell
         run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python scripts/finalize_wheel.py --directory wheelhouse

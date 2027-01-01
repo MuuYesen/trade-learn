@@ -118,12 +118,12 @@ jobs:
           if-no-files-found: error
 
   wheels:
-    # Linux and Windows wheels. macOS is built by wheels-macos: publishing never waits for the macOS runner queue.
+    # Linux wheels. Windows and macOS are built separately: publishing never waits for those runner queues.
     name: Build wheels (${{ matrix.os }} ${{ matrix.cibw-archs }})
     needs: release-metadata
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.consumer_linux_only && '{"include":[{"os":"ubuntu-latest","cibw-archs":"auto64","cibw-build":"cp313-manylinux_x86_64"}]}' || '{"include":[{"os":"ubuntu-latest","cibw-archs":"auto64","cibw-build":"cp311-* cp312-* cp313-* cp314-*"},{"os":"ubuntu-latest","cibw-archs":"aarch64","cibw-build":"cp313-*"},{"os":"windows-latest","cibw-archs":"AMD64","cibw-build":"cp311-* cp312-* cp313-* cp314-*"}]}') }}
+      matrix: ${{ fromJSON(inputs.consumer_linux_only && '{"include":[{"os":"ubuntu-latest","cibw-archs":"auto64","cibw-build":"cp313-manylinux_x86_64"}]}' || '{"include":[{"os":"ubuntu-latest","cibw-archs":"auto64","cibw-build":"cp311-* cp312-* cp313-* cp314-*"},{"os":"ubuntu-latest","cibw-archs":"aarch64","cibw-build":"cp313-*"}]}') }}
     uses: ./.github/workflows/build-wheels.yml
     with:
       os: ${{ matrix.os }}
@@ -131,6 +131,16 @@ jobs:
       cibw-build: ${{ matrix.cibw-build }}
       consumer_linux_only: ${{ inputs.consumer_linux_only || false }}
       consumer_python: ${{ inputs.consumer_python || '3.13' }}
+
+  wheels-windows:
+    if: ${{ !inputs.consumer_linux_only }}
+    name: Build wheels (windows-latest AMD64)
+    needs: release-metadata
+    uses: ./.github/workflows/build-wheels.yml
+    with:
+      os: windows-latest
+      cibw-archs: AMD64
+      cibw-build: "cp311-* cp312-* cp313-* cp314-*"
 
   wheels-macos:
     if: ${{ !inputs.consumer_linux_only }}
@@ -239,9 +249,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: wheels-*
+          name: wheels-ubuntu-latest-auto64
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wheels-ubuntu-latest-aarch64
+          path: dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: sdist
@@ -263,9 +276,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: wheels-*
+          name: wheels-ubuntu-latest-auto64
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wheels-ubuntu-latest-aarch64
+          path: dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: sdist
@@ -275,6 +291,30 @@ jobs:
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ needs.release-metadata.outputs.prerelease == 'true' }}
+
+  publish-windows:
+    # Windows wheels are added after the Linux publication; a Windows runner or PyPI download blip delays only this job.
+    name: Add the Windows wheels to PyPI
+    runs-on: ubuntu-latest
+    needs:
+      - release-metadata
+      - publish
+      - github-release
+      - wheels-windows
+    if: needs.release-metadata.outputs.publish == 'true'
+    environment: pypi
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wheels-windows-latest-AMD64
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist
+          skip-existing: true
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: dist/*
 
   publish-macos:
     # The macOS wheel is added to the already published version once it is built and qualified; a macOS runner queue
