@@ -19,10 +19,12 @@ client.connect()                       # 签名连接，有效期约 60 秒，�
 info = client.describe()               # 开放的接口、可查的指标族、策略绑定（binding_id/generation）及视图
 binding_id = info["bindings"][0]["binding_id"]
 
+generation = info["bindings"][0]["generation"]        # 字符串，原样传回；不带 generation 会把该绑定的多个代次混在一起
+
 rows = client.sql(
     "select day, binding_id, pnl_total, daily_return "
-    "from leafquant_batch.review_daily_v where binding_id = $1 and day = $2",
-    [binding_id, "20261218"],
+    "from leafquant_batch.review_daily_v where binding_id = $1 and generation = $2 and day = $3",
+    [binding_id, generation, "20261218"],
 )
 files = client.files(binding_id, "20261218")
 ```
@@ -39,13 +41,39 @@ files = client.files(binding_id, "20261218")
 |---|---|
 | `connect()` | 取挑战、本地签名、换连接令牌；密钥不会发送 |
 | `describe()` | 列出开放的接口、指标族、策略绑定，以及可查询的视图与列（`sources`）|
-| `sql(statement, parameters=())` | 复盘结果与实测成本视图（见 `describe()["sources"]`），只读，必须按 `day` 取数；单次最多 1 秒、500 行 |
-| `records(binding_id, file_key, offset=0, kinds=None, max_bytes=...)` | 按记录类型取完整日志记录；按 `next_offset` 翻页直到 `complete` |
-| `files(binding_id, day)` | 列出该日（`YYYYMMDD`）的日志文件（`file_key`） |
+| `sql(statement, parameters=())` | 复盘结果与实测成本视图（见 `describe()["sources"]`），只读，必须按 `day` 取数；单次默认最多 3 秒、500 行（`describe()["limits"]` 给出当前值）；超时返回 HTTP 504 `QUERY_TIMEOUT`（「查询超时，请缩小日期范围」），抛 `QueryError`（`status == 504`、`code == "QUERY_TIMEOUT"`），缩小 `day` 范围或少取列即可 |
+| `records(binding_id, file_key, *, offset=0, kinds=None, max_bytes=...)` | 按记录类型取完整日志记录；按 `next_offset` 翻页直到 `complete` |
+| `files(binding_id, day)` | 列出该日的日志文件（`file_key`）；`day` 只接受 `YYYYMMDD` 字符串（`RestrictedQuery` 另外接受 `YYYY-MM-DD`） |
 | `download(binding_id, file_key)` | 下载完整原文；传输中断会抛错 |
-| `metrics(endpoint, **params)` | 查询已登记指标族（受 `describe()["metrics"]` 范围与 `max_range_seconds` 限制） |
+| `metrics(endpoint, **params)` | 查询已登记指标族（受 `describe()["metrics"]` 范围与 `max_range_seconds` 限制）；`endpoint` 取 `query / query_range / series / labels / label_values`，时间参数是 Unix 秒的**字符串**，见下节示例 |
+| `logs(binding_id=..., start=..., end=..., kind=None, contains=None, limit=100)` | 按绑定取原始日志行；`start`/`end` 为 RFC3339 UTC 秒（`2026-11-27T00:00:00Z`），范围至多 30 天，`limit` 1–1000；只接受这些参数 |
 
 请求失败抛 `QueryError`（含 `status` 与 `code`）。只能读取自己的策略，没有任何写入能力。
+
+## 指标：`metrics()` 完整示例
+
+`describe()["metrics"]` 给出指标族 `families`、允许的 `endpoints`、`max_range_seconds`（7 天）和**每个可查绑定**的标签对应关系：
+
+```python
+info = client.describe()
+m = info["metrics"]
+# m["bindings"] == [{"binding_id": "...", "name": "显示名或 None", "strategy_id": "原生策略 ID", "metric_strategy": "k-…"}, ...]
+b = m["bindings"][0]
+family = m["families"][0]            # 例如 "strategy_trade_window"
+now = 1798790000                      # Unix 秒（示例值）；参数一律是字符串
+
+# 指标序列上的 `strategy` 标签 = metric_strategy（新登记的绑定是生成的 k-…，不等于原生策略 ID）；
+# 原生策略 ID 在标签 business_strategy_id 上。按哪个过滤都行，但 strategy="<原生 ID>" 会得到空集。
+client.metrics("query", query=f'last_over_time({family}{{strategy="{b["metric_strategy"]}"}}[6h])', time=str(now))
+client.metrics("query", query=f'last_over_time({family}{{business_strategy_id="{b["strategy_id"]}"}}[6h])', time=str(now))
+client.metrics("label_values", label="strategy", start=str(now - 3600), end=str(now))
+client.metrics("series", **{"match[]": [family], "start": str(now - 3600), "end": str(now), "limit": "50"})
+client.metrics("query_range", query=f'{family}{{strategy="{b["metric_strategy"]}"}}',
+               start=str(now - 3600), end=str(now), step="60")     # step 为整数秒字符串，点数不超过上限
+```
+
+- `name` 是 Sentinel 里的显示名；中央登记没有时为 `None`。`tradelearn.sentinel` 只原样转发 `metrics()` 的参数，不会替你把策略名换成标签，所以先 `describe()` 再取值。
+- 同一份日志的原始行：`client.logs(binding_id=b["binding_id"], start="2026-11-27T00:00:00Z", end="2026-11-28T00:00:00Z", kind="chunk", limit=100)`。
 
 ## 给智能体：结构化查询
 
@@ -59,7 +87,7 @@ client.connect()
 info = client.describe()
 binding = info["bindings"][0]
 query = RestrictedQuery(client, binding["binding_id"], binding["generation"], "20261201", "20261207")
-query.views()   # {视图: {"columns", "definitions", "undefined_columns"}}
+query.views()   # {视图: {"schema", "all_columns", "columns", "definitions", "undefined_columns"}}；可选的是 columns（已去掉 tenant_id/binding_id/generation），all_columns 只是该视图的完整列清单
 out = query.run({"view": "review_fills_v", "select": ["symbol", "sum(quantity)"],
                  "where": [["side", "=", "buy"]], "group_by": ["symbol"], "order_by": ["sum(quantity) desc"], "limit": 20})
 out["columns"], out["rows"], out["truncated"]
