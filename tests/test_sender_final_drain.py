@@ -324,3 +324,51 @@ def test_direct_tradelogstrategy_process_exit_ships_the_sealed_tail(tmp_path):
     assert result.returncode == 0, result.stderr
     kinds = out.read_text().split() if out.exists() else []
     assert "source_seal" in kinds, (kinds, result.stderr[-2000:])
+
+
+def test_a_drain_timeout_leaves_the_tail_for_the_next_start_without_duplicates(monkeypatch, tmp_path):
+    """Drain timeout leaves sealed lines local; the next start ships each of them once."""
+    pytest.importorskip("tradelearn._rust")
+    from leafquant_monitor.logger import TradeLogger
+    from tests.test_segment_sender import Queue
+    from tests.windows_private_directory import make_private_test_directory
+
+    make_private_test_directory(tmp_path)
+    monkeypatch.setattr(module.ArchiveReceiptClient, "fetch", lambda *a, **k: None)
+    queue = Queue()
+    original = queue.send_message
+
+    def slow(**kw):
+        time.sleep(0.2)
+        original(**kw)
+
+    queue.send_message = slow
+    log = TradeLogger(settings(tmp_path), sender_factory=lambda config, *, flush: BackgroundSender(
+        config, client_factory=lambda: queue, queue_url="fixed", interval=60, flush=flush))
+    log.sender.drain_seconds = 0.3
+    time.sleep(0.5)
+    for index in range(40):
+        log.record("heartbeat", {"state": "running", "n": index})
+    log.finish_delivery()
+    local = [line for path in sorted((tmp_path / "segments").glob("*.log")) for line in path.read_bytes().splitlines()]
+    first_ids = [envelope.event_id for envelope in queue.messages]
+    assert local
+    assert first_ids
+    assert len(queue.messages) < len(local) or not any(envelope.kind == "source_seal" for envelope in queue.messages)
+
+    queue.send_message = original
+    resumed = TradeLogger(settings(tmp_path), sender_factory=lambda config, *, flush: BackgroundSender(
+        config, client_factory=lambda: queue, queue_url="fixed", interval=60, flush=flush))
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        kinds = {envelope.kind for envelope in queue.messages}
+        if "source_seal" in kinds and len({envelope.event_id for envelope in queue.messages}) >= len(local):
+            break
+        time.sleep(0.05)
+    resumed.finish_delivery()
+    ids = [envelope.event_id for envelope in queue.messages]
+    assert "source_seal" in {envelope.kind for envelope in queue.messages}
+    assert len(ids) == len(set(ids))
+    sent = b"".join(envelope.payload if isinstance(envelope.payload, (bytes, bytearray))
+                    else str(envelope.payload).encode() for envelope in queue.messages)
+    assert sent.count(b"heartbeat") >= 40
