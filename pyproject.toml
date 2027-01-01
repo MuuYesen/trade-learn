@@ -180,7 +180,6 @@ test-command = "python {project}/scripts/check_preview_wheel.py"
 [tool.cibuildwheel.linux]
 archs = ["x86_64", "aarch64"]
 environment-pass = ["PIP_RETRIES", "PIP_DEFAULT_TIMEOUT"]
-before-test = "python -c \"import os; assert os.environ.get('PIP_RETRIES') == '5', os.environ.get('PIP_RETRIES'); assert os.environ.get('PIP_DEFAULT_TIMEOUT') == '60', os.environ.get('PIP_DEFAULT_TIMEOUT')\""
 
 [tool.cibuildwheel.macos]
 archs = ["x86_64", "arm64"]

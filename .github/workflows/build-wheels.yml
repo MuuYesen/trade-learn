@@ -47,6 +47,7 @@ jobs:
           PIP_RETRIES: "5"
           PIP_DEFAULT_TIMEOUT: "60"
           CIBW_ENVIRONMENT_PASS_LINUX: PIP_RETRIES PIP_DEFAULT_TIMEOUT
+          CIBW_BEFORE_TEST_LINUX: python -c "import os; assert os.environ.get('PIP_RETRIES') == '5', os.environ.get('PIP_RETRIES'); assert os.environ.get('PIP_DEFAULT_TIMEOUT') == '60', os.environ.get('PIP_DEFAULT_TIMEOUT')"
         shell: bash
         run: |
           attempt=1
