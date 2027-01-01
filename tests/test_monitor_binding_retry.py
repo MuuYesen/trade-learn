@@ -114,6 +114,7 @@ def test_store_run_retries_the_handshake_then_sends_from_the_local_log(tmp_path,
     monkeypatch.setattr(value, "_build_node", lambda: WaitingNode([]))
     with pytest.warns(RuntimeWarning, match="retried in the background"):
         engine.run(monitor={
+            "timezone": "Asia/Tokyo",
             "credentials": {"access_key_id": "AKIAABCDEFGHIJKLMNOP", "secret_access_key": "synthetic-secret"},
         })
     assert len(attempts) == 2 and len(senders) == 1 and senders[0].started
