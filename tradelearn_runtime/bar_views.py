@@ -301,14 +301,19 @@ class LiveResample:
             if label <= stamp:
                 output.append((label, values, stamp))
                 self.pending = None
-            else:
-                return output
+            # A late source bar can arrive while the clone still holds the
+            # closed bar for its raw master. Keep that pending unpublished,
+            # but still hand the late bar to the builder.
         delivered = getattr(self.builder, '_delivered', None)
         if delivered is not None and stamp <= delivered:
             self.late_source_bars += 1
             logging.getLogger(__name__).warning(
                 'late resample source bar stamp=%s delivered=%s count=%s',
                 stamp, delivered, self.late_source_bars)
+        elif self.builder._last is not None and stamp <= self.builder._last:
+            # Historical configured resample still follows backtrader and can
+            # take a duplicate timestamp. Live delivery keeps one watermark.
+            raise ValueError('resample requires ordered distinct source bars; revisions need replay')
         for label, values, ready in self.builder.push(stamp,row,stamp):
             if label > stamp:
                 if self.pending is not None:

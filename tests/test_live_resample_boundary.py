@@ -16,9 +16,9 @@ def _row(i):
     return dict(open=100. + i, high=100.5 + i, low=99.5 + i, close=100.25 + i, volume=1.)
 
 
-def _live(*, takelate=True, source=SOURCE):
+def _live(*, takelate=True, source=SOURCE, clone=False):
     options = dict(OPTIONS, takelate=takelate)
-    return LiveResample(dict(kind='resample', clone=False, source_period=source, options=options))
+    return LiveResample(dict(kind='resample', clone=clone, source_period=source, options=options))
 
 
 def _push_seconds(view, start, count, offset=0):
@@ -398,6 +398,91 @@ def test_late_boundary_second_does_not_rewind_last_or_double_count_a_duplicate()
     else:
         raise AssertionError('duplicate later source bar was accepted after a late boundary second')
     assert builder._bar['volume'] == 3.0
+
+
+def test_configured_tz_path_rejects_a_duplicate_later_bar_after_a_late_boundary_second():
+    view = _live(source=dict(SOURCE, tz='UTC'))
+    assert type(view.builder).__name__ == '_ConfiguredSubdayResampler'
+    start = pd.Timestamp('2026-01-02T09:00:31Z').value
+    _push_seconds(view, start, 29)
+    label = pd.Timestamp('2026-01-02T09:01:00Z').value
+    closed = view.check(label + SECOND)
+    assert closed is not None
+    view.push(label + SECOND, _row(30))
+    view.push(label + 2 * SECOND, _row(31))
+    assert view.builder._bar['volume'] == 2.0
+    last_after_later_bars = view.builder._last
+    view.push(label, _row(29))
+    assert view.builder._last == last_after_later_bars
+    assert view.builder._bar['volume'] == 3.0
+    try:
+        view.push(label + 2 * SECOND, _row(31))
+    except ValueError as error:
+        assert 'ordered distinct' in str(error)
+    else:
+        raise AssertionError('configured path accepted a duplicate later source bar')
+    assert view.builder._bar['volume'] == 3.0
+
+
+def test_clone_pending_still_hands_a_late_bar_to_the_builder():
+    start = pd.Timestamp('2026-01-02T09:00:31Z').value
+    label = pd.Timestamp('2026-01-02T09:01:00Z').value
+    late = label - SECOND
+    for takelate in (True, False):
+        clone = _live(takelate=takelate, clone=True)
+        plain = _live(takelate=takelate, clone=False)
+        for view in (clone, plain):
+            _push_seconds(view, start, 28)
+            closed = view.check(label + SECOND)
+            if view.clone:
+                assert closed is None
+                assert view.pending is not None
+            else:
+                assert closed is not None
+        held = clone.pending
+        emitted = clone.push(late, _row(28))
+        plain.push(late, _row(28))
+        assert emitted == []
+        assert clone.pending == held
+        assert clone.late_source_bars == 1
+        assert clone.late_source_bars == plain.late_source_bars
+        if takelate:
+            assert clone.builder._bar['volume'] == plain.builder._bar['volume'] == 1.0
+        else:
+            assert clone.builder._bar is None
+            assert plain.builder._bar is None
+        published = clone.push(label + SECOND, _row(30))
+        plain.push(label + SECOND, _row(30))
+        assert published and published[0][0] == label
+        assert clone.pending is None
+        if takelate:
+            assert clone.builder._bar['volume'] == plain.builder._bar['volume'] == 2.0
+        else:
+            assert clone.builder._bar['volume'] == plain.builder._bar['volume'] == 1.0
+
+
+def test_clone_late_bar_while_pending_matches_backtrader():
+    import pytest
+    pytest.importorskip('backtrader')
+    start = pd.Timestamp('2026-01-02T09:00:31Z').value
+    label = pd.Timestamp('2026-01-02T09:01:00Z').value
+    late = label - SECOND
+    for takelate in (True, False):
+        clone = _live(takelate=takelate, clone=True)
+        _push_seconds(clone, start, 28)
+        clone.check(label + SECOND)
+        clone.push(late, _row(28))
+        emitted = clone.push(label + SECOND, _row(30))
+        emitted.extend(clone.push(label + MINUTE, _row(31)))
+        gold = _bt_live_after_clock_close(takelate)
+        nxt = [item for item in emitted if item[0] > label]
+        assert nxt
+        if takelate:
+            assert nxt[0][1]['volume'] == 3.0
+            assert gold[1][3] == 3.0
+        else:
+            assert nxt[0][1]['volume'] == 2.0
+            assert gold[1][3] == 2.0
 
 
 def test_historical_1s_to_1m_resample_ohlcv_stays_bitwise_the_same():
