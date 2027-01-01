@@ -166,7 +166,7 @@ class Ma(bt.SessionGuardStrategy):
 
 ### 可选 SQS 监控
 
-**入口**：用 `bt.stores.NautilusStore` 组装 `getdata/getbroker`。普通 `bt.Strategy` 与 `bt.talib.SMA` 不接收私有运行对象或 SDK 基类；只调用 `cerebro.run()`。实盘默认写本机日志，`monitor=False` 关闭；回测里传入 `monitor` 会被忽略。
+**入口**：用 `bt.stores.NautilusStore` 组装 `getdata/getbroker`。普通 `bt.Strategy` 与 `bt.talib.SMA` 不接收私有运行对象或 SDK 基类；只调用 `cerebro.run()`。实盘默认写本机日志，`monitor=False` 关闭；仅回测且没有实时数据时传入 `monitor` 会被忽略；有实时数据却没有 Store 时仍报错。
 
 监控的连接配置只有 `credentials` 一项（股票、期货另加 `cerebro.addcalendar("XNYS")`，见[策略日志](strategy-logs.md)）：access_key_id/secret_access_key 是平台按客户发给你的受限长期 IAM 发送钥对（一个客户一把，可用于该客户的全部策略）。队列地址不再由用户填写：启动时用本策略的类名向平台握手，由平台返回；平台拒绝该策略（类名重名、非本客户、凭据无效）时启动即报错。示例字符串明确表示本人参数，不是可用生产凭据：
 

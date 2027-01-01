@@ -10,7 +10,7 @@ cerebro.run(monitor={...})           # 写本机日志，并按给定的受限�
 cerebro.run(monitor=False)           # 明确关闭：不写、不发
 ```
 
-实盘默认写本机日志，不需要任何设置；回测与 Lite 不受影响（只对 Nautilus 实盘节点生效；回测里传入 `monitor` 会被直接忽略，同一份脚本既能回测也能实盘）。日志目录**第一次创建时**，控制台会提示一次：目录位置、用 `tradelearn logs` 查看、用 `monitor=False` 关闭，之后不再重复。`monitor` 的发送字段见 `examples/live/` 里的示例。日志只含运行事实，不含策略源码、券商密码或令牌。
+实盘默认写本机日志，不需要任何设置；回测与 Lite 不受影响（只对 Nautilus 实盘节点生效；仅回测且没有实时数据时传入 `monitor` 会被忽略，同一份脚本既能回测也能实盘；有实时数据却没有 Store 时仍报错）。日志目录**第一次创建时**，控制台会提示一次：目录位置、用 `tradelearn logs` 查看、用 `monitor=False` 关闭，之后不再重复。`monitor` 的发送字段见 `examples/live/` 里的示例。日志只含运行事实，不含策略源码、券商密码或令牌。
 
 ## 本机文件
 

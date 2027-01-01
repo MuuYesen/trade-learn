@@ -406,7 +406,12 @@ class Cerebro:
         self._validate_options(kwargs)
         from tradelearn_runtime.assembly import select_driver
         driver = select_driver(self)
-        # `monitor` only means something on a live Store run; a backtest ignores it, so one script runs as a backtest and live.
+        # Ignore `monitor` only for a historical backtest, so one script can run both ways.
+        # Live data without a Store still needs the native driver, as before.
+        has_live_data = any(bool(getattr(data, "is_live", False)) for data in self.datas)
+        if (monitor is not None and monitor is not False and driver is None
+                and (self.mode != "backtest" or has_live_data)):
+            raise ValueError('remote monitor requires a Store-owned native driver')
         self._apply_run_kwargs(kwargs)
         if self._dooptimize and (driver is not None or self.mode != 'backtest'
                 or any(getattr(data, 'is_live', False) for data in self.datas)):
@@ -415,7 +420,6 @@ class Cerebro:
             return driver._run_cerebro(self, {} if monitor is None else {'monitor': monitor})
         self._prepare_calendars()
         self.trade_on_close = bool(getattr(self.broker, "_trade_on_close", self.trade_on_close))
-        has_live_data = any(bool(getattr(data, "is_live", False)) for data in self.datas)
         if self.mode == "backtest" and has_live_data:
             self.mode = "live"
             if "live_poller" not in self.kwargs:

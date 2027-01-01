@@ -273,7 +273,7 @@ Position空仓price按BT归零；`len(Position)`保固定BT的整数尺寸约束
 
 随后本地主时钟读接口修复将增量`strategy.datetime`接到共同Runtime的有界日期视图，不再借用Data0最后一根时间。该视图只有日期，不注册为行情Data、不补OHLC；每个源事件的原始ns和执行采样边界不变。显式完整历史请求仍受prefix预算限制，超限在接收下一根行情前失败。固定BT的当前日期/lag/get已对照；完整日期Line代数、多数据迟到情况下Analyzer分桶与完整恢复仍需继续。这也是0.3.2标签之后的未发行源码。
 
-普通`bt.Strategy`通过`engine.run(monitor={...})`把日志发送到监控服务；实盘默认只写本机日志，`monitor=False`关闭；回测里传入的`monitor`被直接忽略，同一份脚本既能回测也能实盘。策略仍只写`params/self.p`及标准回调，不接收monitor_config、宿主或SDK基类。Store按运行生成内部observer class属性，原用户类不变；继承的旧SDK factories按身份去重，不启动第二Sender。旧`TradeLogStrategy`保留兼容。
+普通`bt.Strategy`通过`engine.run(monitor={...})`把日志发送到监控服务；实盘默认只写本机日志，`monitor=False`关闭；仅回测且没有实时数据时传入的`monitor`被忽略，同一份脚本既能回测也能实盘；有实时数据却没有 Store 时仍报错。策略仍只写`params/self.p`及标准回调，不接收monitor_config、宿主或SDK基类。Store按运行生成内部observer class属性，原用户类不变；继承的旧SDK factories按身份去重，不启动第二Sender。旧`TradeLogStrategy`保留兼容。
 
 033候选e14f490之后的本地有效期修复单列：Engine的`valid`按固定BT保留绝对ordinal数字；数字0为无到期，不等于`Order.DAY`（timedelta零）。date/datetime/timedelta公开`order.valid`转换成BT日期数字，DAY对照固定BT的23:59:59.009999。回测Market忽略valid，NA路径同样不构造Market GTD，已有`tif="ioc"`仍保留IOC；None/数字0的Limit走无到期GTC。Lite的相对秒契约不变。非Market明确deadline仍受固定NA GTD资格门约束，两个真实失败不绕过。这些后续字节尚不在033候选wheel中。
 
