@@ -7,8 +7,6 @@
 
 ## [Unreleased]
 
-- 公开函数补一行说明，使 interrogate 文档字符串覆盖率回到 90% 以上。
-
 ## [0.7.0] - 2027-01-01
 
 ### 修复
@@ -35,7 +33,7 @@
 - 三个公开示例（MT5 / cTrader / IBKR）同一套代码，只换 `SYMBOL` 与 Store；IBKR 多一行 `cerebro.addcalendar("XNYS")`。示例不再带文件头说明。
 - 自建适配器工厂写在脚本里时，发送监控必须写 `monitor={"source": ...}`，不再把来源记成 `__MAIN__`。
 - [执行接入](docs/guides/live.md)写明：同一品种两个周期用 `resampledata` 从小周期合成，不能对同一品种 `getdata` 两次。
-- `[tl-store]` extra 待 `tl-store` 0.2.10 上 PyPI 后再钉；当前仍为已发行的 0.2.9。
+- `[tl-store]` extra 钉已发行的 `tl-store==0.2.10`。
 
 ### 数据层（破坏性）
 
