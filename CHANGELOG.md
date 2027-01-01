@@ -14,6 +14,10 @@
 
 ## [0.7.0] - 2027-01-01
 
+### 修复
+
+- 实盘 `resampledata` 合成更高周期时，过了边界再等 1 秒（源周期不足 1 秒时等一个源周期）仍无新线才由时钟收盘；这段等待只覆盖网络迟到，所有源周期都适用。收盘后才到的源线按 backtrader `takelate` 处理，不改已发出的那根，同一时间标签不会触发两次 `next`；迟到条数记在诊断日志。迟到并入不会把已接受的源时间往回拨，重复的后续源线仍拒绝。实盘显式时区走配置合成路径时同样拒绝重复源线；历史配置合成仍按 backtrader 收下重复时间戳。clone 在等待原始主数据发出已收盘线时，迟到源线仍按 `takelate` 交给合成器，不会直接丢弃。历史回测合成结果不变。
+
 ### 升级必读(改名与行为对照,不留别名)
 
 | 旧写法 | 新写法 |
@@ -28,8 +32,24 @@
 - 默认日志目录 `.tradelearn/nautilus` 收成一个常量 `leafquant_monitor.log.root.DEFAULT_STATE_DIR`,`NautilusStore` 与 `tradelearn logs` 共用。
 - 文档:默认写本机日志以 `strategy-logs.md` 为准,删掉“普通策略默认不记录”与 `monitor=True` 的旧说法;点差在 Lite(比例)与 Engine(价格绝对值)的单位并排写清;`periods`(每年观测数)与 `timeframe`(bar 周期)用词区分。
 
-### Fixed
-- 停止运行(正常退出或收到停止信号)时,已封存的最后一段日志现在先发完再退出(最多 15 秒;超时或断网则留在本地,下次启动补发)。此前正常退出会丢在本地到下次启动,平台要到那时才计算这一段。直连 `TradeLogStrategy`、不经 Store 的进程,正常退出时同样先发完尾段。
+### 接入
+
+- 实盘接入只保留一种写法：`NautilusStore(adapter=..., account=..., demo=..., credentials=...)`。`demo` 必填。旧名（如 `practice`、cTrader 平铺的 `client_id`）启动即报错并写出新写法，不留别名。整段官方 `LiveNodeConfig` / `MT5StoreConfig` 仍可用，见[执行接入](docs/guides/live.md)进阶。
+- 三个公开示例（MT5 / cTrader / IBKR）同一套代码，只换 `SYMBOL` 与 Store；IBKR 多一行 `cerebro.addcalendar("XNYS")`。示例不再带文件头说明。
+- 自建适配器工厂写在脚本里时，发送监控必须写 `monitor={"source": ...}`，不再把来源记成 `__MAIN__`。
+- [执行接入](docs/guides/live.md)写明：同一品种两个周期用 `resampledata` 从小周期合成，不能对同一品种 `getdata` 两次。
+- `[tl-store]` extra 钉已发行的 `tl-store==0.2.10`。
+
+### 数据层（破坏性）
+
+- Sharadar `members_on` 先校验 `as_of` 再请求 SP500 表；非法日期不再先联网。
+- 入口改为 `data_provider("<数据源名>")`；`market_data_provider` / `reference_data_provider` / `security_daily` / `resolve_symbol` / `search_symbols` / `stocksearch` 删除，调用即报错并写出新名。
+- 各源 `history_ohlc` 等同签名；`adjust` 取值 `none/split/dividend/pre/post`，默认 `none`。Sharadar 必须显式 `adjust="split"` 或 `"dividend"`（分别等于 0.6.x 的 `none`/`post`，数值不变）。
+- TradingView `history_window` / `resolve` 的默认复权由 0.6.x 的 `splits` 改为 `none`：不传 `adjust` 得到未复权价，不再静默拆股复权。需要拆股复权时显式写 `adjust="split"`。
+- 经 `client_factory` 注入旧 tvDatafeed 客户端时，`history_ohlc(..., adjust="split"|"dividend")` 直接报错，不再丢掉复权请求并把结果标成 `none`。
+- `normalize_bars` 是底层函数，默认仍为 `adjust="pre"`，与各 Provider 默认 `"none"` 不同。
+- Sentinel：`files(day)` 与 `RestrictedQuery` 接受 `YYYYMMDD`、`YYYY-MM-DD`、`date`；签名客户端连接过期自动重连一次，委托连接不重连。
+- `docs/guides/data.md`：改为 `data_provider`、支持矩阵、构造参数表与新 `adjust` 词表；Sharadar 示例必须显式写 `adjust`。
 
 ### 文档
 

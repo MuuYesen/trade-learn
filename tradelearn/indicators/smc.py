@@ -14,6 +14,8 @@ import numpy as np
 
 @dataclass
 class SMCResult:
+    """Pivots, zones, breaks and confirmation indices from one SMC scan."""
+
     candle_set: object
     lev: list
     test_array: list
@@ -27,6 +29,8 @@ class SMCResult:
 
 
 class SMCAnalyzer:
+    """Scan closed bars for swing pivots, demand/supply zones and structure breaks."""
+
     def __init__(self, depth):
         self.depth = depth
         self.confirmations = {}
@@ -42,6 +46,7 @@ class SMCAnalyzer:
 
     @staticmethod
     def checkcandles(candle):
+        """``Green`` if close is above open, ``Red`` if below, otherwise ``None``."""
         if candle["Open"] < candle["Close"]:
             return "Green"
         if candle["Open"] > candle["Close"]:
@@ -49,6 +54,7 @@ class SMCAnalyzer:
         return None
 
     def runforlows(self, candle_set, running_index):
+        """Advance from ``running_index`` until a swing low is confirmed, or return ``None``."""
         bosfill = 0
         cl = 0
         final_low = candle_set["Low"][running_index]
@@ -74,6 +80,7 @@ class SMCAnalyzer:
         return None
 
     def runforhigs(self, candle_set, running_index):
+        """Advance from ``running_index`` until a swing high is confirmed, or return ``None``."""
         bosfill = 0
         ch = 0
         final_high = candle_set["High"][running_index]
@@ -99,18 +106,21 @@ class SMCAnalyzer:
         return None
 
     def breakofstructurehh(self, candle_set, candle, i):
+        """Record a higher-high structure break at bar ``i`` and the demand zone it leaves."""
         del candle
         self.getdemandzones(candle_set, self.lev[-1][0], i)
         self.getimpulsivemovement(candle_set, self.lev[-1][0], "Buy", i)
         self.bos_hh.append((self.lev[-2][0], self.lev[-2][1], i, self.lev[-2][1]))
 
     def breakofstructurell(self, candle_set, candle, i):
+        """Record a lower-low structure break at bar ``i`` and the supply zone it leaves."""
         del candle
         self.getsupplyzones(candle_set, self.lev[-1][0], i)
         self.getimpulsivemovement(candle_set, self.lev[-1][0], "Sell", i)
         self.bos_ll.append((self.lev[-2][0], self.lev[-2][1], i, self.lev[-2][1]))
 
     def getimpulsivemovement(self, candle_set, scan_start_index, direction, bos_index):
+        """Collect impulsive gaps between ``scan_start_index`` and the structure-break bar."""
         upper = min(bos_index, len(candle_set) - 2)
         if direction == "Buy":
             for i in range(scan_start_index, upper):
@@ -122,6 +132,7 @@ class SMCAnalyzer:
                     self.imp_ll.append((i, candle_set["Low"][i], i + 2, candle_set["High"][i + 2]))
 
     def getdemandzones(self, candle_set, bcslow_index, j):
+        """Record the demand zone around the swing low at ``bcslow_index``."""
         brcheck = 0
         if self.checkcandles(candle_set.iloc[bcslow_index]) == "Red":
             for i in range(j + 1, len(candle_set)):
@@ -196,6 +207,7 @@ class SMCAnalyzer:
                 )
 
     def getsupplyzones(self, candle_set, bcshigh_index, j):
+        """Record the supply zone around the swing high at ``bcshigh_index``."""
         brcheck = 0
         if self.checkcandles(candle_set.iloc[bcshigh_index]) == "Green":
             for i in range(j + 1, len(candle_set)):
@@ -269,6 +281,7 @@ class SMCAnalyzer:
                 )
 
     def getmarketstructure(self, candle_set):
+        """Walk ``candle_set`` and fill pivots, zones and structure breaks."""
         last_index = 0
         runs = "H"
         if len(candle_set) > self.depth:
@@ -333,7 +346,7 @@ class SMCAnalyzer:
                     break
 
     def run(self, candle_set):
-
+        """Scan ``candle_set`` and return the collected structure as ``SMCResult``."""
         self.getmarketstructure(candle_set)
         return SMCResult(
             candle_set=candle_set,
@@ -350,4 +363,5 @@ class SMCAnalyzer:
 
 
 def main(candle_set, depth):
+    """Run ``SMCAnalyzer`` with ``depth`` on ``candle_set``."""
     return SMCAnalyzer(depth).run(candle_set)

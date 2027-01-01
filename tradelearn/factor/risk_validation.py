@@ -37,6 +37,7 @@ def rolling_model_builder(
     factors = factor_returns.sort_index()
 
     def build(date) -> FactorRiskModel:
+        """Estimate the risk model from history strictly before ``date``."""
         date = pd.Timestamp(date)
         today = exposures.xs(date, level=0)
         history = wide.loc[wide.index < date]

@@ -42,35 +42,41 @@ def transport(route, params):
 
 
 def provider():
-    return data.reference_data_provider("US", transport=transport)
+    return data.data_provider("sharadar", transport=transport)
 
 
-def test_us_is_supported_and_jp_is_not():
+def test_sharadar_is_selected_by_source_name_and_an_unknown_source_is_refused():
     assert isinstance(provider(), SharadarProvider)
-    with pytest.raises(data.UnsupportedReferenceMarketError):
-        data.reference_data_provider("JP")
+    with pytest.raises(ValueError, match="不认识的数据源"):
+        data.data_provider("jp")
 
 
 def test_index_close_is_adjusted_spy():
-    close = provider().index_daily_close("SPY", "2024-01-01", "2024-01-31")
+    close = provider().index_daily_close("SPY", start="2024-01-01", end="2024-01-31")
     assert list(close) == [480.0, 485.0] and close.index[0] == pd.Timestamp("2024-01-30")
 
 
-def test_security_daily_none_and_post_adjust():
+def test_history_ohlc_split_and_dividend_adjust_and_the_default_none_is_refused_with_the_way_to_write_it():
     p = provider()
-    raw = p.security_daily("AAPL", "2024-01-01", "2024-01-31")
-    assert raw.attrs["adjust"] == "none" and raw.iloc[0]["close"] == 10
-    post = p.security_daily("AAPL", "2024-01-01", "2024-01-31", adjust="post")
+    raw = p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="split")
+    assert raw.attrs["adjust"] == "split" and raw.iloc[0]["close"] == 10
+    post = p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="dividend")
     assert (
         post.iloc[0]["close"] == 5 and post.iloc[0]["open"] == 5 and post.iloc[0]["volume"] == 100
     )
     assert post.attrs["market"] == "US" and post.iloc[0]["amount"] == 100 * 10  # volume x unadjusted close
-    with pytest.raises(ValueError):
-        p.security_daily("AAPL", "2024-01-01", "2024-01-31", adjust="pre")
+    with pytest.raises(data.UnsupportedOptionError, match='adjust="split"'):        # never a silent split-adjusted price under the default
+        p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31")
+    with pytest.raises(data.UnsupportedOptionError, match="没有未复权价"):
+        p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="none")
+    with pytest.raises(data.UnsupportedOptionError, match="dividend"):                 # the old name of dividend
+        p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="post")
+    with pytest.raises(data.UnsupportedOptionError):
+        p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="pre")
 
 
 def test_industry_is_sharadar_sector():
-    assert provider().security_industry("AAPL", "2024-01-31") == {
+    assert provider().security_industry("AAPL", as_of="2024-01-31") == {
         "l1_code": "Technology",
         "l1_name": "Technology",
     }
@@ -87,8 +93,8 @@ def test_truncated_or_duplicate_rows_rejected():
         return pd.concat([frame, frame.iloc[:1]])
 
     with pytest.raises(ValueError):
-        data.reference_data_provider("US", transport=bad).security_daily(
-            "AAPL", "2024-01-01", "2024-01-31"
+        data.data_provider("sharadar", transport=bad).history_ohlc(
+            "AAPL", start="2024-01-01", end="2024-01-31", adjust="split"
         )
 
 
@@ -107,15 +113,15 @@ def test_prefetch_serves_many_tickers_in_batched_requests():
                                 columns=["table", "ticker", "sector"])
         raise AssertionError((route, params))
 
-    p = data.reference_data_provider("US", transport=counting)
+    p = data.data_provider("sharadar", transport=counting)
     names = [f"T{i}" for i in range(130)]
     p.prefetch(names, "2024-01-01", "2024-01-31")
     before = len(calls)
     assert before == 10  # 5 batches of at most 30 tickers x (stocks, tickers)
     assert max(count for _, count in calls) <= 30
     for name in names:
-        p.security_daily(name, "2024-01-01", "2024-01-31", adjust="post")
-        assert p.security_industry(name, "2024-01-31")["l1_name"] == "Technology"
+        p.history_ohlc(name, start="2024-01-01", end="2024-01-31", adjust="dividend")
+        assert p.security_industry(name, as_of="2024-01-31")["l1_name"] == "Technology"
     assert len(calls) == before  # nothing re-requested
 
 
@@ -127,10 +133,29 @@ def test_prefetch_serves_a_narrower_window_than_it_loaded():
                 columns="ticker,date,open,high,low,close,volume,closeadj".split(","))
         return pd.DataFrame([["stocks", "AAPL", "Technology"]], columns=["table", "ticker", "sector"])
 
-    p = data.reference_data_provider("US", transport=wide)
+    p = data.data_provider("sharadar", transport=wide)
     p.prefetch(["AAPL"], "2024-01-01", "2024-01-31")
-    bars = p.security_daily("AAPL", "2024-01-30", "2024-01-31")
+    bars = p.history_ohlc("AAPL", start="2024-01-30", end="2024-01-31", adjust="split")
     assert len(bars) == 2
+
+
+def test_split_and_dividend_match_the_0_6_none_and_post_values_bit_for_bit():
+    """0.6.x none was split-adjusted close; 0.6.x post scaled OHLC by closeadj/close. Same fixture, exact equality."""
+    p = provider()
+    split = p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="split")
+    dividend = p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="dividend")
+    # fixture: 2024-01-30 close=10 closeadj=5; 2024-01-31 close=10 closeadj=8
+    old_none_close = [10.0, 10.0]
+    old_post_close = [5.0, 8.0]
+    old_post_open = [5.0, 8.0]  # open 10 * closeadj/close
+    assert split["close"].tolist() == old_none_close
+    assert split["open"].tolist() == [10.0, 10.0]
+    assert dividend["close"].tolist() == old_post_close
+    assert dividend["open"].tolist() == old_post_open
+    assert dividend["high"].tolist() == [5.5, 8.8]
+    assert dividend["low"].tolist() == [4.5, 7.2]
+    pd.testing.assert_series_equal(split["close"], pd.Series(old_none_close, index=split.index, name="close"), check_exact=True)
+    pd.testing.assert_series_equal(dividend["close"], pd.Series(old_post_close, index=dividend.index, name="close"), check_exact=True)
 
 
 def test_post_adjusted_bars_keep_the_ohlc_order_where_scaling_would_round_it_away():
@@ -142,7 +167,7 @@ def test_post_adjusted_bars_keep_the_ohlc_order_where_scaling_would_round_it_awa
             columns="ticker,date,open,high,low,close,volume,closeadj".split(","),
         )
 
-    bar = SharadarProvider(transport=rows).security_daily(
-        "C", "2024-01-01", "2024-01-31", adjust="post"
+    bar = SharadarProvider(transport=rows).history_ohlc(
+        "C", start="2024-01-01", end="2024-01-31", adjust="dividend"
     )
     assert bar.iloc[0][["open", "high", "low", "close"]].tolist() == [adjusted] * 4

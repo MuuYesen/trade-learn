@@ -89,6 +89,8 @@ class TwapSlice:
 
 @dataclass(frozen=True)
 class TwapPlan:
+    """TWAP slice schedule for one parent order over ``horizon_secs``."""
+
     horizon_secs: float
     interval_secs: float
     interval_ns: int
@@ -257,6 +259,7 @@ def _seconds(name: str, value: object) -> float:
 def make_execution_spec(
     algorithm: object, horizon_secs: object, interval_secs: object,
 ) -> ExecutionSpec:
+    """Validate ``twap`` horizon and interval and return the execution spec."""
     if algorithm != "twap" or type(algorithm) is not str:
         raise ValueError("execution must be 'twap' or None")
     if horizon_secs is None or interval_secs is None:

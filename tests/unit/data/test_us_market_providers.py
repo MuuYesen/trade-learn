@@ -5,7 +5,7 @@ from io import BytesIO
 import pandas as pd
 import pytest
 
-from tradelearn.data import market_data_provider
+from tradelearn.data import data_provider
 
 Workbook = pytest.importorskip("openpyxl").Workbook
 pytest.importorskip("pyarrow")
@@ -58,7 +58,7 @@ def _workbooks(*, unmatched=False):
 def test_ssga_only_exposes_observed_snapshots_and_sectors(tmp_path, unmatched):
     """Measure coverage against SPY independently of sector-only holdings and labels."""
     funds = _workbooks(unmatched=unmatched)
-    provider = market_data_provider("ssga", cache_root=tmp_path, transport=funds.__getitem__)
+    provider = data_provider("ssga", cache_root=tmp_path, transport=funds.__getitem__)
     day = provider.refresh()
     assert day == pd.Timestamp("2024-03-04")
     expected = {ticker.replace(" ", ".") for _, ticker, _, _ in _SECTOR_EXPECTATIONS}
@@ -70,12 +70,12 @@ def test_ssga_only_exposes_observed_snapshots_and_sectors(tmp_path, unmatched):
     assert classified.mean() == pytest.approx(11 / len(expected))
     assert snapshot.loc[classified, "weight"].sum() == pytest.approx(0.99 if unmatched else 1.0)
     for _, ticker, code, name in _SECTOR_EXPECTATIONS:
-        assert provider.security_industry(ticker.replace(" ", "."), day) == {
+        assert provider.security_industry(ticker.replace(" ", "."), as_of=day) == {
             "l1_code": code,
             "l1_name": name,
         }
-    assert provider.security_industry("NOSECTOR", day) is None
-    weights = provider.index_weights("SPY", "2024-03-01", "2024-03-05")
+    assert provider.security_industry("NOSECTOR", as_of=day) is None
+    weights = provider.index_weights("SPY", start="2024-03-01", end="2024-03-05")
     assert weights["weight"].sum() == pytest.approx(1.0)
     assert weights["date"].unique().tolist() == [day]
     with pytest.raises(FileNotFoundError):
@@ -88,7 +88,7 @@ def test_ssga_only_exposes_observed_snapshots_and_sectors(tmp_path, unmatched):
 def test_ssga_rejects_future_reclassification_and_mixed_snapshot_dates(tmp_path):
     """Refuse a mixed-date classification or cross-fund conflict without writing a snapshot."""
     funds = _workbooks()
-    provider = market_data_provider("ssga", cache_root=tmp_path, transport=funds.__getitem__)
+    provider = data_provider("ssga", cache_root=tmp_path, transport=funds.__getitem__)
     funds["XLY"] = _workbook("XLY", "As of 05-Mar-2024", [("DISC", 100, "-")])
     with pytest.raises(ValueError, match="differs from SPY"):
         provider.refresh()
@@ -103,10 +103,10 @@ def test_ssga_rejects_future_reclassification_and_mixed_snapshot_dates(tmp_path)
 def test_ssga_snapshot_is_rebuilt_from_the_archived_raw_workbooks(tmp_path):
     """Replaying one day's original xlsx set reproduces the parsed snapshot."""
     funds = _workbooks()
-    first = market_data_provider("ssga", cache_root=tmp_path / "a", transport=funds.__getitem__)
+    first = data_provider("ssga", cache_root=tmp_path / "a", transport=funds.__getitem__)
     day = first.refresh()
     raw = tmp_path / "a" / "ssga-spy" / "raw" / day.date().isoformat()
-    replay = market_data_provider(
+    replay = data_provider(
         "ssga",
         cache_root=tmp_path / "b",
         transport=lambda fund: (raw / f"{fund}.xlsx").read_bytes(),
@@ -132,7 +132,7 @@ def _workbook_with_sedol(fund, rows):
 def test_ssga_accepts_a_short_futures_hedge_line_but_not_a_short_equity(tmp_path):
     """2026-12-30 XLP carried an index-futures line at -0.002286 (no SEDOL):
     not an equity, so it is left out, not an error."""
-    provider = market_data_provider("ssga", cache_root=tmp_path, transport={}.__getitem__)
+    provider = data_provider("ssga", cache_root=tmp_path, transport={}.__getitem__)
     rows = [("AAA", "2000001", 99.9), ("IXRH7", "-", -0.002286)]
     day, weights = provider._holdings("XLP", _workbook_with_sedol("XLP", rows))
     assert day == pd.Timestamp("2026-12-30") and weights == {"AAA": 99.9}

@@ -325,6 +325,7 @@ def compute(f, name, p, secondary=None):
     if name == "Relative Vigor Index":
 
         def smooth(x):
+            """Four-bar weighted average used by Relative Vigor Index."""
             return (x + 2 * x.shift() + 2 * x.shift(2) + x.shift(3)) / 6
 
         r = div(sma(smooth(c - o), n), sma(smooth(h - low), n))

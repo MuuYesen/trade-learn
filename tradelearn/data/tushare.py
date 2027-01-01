@@ -9,6 +9,11 @@ import time
 import numpy as np
 import pandas as pd
 
+from tradelearn.data._contract import (
+    DataProvider,
+    parse_date,
+    require_adjust,
+)
 from tradelearn.data.bars import normalize_bars
 from tradelearn.data.cache import BarsCache, CacheExpiredError, CacheMissError
 
@@ -18,7 +23,7 @@ class _RequestsUnavailable(ImportError):
     pass
 
 
-class TushareProvider:
+class TushareProvider(DataProvider):
     """Daily A-share prices, with weekly/monthly aggregation of adjusted daily data.
 
     Requests cover at most 25 years and return at most 5,000 daily observations.
@@ -30,6 +35,7 @@ class TushareProvider:
     raw price * adj_factor. Volume and amount are never price-adjusted.
     """
 
+    label = "Tushare"
     PAGE_SIZE = 1000
     MAX_BARS = 5000
     ENDPOINT = "https://api.tushare.pro"
@@ -161,10 +167,9 @@ class TushareProvider:
             if needle in s["symbol"].casefold() or needle in s["name"].casefold()
         ][:100]
 
-    stocksearch = search
-
-    def resolve(self, symbol):
+    def resolve(self, symbol, *, adjust="none"):
         """Resolve a validated code against the cached listed-stock directory."""
+        require_adjust(self.label, adjust, ("none",))
         canonical = self._symbol(symbol)
         matches = self.search(canonical)
         if not matches:
@@ -175,14 +180,12 @@ class TushareProvider:
     def _date(value):
         """Normalize a date using Shanghai time and reject missing or invalid values."""
         try:
-            date = pd.Timestamp(value)
-            if pd.isna(date):
-                raise ValueError()
+            date = parse_date(value, "date")
             if date.tzinfo is not None:
                 date = date.tz_convert("Asia/Shanghai").tz_localize(None)
             return date.normalize()
-        except Exception:
-            raise ValueError("Invalid Tushare date") from None
+        except ValueError as error:
+            raise ValueError(f"Tushare {error}") from None
 
     def _reference_dates(self, start, end):
         """Validate an ordered historical range and start the call deadline."""
@@ -218,7 +221,7 @@ class TushareProvider:
         frame.index = dates
         return frame.drop(columns="ts_code").apply(pd.to_numeric).sort_index()
 
-    def index_daily_close(self, index, start, end):
+    def index_daily_close(self, index, *, start, end):
         """Return observed index price closes with a timezone-free session index."""
         close = self._reference_daily(
             "index_daily", self._index_symbol(index), start, end, "close"
@@ -227,7 +230,7 @@ class TushareProvider:
             raise ValueError("Tushare index closes must be finite and positive")
         return close
 
-    def index_weights(self, index, start, end):
+    def index_weights(self, index, *, start, end):
         """Fetch actual monthly snapshots. Weight units are fractions of one."""
         start, end = self._reference_dates(start, end)
         index = self._index_symbol(index)
@@ -262,8 +265,9 @@ class TushareProvider:
             return pd.DataFrame(columns=["date", "symbol", "weight"])
         return pd.concat(frames).sort_values(["date", "symbol"], ignore_index=True)
 
-    def security_industry(self, symbol, as_of):
+    def security_industry(self, symbol, *, as_of, **legacy):
         """Return historical Shenwan levels 1–3, with [in_date, out_date) membership."""
+        self._reject_options(legacy=legacy)
         day, _ = self._reference_dates(as_of, as_of)
         symbol = self._symbol(symbol)
         levels = [f"l{level}_{field}" for level in range(1, 4) for field in ("code", "name")]
@@ -289,8 +293,9 @@ class TushareProvider:
             return None
         return active.iloc[0].dropna().to_dict() or None
 
-    def security_daily(self, symbol, start, end, *, adjust="none"):
-        """Return daily normalized Bars anchored at end."""
+    def _daily_range(self, symbol, start, end, adjust):
+        """Daily normalized Bars of an EXPLICIT range, anchored at end: cached when
+        a cache is configured; a range that hits the row cap is an error."""
         start, end = self._reference_dates(start, end)
         symbol = self._symbol(symbol)
         if adjust not in ("none", "pre", "post"):
@@ -303,24 +308,48 @@ class TushareProvider:
             except (CacheMissError, CacheExpiredError):
                 if self._cache.offline:
                     raise
-        bars = self.history_ohlc(symbol, start=start, end=end, adjust=adjust)
+        bars = self._history_ohlc(symbol, start=start, end=end, adjust=adjust)
         if bars.attrs["possibly_truncated"]:
             raise ValueError("Tushare daily result may be truncated; request a shorter range")
         if self._cache is not None:
             self._cache.write(*key, bars)
         return bars
 
-    def daily_basic(self, symbol, start, end):
+    def daily_basic(self, symbol, *, start, end):
         """Return native Tushare valuation units (turnover %, market value in 10,000 CNY)."""
         return self._reference_daily(
             "daily_basic", self._symbol(symbol), start, end,
             "close,turnover_rate,pe,pe_ttm,pb,dv_ttm,total_mv,circ_mv",
         )
 
-    def history_ohlc(self, symbol, start=None, end=None, freq="1d", adjust="none", anchor=None):
+    def history_ohlc(
+        self, symbol, *, start=None, end=None, freq="1d", adjust="none",
+        exchange=None, anchor=None, **legacy
+    ):
         """Fetch finite daily Bars and explicitly apply the requested anchored
-        adjustment/aggregation.
+        adjustment/aggregation (``adjust``: none, pre, post).
+
+        With both ``start`` and ``end`` given, freq ``1d`` and no ``anchor`` the
+        range is a contract: it goes through the cache (when one is configured)
+        and a result that reached the row cap is an error. Otherwise the latest
+        rows are kept and ``attrs["possibly_truncated"]`` says so.
         """
+        self._reject_options(exchange=exchange, legacy=legacy, allow=("anchor",))
+        adjust = require_adjust(self.label, adjust, ("none", "pre", "post"), hints={
+            value: (
+                f"Tushare 是 A 股数据，复权用 pre（前复权）/post（后复权）；"
+                f"{value!r} 是海外数据源的写法（tradingview / sharadar）"
+            )
+            for value in ("split", "dividend")
+        })
+        if start is not None and end is not None and freq == "1d" and anchor is None:
+            return self._daily_range(symbol, start, end, adjust)
+        return self._history_ohlc(
+            symbol, start=start, end=end, freq=freq, adjust=adjust, anchor=anchor
+        )
+
+    def _history_ohlc(self, symbol, start=None, end=None, freq="1d", adjust="none", anchor=None):
+        """The uncached fetch behind ``history_ohlc``."""
         self._deadline = time.monotonic() + 20.0
         canonical = self._symbol(symbol)
         if freq not in ("1d", "1w", "1M"):

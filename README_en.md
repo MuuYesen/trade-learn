@@ -120,7 +120,7 @@ These examples use indicator providers and reports: install `trade-learn[researc
 
 ```python
 import tradelearn.lite as tl
-from tradelearn.data import market_data_provider
+from tradelearn.data import data_provider
 
 class LiteSmaCross(tl.Strategy):
     fast = 10
@@ -137,7 +137,7 @@ class LiteSmaCross(tl.Strategy):
         elif self.fast_ma[0] < self.slow_ma[0] and self.position():
             self.position().close()
 
-provider = market_data_provider("tradingview", n_bars=5000)
+provider = data_provider("tradingview", n_bars=5000)
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 
 bt = tl.Backtest(bars, LiteSmaCross, cash=100_000, commission=0.0003, trade_on_close=True)
@@ -155,7 +155,7 @@ bt.report("report.html")
 
 ```python
 import tradelearn.engine as bt
-from tradelearn.data import market_data_provider
+from tradelearn.data import data_provider
 
 class SmaCross(bt.Strategy):
     params = (("fast", 10), ("slow", 20))
@@ -170,7 +170,7 @@ class SmaCross(bt.Strategy):
         elif self.position and self.fast[0] < self.slow[0]:
             self.close()
 
-provider = market_data_provider("tradingview", n_bars=5000)
+provider = data_provider("tradingview", n_bars=5000)
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 
 cerebro = bt.Cerebro()

@@ -10,7 +10,44 @@
 
 通过 TL 使用 cTrader/MT5 的命令为 `pip install "trade-learn[nautilus,tl-store]"`（MT5 另装 `tl-store[mt5]`）；`tl-store` extra 固定一个已发行版本（见 `pyproject.toml`），内置 cTrader/MT5，不要求用户另装 adapter。IBKR 等官方适配器只需 `trade-learn[nautilus]`。当前组合验证平台：CPython 3.13 的 Mac arm64、Linux x86_64/aarch64、Windows AMD64。
 
-公开入口是 `bt.stores.NautilusStore`（`from tradelearn import engine as bt`）。官方适配器使用下方的 `NautilusStore(config, data_factories=..., exec_factories=...)`；随后沿 Cerebro.setbroker/adddata/addstrategy/run，不增加转发 Store、第二 Runtime 或额外事件循环。构造/getdata/getbroker 不连接、不读取凭据、不创建持久状态。
+公开 Store 类是 `tradelearn.engine.stores.NautilusStore`（`bt.stores.NautilusStore` 同一入口）。客户写法只有 `NautilusStore(adapter=..., account=..., demo=..., credentials=...)`，随后 `getdata` / `addstrategy` / `run` 各家相同。`demo` 必填：`True` 模拟，`False` 实盘。股票、期货发送监控时另写 `cerebro.addcalendar("XNYS")`，日历不推断。构造/getdata/getbroker 不连接、不读取凭据、不创建持久状态。
+
+三个平台只换下面两处（IBKR 多一行日历）：
+
+```python
+from tradelearn import engine as bt
+
+class MyStrategy(bt.Strategy):
+    def next(self):
+        ...
+
+SYMBOL = "BTCUSD"
+store = bt.stores.NautilusStore(adapter="mt5", account="12345678", demo=True,
+    credentials={"data_token": "YOUR_READ_ONLY_TOKEN", "trade_token": "YOUR_EXECUTION_TOKEN"})
+# cTrader：SYMBOL = "BTCUSD"
+# store = bt.stores.NautilusStore(adapter="ctrader", account="12345678", demo=True,
+#     credentials={"client_id": "...", "client_secret": "...", "access_token": "...", "refresh_token": "..."})
+# IBKR：SYMBOL = "AAPL.NASDAQ"
+# store = bt.stores.NautilusStore(adapter="ibkr", account="DU1234567", demo=True)
+# IBKR 另在 cerebro.setbroker(...) 之后写：cerebro.addcalendar("XNYS")
+
+cerebro = bt.Cerebro(stdstats=False)
+cerebro.setbroker(store.getbroker())
+cerebro.adddata(store.getdata(dataname=SYMBOL, timeframe=bt.TimeFrame.Minutes, compression=1, price="mid"))
+cerebro.addstrategy(MyStrategy)
+cerebro.run()
+```
+
+完整可运行文件见 [examples/live](../../examples/live/)。整段官方配置见下方进阶。
+
+同一品种要同时用两个周期时，用 `cerebro.resampledata` 从小周期合成大周期；不能对同一品种 `getdata` 两次（会报错：`one bar subscription per instrument supported by the current bridge`）。
+
+```python
+data = store.getdata(dataname=SYMBOL, timeframe=bt.TimeFrame.Minutes, compression=1, price="mid")
+cerebro.adddata(data)
+cerebro.resampledata(data, timeframe=bt.TimeFrame.Minutes, compression=5)
+```
+
 
 独立适配器由已安装的 `tradelearn.store_adapters` entrypoint按名称发现，或通过 `NautilusStore.register_adapter(name, factory)` 显式注册可信工厂。注册表只保存工厂，不保存账户实例；未安装、重名、未知/冲突配置明确拒绝。选择独立adapter不能同时另传官方factories、账户或策略组装参数；这些参数由adapter config唯一拥有。官方路径继续核对固定NA版本清单及实际官方factory类型身份，不接受未显式选择的第三方factory。
 
@@ -20,7 +57,7 @@
 
 官方/独立路径共同禁止外部polling Runtime叠加、混合Store或外来feed。实例、broker、会话和持久身份隔离，失败保留主异常并完成退出。具体账户与订单能力按来源验收，工厂存在不等于实盘资格。
 
-### 官方适配器例子
+### 进阶：整段官方配置
 
 安装 `pip install "trade-learn[nautilus]"`（Python 3.13/3.14）；官方依赖固定 `nautilus_trader==2.0.0rc7`，平台须有相应 wheel。
 
@@ -118,7 +155,7 @@ store = bt.stores.NautilusStore(config, data_factories=data_factories, exec_fact
 |---|---|
 | `NautilusStore(config=None, *, adapter=None, data_factories=None, exec_factories=None, strategy_config=None, state_dir=None, account_provider=None)` | `config` 为官方 `LiveNodeConfig`；factory 的键与对应 client config 的键完全匹配，并官方直接配置路径限定于固定NA版本清单及实际factory类型；独立适配器须显式选择已安装/注册的adapter，并校验API2、NA接口、配置及路由。此检查不是二进制来源认证。官方路径每Store恰好一个暴露account_id的exec config；独立路径由已选择的adapter从其权威配置派生，冲突时拒绝。连接、重连、路由、provider 等参数由官方配置拥有，不在 Store 重复定义。 |
 | `strategy_config` | 官方 `StrategyConfig`，省略时框架内的策略名取 `<策略类名>-001`（启动时按类名确定，无固定常量）；平台上按类名区分策略，见[策略日志](strategy-logs.md)。NA 执行身份/OMS 等放这里，业务参数仍放 `addstrategy(MyStrategy, *args, **parameters)`，沿用 TL `params` 与构造参数机制。 |
-| `getdata(bar_type=None, *, name=None, **parameters)` | 接收原生 `BarType` 或其字符串；标的、周期、价格类型、聚合来源由其唯一表达。默认 feed 名为 instrument ID。接收BT已有的 `tz/sessionstart/sessionend/calendar` 视图元数据；它们不重解释原生UTC输入。每标的仍只有一个原始Bar订阅；标准resample/replay可注册同源派生视图，不新增Tick回调、隐式补空秒或历史回填。 |
+| `getdata(bar_type=None, *, name=None, **parameters)` | 接收原生 `BarType` 或其字符串；标的、周期、价格类型、聚合来源由其唯一表达。默认 feed 名为 instrument ID。接收BT已有的 `tz/sessionstart/sessionend/calendar` 视图元数据；它们不重解释原生UTC输入。每标的仍只有一个原始Bar订阅；标准resample/replay可注册同源派生视图，不新增Tick回调、隐式补空秒或历史回填。要更长周期用 `cerebro.resampledata`。实盘合成线在下列任一条件先到时收盘：边界时刻的源线到达并已并入；更晚的源线到达；过了边界再等 1 秒（源周期不足 1 秒时等一个源周期）仍无新线，由时钟收盘。这段等待只覆盖网络迟到，与源周期长短无关。收盘后才到、且时间不晚于已发出标签的源线，按 `takelate` 处理（默认并入下一根，`False` 则丢弃），不改已发出的那根，也不再发相同标签；每次记一条诊断日志，`late_source_bars` 可查条数。 |
 | `getbroker()` | 返回该实例唯一的 `NautilusBroker`；启动时直接绑定 ExecutionHost，无 Store 逐笔转发。启动前读取现金/持仓显式失败。 |
 | `account_provider(cache, portfolio)` | 可选，沿用执行桥已有权威账户投影；涉及现金/权益读取时需要提供合格投影，缺失即拒绝，不推测余额等于权益。使用资格由具体来源验收。 |
 | `state_dir` | 本地状态根目录；按 trader/account/strategy 身份摘要隔离意图与日志。意图复用现有 `IntentJournal` 的独占锁与恢复检查，不是第二订单账本。重启须保留状态并完成原生订单核对，不能清空目录解除未知订单阻断。 |

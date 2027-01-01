@@ -679,6 +679,7 @@ class MultiPeriodFactorAnalyzer:
         return self._selected(period).plot()
 
     def to_analysis(self, *, include_figures: bool = False) -> dict:
+        """Combine each horizon's diagnostics into one report payload."""
         return _combined_analysis(
             "Tradelearn Multi-Period Factor Analysis",
             {
@@ -690,9 +691,11 @@ class MultiPeriodFactorAnalyzer:
         )
 
     def html(self, path: str, period: int | None = None) -> Path:
+        """Write the HTML report for one horizon or the combined multi-period result."""
         return self.report(path, format="html", period=period)
 
     def report(self, path: str, format: str | None = None, period: int | None = None) -> Path:
+        """Write the report for one horizon or the combined multi-period result."""
         from tradelearn.report import Reporter
         from tradelearn.research._analysis_snapshot import wants_figures
 
@@ -770,6 +773,7 @@ class MultiFactorAnalyzer:
         return result
 
     def to_analysis(self, *, include_figures: bool = False) -> dict:
+        """Combine each factor's diagnostics into one report payload."""
         return _combined_analysis(
             "Tradelearn Multi-Factor Analysis",
             {
@@ -779,6 +783,7 @@ class MultiFactorAnalyzer:
         )
 
     def report(self, path: str, format: str | None = None) -> Path:
+        """Write the combined multi-factor report to ``path``."""
         from tradelearn.report import Reporter
         from tradelearn.research._analysis_snapshot import wants_figures
 
@@ -787,6 +792,7 @@ class MultiFactorAnalyzer:
         ).report(path, format=format)
 
     def html(self, path: str) -> Path:
+        """Write the combined multi-factor HTML report to ``path``."""
         return self.report(path, format="html")
 
 

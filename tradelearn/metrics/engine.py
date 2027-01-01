@@ -1,3 +1,5 @@
+"""Sharpe and related engine statistics resolved from returns and run metadata."""
+
 from typing import Any
 
 import pandas as pd

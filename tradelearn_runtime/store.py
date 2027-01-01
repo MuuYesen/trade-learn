@@ -35,6 +35,28 @@ def with_cache_purge(config):
     return type(config)(**values)
 
 
+def _reject_old_adapter_names(adapter, given):
+    """Old simple-adapter names fail here with the new spelling, before the adapter package loads."""
+    renamed = {'practice': 'demo', 'testnet': 'demo', 'sandbox': 'demo'}
+    for name in given:
+        if name in renamed:
+            raise ValueError(
+                f'{adapter} 的参数 {name} 已改名为 demo：模拟环境写 demo=True，实盘写 demo=False')
+    if adapter == 'ctrader':
+        wanted = ('{"client_id": ..., "client_secret": ..., '
+                  '"access_token": ..., "refresh_token": ...}')
+        for name in ('client_id', 'client_secret', 'access_token', 'refresh_token'):
+            if name in given:
+                raise ValueError(f'ctrader 的 {name} 写在 credentials 里：credentials={wanted}')
+    if adapter == 'mt5':
+        if 'server' in given:
+            raise ValueError('mt5 不接受参数 server；服务器名由网关 hello 回报 account_server')
+        for name in ('token', 'data_token', 'trade_token'):
+            if name in given:
+                raise ValueError(
+                    f'mt5 的 {name} 写在 credentials 里：credentials={{"data_token": ..., "trade_token": ...}}')
+
+
 class _Disconnected:
     def __getattr__(self, name):
         raise RuntimeError('NautilusStore is not started')
@@ -116,6 +138,9 @@ _STRATEGY_OPTIONS = ('external_order_instrument_ids', 'log_commands', 'log_event
                      'market_exit_max_attempts', 'market_exit_reduce_only', 'market_exit_time_in_force', 'oms_type',
                      'order_id_tag', 'use_hyphens_in_client_order_ids', 'use_uuid_client_order_ids')
 
+_OFFICIAL_BUILTINS = ('ibkr', 'binance', 'bybit', 'okx')    # their factories are the official ones, checked as such
+
+
 class NautilusStore:
     """One native Store for official factories and explicitly selected installed adapters.
 
@@ -154,6 +179,7 @@ class NautilusStore:
         self._feed_compiler = None
         self._driver = None
         self._feed_validator = None
+        self._prepare_feeds = None
         account_id = None
         independent = adapter is not None
         if independent:
@@ -162,6 +188,7 @@ class NautilusStore:
                     or account_provider is not None or routed_execution is not None):
                 raise ValueError('independent adapter config owns native assembly parameters')
             from tradelearn_runtime._adapters import resolve
+            _reject_old_adapter_names(adapter, adapter_parameters)
             binding = resolve(adapter)(config, **adapter_parameters)
             if not isinstance(binding, dict) or binding.get('api_version') != 2:
                 raise TypeError('adapter assembly API 2 mapping required')
@@ -170,7 +197,7 @@ class NautilusStore:
                 return
             allowed = {'api_version', 'config', 'data_factories', 'exec_factories',
                        'account_id', 'strategy_config', 'state_dir', 'account_provider', 'status_fields',
-                       'validate_feed', 'compile_feed', 'close_adapter'}
+                       'validate_feed', 'compile_feed', 'close_adapter', 'prepare'}
             if set(binding) - allowed:
                 raise ValueError('unknown independent adapter assembly fields')
             config = binding.get('config')
@@ -180,6 +207,8 @@ class NautilusStore:
             state_dir = binding.get('state_dir')
             account_provider = binding.get('account_provider')
             self._status_fields = binding.get('status_fields')
+            # An adapter whose official configs need the subscribed instruments rebuilds them at start.
+            self._prepare_feeds = binding.get('prepare')
             self._close_adapter = binding.get('close_adapter')
             if self._close_adapter is not None and not callable(self._close_adapter):
                 raise TypeError('adapter cleanup must be callable')
@@ -192,7 +221,8 @@ class NautilusStore:
         self._configure_native(config, data_factories=data_factories,
             exec_factories=exec_factories, strategy_config=strategy_config,
             state_dir=state_dir or DEFAULT_STATE_DIR, account_provider=account_provider,
-            account_id=account_id, independent=independent, routed_execution=routed_execution)
+            account_id=account_id, independent=independent and adapter not in _OFFICIAL_BUILTINS,
+            routed_execution=routed_execution)
 
     def _configure_native(self, config, *, data_factories, exec_factories,
                           strategy_config, state_dir, account_provider,
@@ -786,6 +816,8 @@ class NautilusStore:
                 return descriptor['source']
         # No descriptor: the adapter's own name, e.g. nautilus_trader.adapters.binance -> BINANCE.
         name = parts[2] if parts[:2] == ['nautilus_trader', 'adapters'] and len(parts) > 2 else parts[0]
+        if name == '__main__':
+            raise ValueError('自建适配器请写 monitor={"source": ...}：工厂写在脚本里时来源会变成 __MAIN__')
         return name.upper()
 
     @staticmethod
@@ -929,6 +961,10 @@ class NautilusStore:
         node = None
         primary = None
         try:
+            prepare_feeds = getattr(self, '_prepare_feeds', None)
+            if prepare_feeds is not None:
+                for name, value in prepare_feeds([feed.bar_type.instrument_id for feed in self._feeds]).items():
+                    setattr(self, name, value)
             self._host = self._make_host(engine)
             node = self._build_node()
             self._handle = node.handle()  # rc7 moves the wrapper during run_async.

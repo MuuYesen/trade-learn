@@ -38,7 +38,7 @@ API_REFERENCE_MODULES: tuple[ApiReferenceModule, ...] = (
         "Data",
         "tradelearn.data",
         "OHLCV data providers, caching, and resampling utilities.",
-        ("DataProvider", "CacheProvider", "resample_frame"),
+        ("data_provider", "DataProvider", "BarsCache"),
     ),
     ApiReferenceModule(
         "Indicators",

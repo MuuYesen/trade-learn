@@ -88,6 +88,7 @@ def add_alpha_factor(
     symbols = exposure.index.astype(str)
 
     def zscore(frame: pd.DataFrame) -> pd.DataFrame:
+        """Cross-sectional z-score of ``frame`` on the model's symbols."""
         frame = frame.rename(columns=str).reindex(columns=symbols)
         return frame.sub(frame.mean(axis=1), axis=0).div(frame.std(axis=1, ddof=0), axis=0)
 

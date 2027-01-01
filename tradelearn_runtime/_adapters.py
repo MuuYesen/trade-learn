@@ -20,6 +20,9 @@ def resolve(name):
         raise ValueError('adapter name must be a lowercase identifier')
     if name in _factories:
         return _factories[name]
+    from ._builtin_adapters import BUILTIN
+    if name in BUILTIN:
+        return BUILTIN[name]
     matches = list(entry_points(group='tradelearn.store_adapters', name=name))
     if len(matches) != 1:
         if matches:
