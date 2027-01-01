@@ -28,7 +28,13 @@ def binding():
 class Response:
     status = 200
     def __init__(self, value): self.body=json.dumps(value).encode()
-    def getheader(self, name, default=None): return 'application/json' if name.lower()=='content-type' else None
+    def getheader(self, name, default=None):
+        if name.lower()=='content-type':
+            return 'application/json'
+        if name.lower()=='date':
+            from email.utils import formatdate
+            return formatdate(time.time(), usegmt=True)
+        return None
     def close(self): self.closed = True
     def read1(self, size):
         result, self.body=self.body[:size], self.body[size:]
@@ -176,10 +182,53 @@ def test_an_expired_or_overlong_registration_is_still_refused_and_says_so(monkey
         module.resolve(KEYS, 'SampleMomentum')
 
 
-def test_without_a_platform_time_the_rejection_names_the_clock_skew(monkeypatch):
+def test_a_challenge_without_date_says_the_platform_time_is_missing(monkeypatch):
     from leafquant_monitor.bootstrap import MonitorBindingRejected
-    module, _, _ = platform(monkeypatch, 10, date=False)
-    with pytest.raises(MonitorBindingRejected, match='clock skew 10 s|clock skew 9 s'):
+    module, _, _ = platform(monkeypatch, 45, date=False)
+    with pytest.raises(MonitorBindingRejected, match='平台响应没有时间，无法核对本机时间'):
+        module.resolve(KEYS, 'SampleMomentum')
+
+
+def test_a_binding_without_date_says_the_platform_time_is_missing(monkeypatch):
+    from email.utils import formatdate
+
+    from leafquant_monitor import _monitor_binding as module
+    from leafquant_monitor.bootstrap import MonitorBindingRejected
+    server = time.time() + 45
+
+    class ChallengeDated(Response):
+        def getheader(self, name, default=None):
+            if name.lower() == 'date':
+                return formatdate(server, usegmt=True)
+            return super().getheader(name, default)
+
+    class BindingUndated(Response):
+        def getheader(self, name, default=None):
+            if name.lower() == 'date':
+                return None
+            return super().getheader(name, default)
+
+    answer = binding() | dict(expires_at=int(server) + 60)
+    monkeypatch.setattr(module.http.client, 'HTTPSConnection',
+                        transport([ChallengeDated(challenge()), BindingUndated(answer)], []))
+    with pytest.raises(MonitorBindingRejected, match='平台响应没有时间，无法核对本机时间'):
+        module.resolve(KEYS, 'SampleMomentum')
+
+
+@pytest.mark.parametrize('skew', [2, 45, -45])
+def test_a_few_seconds_of_local_clock_skew_still_registers(monkeypatch, skew):
+    module, server, calls = platform(monkeypatch, skew)
+    assert module.resolve(KEYS, 'SampleMomentum')['queue_url'] == QUEUE
+    [proof] = [c[1]['proof'] for c in calls if c[0] == '/api/monitor/binding']
+    signed = dt.datetime.strptime(proof['headers']['x-amz-date'], '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc)
+    assert abs(signed.timestamp() - server) < 2
+
+
+def test_a_ten_minute_clock_skew_asks_to_calibrate_the_system_clock(monkeypatch):
+    from leafquant_monitor.bootstrap import MonitorBindingRejected
+    monkeypatch.setattr(time, 'time', lambda: 1_700_000_000.0)
+    module, _, _ = platform(monkeypatch, 600)
+    with pytest.raises(MonitorBindingRejected, match='本机时间与平台相差 600 秒，请校准系统时间'):
         module.resolve(KEYS, 'SampleMomentum')
 
 

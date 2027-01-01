@@ -2,6 +2,7 @@
 import inspect
 import json
 import os
+from pathlib import Path
 import threading
 import time
 
@@ -243,11 +244,12 @@ def test_stuck_drain_send_exit_is_bounded_by_one_request_timeout(monkeypatch, tm
 
 def test_start_then_stop_sigterm_and_normal_exit_share_finish_delivery():
     from leafquant_monitor.logger import TradeLogger
-    from tradelearn_runtime import store
+    import tradelearn_runtime
 
     source = inspect.getsource(TradeLogger.finish_delivery)
     assert "self.close()" in source and "self.sender.close" in source
-    store_source = inspect.getsource(store)
+    # The default CI matrix does not install nautilus, so read Store source without importing it.
+    store_source = Path(tradelearn_runtime.__file__).with_name("store.py").read_text(encoding="utf-8")
     assert store_source.count("finish_delivery") >= 1
     logger_source = inspect.getsource(TradeLogger)
     assert "atexit.register" in logger_source and "finish_delivery" in logger_source
