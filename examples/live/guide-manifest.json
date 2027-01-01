@@ -3,7 +3,7 @@
     {
       "id": "ctrader",
       "install": [
-        "pip install \"trade-learn[nautilus,tl-store]==0.6.0\""
+        "pip install \"trade-learn[nautilus,tl-store]==0.6.1\""
       ],
       "notes": [
         "`store = bt.stores.NautilusStore(...)` 中的 `account` 填本人 cTrader 数字账户 ID；`practice=True` 表示 Demo 模拟环境，请与所填账户一致。",
@@ -18,7 +18,7 @@
     {
       "id": "mt5",
       "install": [
-        "pip install \"trade-learn[nautilus,tl-store]==0.6.0\" \"tl-store[mt5]==0.2.9\""
+        "pip install \"trade-learn[nautilus,tl-store]==0.6.1\" \"tl-store[mt5]==0.2.9\""
       ],
       "notes": [],
       "path": "examples/live/mt5_monitor.py",
@@ -30,7 +30,7 @@
     {
       "id": "ibkr",
       "install": [
-        "pip install \"trade-learn[nautilus]==0.6.0\""
+        "pip install \"trade-learn[nautilus]==0.6.1\""
       ],
       "notes": [],
       "path": "examples/live/ibkr_monitor.py",
@@ -42,5 +42,5 @@
   ],
   "release_state": "candidate",
   "tl_store": "0.2.9",
-  "trade_learn": "0.6.0"
+  "trade_learn": "0.6.1"
 }
