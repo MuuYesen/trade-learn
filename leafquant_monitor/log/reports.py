@@ -7,7 +7,7 @@ Import of ``nautilus_trader`` is deferred so the decoder/renderer stay usable wi
 from __future__ import annotations
 
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from ..snapshots import public_value
 from .emit import without_nulls
@@ -60,14 +60,37 @@ def account_state_dict(account_state):
 ACCOUNT_INFO_FACTS = ('accrued_interest', 'cash_balance')
 
 
-def account_info_keys(source):
-    """``{fact name: AccountState.info key}`` of the source's adapter descriptor, ``{}`` without one. Finding a descriptor
-    loads and validates every installed one: the caller does it once, not for every account sample."""
+def account_info_keys(source, *, account_id=None):
+    """Read venue fact keys and the native account's equity requirement once at logger startup."""
     from .. import adapters
+    descriptors = adapters.registry().values()
+    sources = [d for d in descriptors if d['source'] == source]
+    keys = dict(sources[0].get('account_info', {})) if len(sources) == 1 else {}
+    if account_id is not None:
+        matches = [d for d in descriptors if adapters.matches_account_id(d, account_id)]
+        if len(matches) == 1:
+            evidence = matches[0].get('account_info', {}).get('equity_total')
+            if evidence is not None:
+                keys['equity_total'] = evidence
+    return keys
+
+
+def equity_total_verified(event, evidence_key, total):
+    """Validate reported equity against the adapter's raw tag, which has no currency of its own."""
+    if evidence_key is None:
+        return True
+    # Nautilus's IB tag map is flat. A value cannot be assigned to one of several balance currencies.
+    if not event.is_reported or len({row.total.currency.code for row in event.balances}) != 1:
+        return False
+    raw = (event.info or {}).get(evidence_key)
+    if raw is None:
+        return False
     try:
-        return dict(adapters.find_by_source(source).get('account_info', {}))
-    except KeyError:
-        return {}
+        value = Decimal(str(raw))
+        native_total = Decimal(total)
+        return value.is_finite() and value.quantize(native_total) == native_total
+    except InvalidOperation:
+        return False
 
 
 def account_info_facts(account_state, keys, currencies):
@@ -174,11 +197,12 @@ def unrealized_from_marks(cache, positions, currency, prefer_last=False):
     return total
 
 
-def account_scalars(balance, unrealized=None):
+def account_scalars(balance, unrealized=None, *, equity_verified=True):
     """Account amounts from the selected native balance; wallet balance needs unrealized PnL."""
-    scalars = dict(equity=balance['total'], margin_used=balance['locked'], available_margin=balance['free'])
+    scalars = dict(equity=balance['total']) if equity_verified else {}
+    scalars.update(margin_used=balance['locked'], available_margin=balance['free'])
     if unrealized is not None:
-        from decimal import Decimal
         scalars['unrealized_pnl'] = format(unrealized, 'f')
-        scalars['balance'] = format(Decimal(balance['total']) - unrealized, 'f')
+        if equity_verified:
+            scalars['balance'] = format(Decimal(balance['total']) - unrealized, 'f')
     return scalars

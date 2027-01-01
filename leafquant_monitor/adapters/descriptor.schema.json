@@ -512,6 +512,11 @@
           "type": "string",
           "minLength": 1,
           "description": "key of AccountState.info carrying the cash balance as the venue states it, in the account currency; absent = the adapter does not report it"
+        },
+        "equity_total": {
+          "type": "string",
+          "minLength": 1,
+          "description": "required AccountState.info evidence for AccountBalance.total as equity, checked in a single reported currency"
         }
       }
     },

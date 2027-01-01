@@ -133,10 +133,12 @@ def find_by_venue(venue):
 def find_by_account_id(account_id):
     """The descriptor whose ``account_identity.account_id_template`` literal prefix (the text before the first ``{``,
     e.g. ``IB-``) starts the Nautilus account id; its ``source`` is the log source of that account."""
-    def matches(descriptor):
-        prefix = descriptor["account_identity"]["account_id_template"].split("{", 1)[0]
-        return bool(prefix) and str(account_id).startswith(prefix)
-    return _only(matches, f"account id {account_id!r}")
+    return _only(lambda d: matches_account_id(d, account_id), f"account id {account_id!r}")
+
+
+def matches_account_id(descriptor, account_id):
+    prefix = descriptor["account_identity"]["account_id_template"].split("{", 1)[0]
+    return bool(prefix) and str(account_id).startswith(prefix)
 
 
 def _only(match, what):

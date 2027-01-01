@@ -325,13 +325,13 @@ def test_the_session_close_account_carries_the_same_venue_facts_as_the_snapshot_
     from leafquant_monitor import adapters
     from leafquant_monitor.strategy import TradeLogStrategy
 
-    reads, find = [], adapters.find_by_source
-    monkeypatch.setattr(adapters, "find_by_source", lambda name: reads.append(name) or find(name))
+    reads, registry = [], adapters.registry
+    monkeypatch.setattr(adapters, "registry", lambda: reads.append(True) or registry())
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str("1000.00 USD"), Money.from_str("0.00 USD"), Money.from_str("1000.00 USD"))
     state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(),
                          1_797_000_000_000_000_000, 1_797_000_000_000_000_000, usd,
-                         {"AccruedCash": "100.55", "TotalCashValue": "52450.46"})
+                         {"AccruedCash": "100.55", "TotalCashValue": "52450.46", "NetLiquidation": "1000.00"})
     make_private_test_directory(tmp_path)
     recorder = Recorder()
     logger = TradeLogger(MonitorSettings(source, "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",
@@ -345,7 +345,7 @@ def test_the_session_close_account_carries_the_same_venue_facts_as_the_snapshot_
     assert closing == again and closing.pop("ccy") == "USD"
     keys = ("cash_balance", "accrued_interest")
     assert {k: v for k, v in closing.items() if k in keys} == facts == {k: v for k, v in snapshot.items() if k in keys}
-    assert reads == [source]
+    assert reads == [True]
     logger.close()
 
 
