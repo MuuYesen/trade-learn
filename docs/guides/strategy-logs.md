@@ -111,7 +111,7 @@ cerebro.run(monitor={
 | `decision_interval_ns` | 决策时钟粒度（正整数 ns）；不声明不写 |
 | `expected_order_interval_seconds` | 订单最长预期间隔（正整数秒），订单停滞告警用；不声明不写 |
 
-直接组装 Nautilus `TradeLogStrategy`（不经 Store）时，同一套键写在 `MonitorSettings(declarations={...})`。策略类里不再有 `monitor_*` 设置，写了会在定义类时报错并提示新写法。不带 `credentials` 时仅在本地记录。
+直接组装 Nautilus `TradeLogStrategy`（不经 Store）时，同一套键写在 `MonitorSettings(declarations={...})`。策略类里不再有 `monitor_*` 设置，写了会在定义类时报错并提示新写法。不带 `credentials` 时仅在本地记录。停止运行（正常退出或收到停止信号）时，已封存的最后一段会先发完再退出（最多 15 秒；超时或断网留在本地，下次启动补发）。
 
 维护者注：两个早于自动 ID 的现役策略（IBKR 标普 500、IC MT5）由各自的受信绑定文件给出原平台 ID（内部接口，不对外），以保持平台 ID、框架 ID、状态目录与订单去重键不变；这两个策略退役时删除该接口。
 

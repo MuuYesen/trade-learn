@@ -98,4 +98,229 @@ def test_a_stopping_logger_ships_every_line_and_the_seal(monkeypatch, tmp_path, 
         return
     sent = b"".join(repr(envelope).encode() for envelope in queue.messages)
     assert sent.count(b"heartbeat") >= 25, sent[:2000]
-    print("KINDS-SENT", sorted({envelope.kind for envelope in queue.messages}))
+    assert {envelope.kind for envelope in queue.messages} >= {"source_chunk", "source_seal"}
+
+
+def _payloads(queue):
+    return b"".join(envelope.payload if isinstance(envelope.payload, (bytes, bytearray))
+                    else str(envelope.payload).encode() for envelope in queue.messages)
+
+
+def _bind_fake_queue(monkeypatch, queue):
+    """Store sending without the platform handshake or AWS."""
+    import leafquant_monitor._monitor_binding as binding
+    import leafquant_monitor.bootstrap as bootstrap
+    from leafquant_monitor.sender import BackgroundSender
+
+    def resolve(credentials, strategy_id):
+        return {"queue_url": "https://sqs.ap-southeast-1.amazonaws.com/123456789012/customer.fifo",
+                "receipt_origin": "https://sentinel.example", "archive_binding_id": "bind-1"}
+
+    class SlowIdleSender(BackgroundSender):
+        def __init__(self, settings, client_factory=None, queue_url=None, *, interval=1, flush=None,
+                     error_log_interval=60.0):
+            super().__init__(settings, client_factory=lambda: queue, queue_url="fixed",
+                             interval=60, flush=flush, error_log_interval=error_log_interval)
+
+    monkeypatch.setattr(binding, "resolve", resolve)
+    monkeypatch.setattr(bootstrap, "require_sqs_dependencies", lambda: None)
+    monkeypatch.setattr(bootstrap, "BackgroundSender", SlowIdleSender)
+    monkeypatch.setattr(module.ArchiveReceiptClient, "fetch", lambda *a, **k: None)
+
+
+def _store_replay(tmp_path, monkeypatch, queue, *, bars=3, on_bar=None, hold=False, strategy=None):
+    pytest.importorskip("nautilus_trader")
+    pytest.importorskip("tradelearn._rust")
+    import asyncio
+    from types import SimpleNamespace as NS
+    from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
+    from nautilus_trader.execution import FixedFeeModel
+    from nautilus_trader.model import AccountType, Bar, BarType, Currency, Money, OmsType
+    from nautilus_trader.testkit.providers import TestInstrumentProvider
+    from tests.unit.engine.test_nautilus_store import store
+    from tests.windows_private_directory import make_private_test_directory
+    from tradelearn import engine as bt
+
+    make_private_test_directory(tmp_path)
+    _bind_fake_queue(monkeypatch, queue)
+    instrument = TestInstrumentProvider.btcusdt_perp_binance()
+    native = BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
+    native.add_venue(instrument.id.venue, OmsType.NETTING, AccountType.MARGIN,
+                     [Money(1000000, Currency.from_str("USDT"))],
+                     fee_model=FixedFeeModel(Money(0, Currency.from_str("USDT"))))
+    native.add_instrument(instrument)
+    bar_type = BarType.from_str(str(instrument.id) + "-1-SECOND-LAST-EXTERNAL")
+    native_bars = [Bar(bar_type, *[instrument.make_price(1000)] * 4, instrument.make_qty(10),
+                       (k + 1) * 10**9, (k + 1) * 10**9) for k in range(bars)]
+    value = store(tmp_path)
+    engine = bt.Cerebro(stdstats=False)
+    engine.setbroker(value.getbroker())
+    engine.adddata(value.getdata(bar_type))
+    engine.addstrategy(strategy or bt.Strategy)
+    started = threading.Event()
+
+    class ReplayNode:
+        def add_exec_algorithm(self, algorithm):
+            native.add_exec_algorithm(algorithm)
+
+        def add_strategy(self, actor):
+            self.actor = actor
+            native.add_strategy(actor)
+
+        def handle(self):
+            def stop():
+                ReplayNode.stopped = True
+            return NS(stop=stop)
+
+        async def run_async(self):
+            ReplayNode.stopped = False
+            for index, bar in enumerate(native_bars):
+                native.clear_data()
+                native.add_data([bar])
+                native.run(streaming=True)
+                while self.actor._tasks:
+                    await asyncio.gather(*tuple(self.actor._tasks))
+                started.set()
+                if on_bar is not None:
+                    on_bar(value, engine, index)
+            if hold:
+                while not getattr(ReplayNode, "stopped", False) and not getattr(value, "_stop_requested", False):
+                    await asyncio.sleep(0.01)
+            native.end()
+
+        def dispose(self):
+            nonlocal native
+            try:
+                native.dispose()
+            finally:
+                self.actor = None
+                native = None
+
+    monkeypatch.setattr(value, "_build_node", ReplayNode)
+    return value, engine, started
+
+
+_MONITOR = {"credentials": {"access_key_id": "AKIAABCDEFGHIJKLMNOP", "secret_access_key": "synthetic-secret"},
+            "timezone": "UTC"}
+
+
+def test_a_fill_that_arrives_as_the_store_stops_is_in_the_shipped_tail(tmp_path, monkeypatch):
+    """A fill that lands as the Store stops is sealed locally and must leave with the tail."""
+    from tests.test_segment_sender import Queue
+    from tradelearn import engine as bt
+
+    queue = Queue()
+    bought = []
+
+    class BuyOnce(bt.Strategy):
+        def next(self):
+            if not bought:
+                bought.append(True)
+                self.buy(size=0.125)
+
+        def notify_order(self, order):
+            if order.status == order.Completed:
+                value.stop()
+
+    value, engine, _ = _store_replay(tmp_path, monkeypatch, queue, bars=4, strategy=BuyOnce, hold=True)
+    engine.run(monitor=_MONITOR)
+    local = b"".join(path.read_bytes() for path in sorted((value.state_path / "logs" / "segments").glob("*.log")))
+    assert b"order_filled" in local
+    sent = _payloads(queue)
+    assert b"order_filled" in sent, sent[:2000]
+    assert {envelope.kind for envelope in queue.messages} >= {"source_chunk", "source_seal"}
+
+
+def test_a_normal_store_exit_ships_the_sealed_tail(tmp_path, monkeypatch):
+    from tests.test_segment_sender import Queue
+
+    queue = Queue()
+    value, engine, _ = _store_replay(tmp_path, monkeypatch, queue, bars=2)
+    engine.run(monitor=_MONITOR)
+    local = [line for path in sorted((value.state_path / "logs" / "segments").glob("*.log"))
+             for line in path.read_bytes().splitlines()]
+    assert local
+    sent = _payloads(queue)
+    assert sent, "normal Store exit left the sealed tail unsent"
+    assert {envelope.kind for envelope in queue.messages} >= {"source_chunk", "source_seal"}
+
+
+def test_sigterm_through_nautilus_store_ships_the_sealed_tail(tmp_path, monkeypatch):
+    import os
+    import signal
+    import threading
+
+    from tests.test_segment_sender import Queue
+
+    queue = Queue()
+    value, engine, started = _store_replay(tmp_path, monkeypatch, queue, bars=2, hold=True)
+    received = []
+
+    def handler(number, frame):
+        received.append(number)
+        value.stop()
+
+    previous = signal.signal(signal.SIGTERM, handler)
+    try:
+        def fire():
+            assert started.wait(5)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        threading.Thread(target=fire, daemon=True).start()
+        engine.run(monitor=_MONITOR)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert received == [signal.SIGTERM]
+    sent = _payloads(queue)
+    assert sent, "SIGTERM left the sealed tail unsent"
+    assert {envelope.kind for envelope in queue.messages} >= {"source_chunk", "source_seal"}
+
+
+def test_direct_tradelogstrategy_process_exit_ships_the_sealed_tail(tmp_path):
+    """Direct TradeLogStrategy never calls finish_delivery; process exit must still ship the tail."""
+    pytest.importorskip("nautilus_trader")
+    pytest.importorskip("tradelearn._rust")
+    import os
+    import subprocess
+    import sys
+    from tests.windows_private_directory import make_private_test_directory
+
+    make_private_test_directory(tmp_path)
+    out = tmp_path / "sent-kinds.txt"
+    script = tmp_path / "direct_exit.py"
+    script.write_text(
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "from nautilus_trader.config import StrategyConfig\n"
+        "from nautilus_trader.model import StrategyId\n"
+        "from leafquant_monitor.logger import MonitorSettings\n"
+        "from leafquant_monitor.sender import BackgroundSender\n"
+        "from leafquant_monitor.strategy import TradeLogStrategy\n"
+        "import leafquant_monitor.sender as module\n"
+        "state, out = Path(sys.argv[1]), Path(sys.argv[2])\n"
+        "module.ArchiveReceiptClient.fetch = lambda *a, **k: None\n"
+        "class Queue:\n"
+        "    def send_message(self, **kw):\n"
+        "        time.sleep(0.05)\n"
+        "        kind = 'source_seal' if 'source_seal' in kw['MessageBody'] else 'source_chunk'\n"
+        "        out.write_text((out.read_text() if out.exists() else '') + kind + '\\n')\n"
+        "queue = Queue()\n"
+        "settings = MonitorSettings('TESTSRC', 'direct-001', '123456', str(state),\n"
+        "    account_source='framework', sender_config='/state/sender.json',\n"
+        "    receipt_origin='https://receipts.example.org', archive_binding_id='internal-test',\n"
+        "    framework_strategy_id='direct-001')\n"
+        "actor = TradeLogStrategy(StrategyConfig(strategy_id=StrategyId('direct-001')),\n"
+        "    monitor=settings, sender_factory=lambda config, *, flush: BackgroundSender(\n"
+        "        config, client_factory=lambda: queue, queue_url='fixed', interval=60, flush=flush))\n"
+        "time.sleep(0.3)\n"
+        "for _ in range(20):\n"
+        "    actor.logger.record('heartbeat', {'state': 'running'})\n"
+        "actor.logger.flush()\n"
+        "actor.on_dispose()\n"
+        "sys.exit(0)\n"
+    )
+    result = subprocess.run([sys.executable, str(script), str(tmp_path / "state"), str(out)],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    kinds = out.read_text().split() if out.exists() else []
+    assert "source_seal" in kinds, (kinds, result.stderr[-2000:])
