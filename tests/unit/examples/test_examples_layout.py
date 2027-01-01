@@ -8,8 +8,6 @@ RESEARCH = ROOT / "examples/research"
 WRAPPERS = {
     "index_enhance_lite.py": "index_enhance_lite_pipeline",
     "index_enhance_engine.py": "index_enhance_engine_pipeline",
-    "index_enhance_lite_live.py": "index_enhance_lite_pipeline",
-    "index_enhance_engine_live.py": "index_enhance_engine_pipeline",
 }
 
 
@@ -90,7 +88,7 @@ def test_research_examples_cover_lite_and_engine_workflows() -> None:
 
 
 def _check_live_inference(kind, order_method):
-    wrapper = (RESEARCH / f"index_enhance_{kind}_live.py").read_text()
+    wrapper = (RESEARCH / f"index_enhance_{kind}.py").read_text()
     assert f"from examples.research.index_enhance_{kind}_pipeline import" in wrapper
     strategy = next(n for n in _pipeline(kind).body if isinstance(n, ast.ClassDef))
     next_method = _function(strategy, "next")
@@ -102,11 +100,11 @@ def _check_live_inference(kind, order_method):
         assert token not in wrapper
 
 
-def test_lite_live_research_example_keeps_inference_inside_strategy() -> None:
+def test_lite_research_example_keeps_inference_inside_strategy() -> None:
     _check_live_inference("lite", "target_weights")
 
 
-def test_engine_live_research_example_keeps_inference_inside_strategy() -> None:
+def test_engine_research_example_keeps_inference_inside_strategy() -> None:
     _check_live_inference("engine", "order_target_percent")
 
 
@@ -125,3 +123,8 @@ def test_research_examples_keep_runtime_flow_in_main() -> None:
             assert isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__"
             assert isinstance(node.test.comparators[0], ast.Constant)
             assert node.test.comparators[0].value == "__main__"
+
+
+def test_no_live_named_forwarding_examples() -> None:
+    """Research examples never trade live; a *_live.py name promises something they do not do."""
+    assert not list(RESEARCH.glob("*_live.py"))
