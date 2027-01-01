@@ -33,7 +33,13 @@ class NativeAccountProvider:
     itself continues."""
 
     def __init__(self, account_id):
+        from leafquant_monitor.adapters import find_by_account_id
         self.account_id = str(account_id)
+        try:
+            descriptor = find_by_account_id(self.account_id)
+        except KeyError:
+            descriptor = {}
+        self.equity_total_key = descriptor.get('account_info', {}).get('equity_total')
         self.last_valid = None
 
     def __call__(self, cache, portfolio=None):
@@ -42,16 +48,21 @@ class NativeAccountProvider:
         try:
             if account is None:
                 raise AccountUnavailable('no native account in the cache yet; wait for the adapter AccountState')
-            snapshot = project_account_state(account)
+            snapshot = project_account_state(account, equity_total_key=self.equity_total_key)
         except AccountUnavailable:
             if self.last_valid is not None:
-                return dict(self.last_valid, stale=True)
+                stale = dict(self.last_valid, stale=True)
+                if self.equity_total_key is not None:
+                    # The strategy can display the last verified equity. It cannot qualify a new execution observation.
+                    for clock_key in ('account_ts_event', 'account_ts_init', 'source_observed_utc_ns'):
+                        stale.pop(clock_key, None)
+                return stale
             return dict(cash=None, equity=None, unavailable=True)
         self.last_valid = snapshot
         return snapshot
 
 
-def project_account_state(account):
+def project_account_state(account, *, equity_total_key=None):
     state = getattr(account, 'last_event', None)
     if state is None:
         raise AccountUnavailable('native account has no AccountState yet')
@@ -63,11 +74,17 @@ def project_account_state(account):
         chosen = [b for b in balances if b.total.currency == base]
     elif len(balances) == 1:
         chosen = balances
+    elif equity_total_key is not None:
+        raise AccountUnavailable('native account equity currency could not be verified')
     else:
         raise ValueError('account has several balances and no base currency; an explicit provider is required')
     if len(chosen) != 1:
         raise AccountUnavailable('account has no single balance in its account currency')
     balance = chosen[0]
+    if equity_total_key is not None:
+        from leafquant_monitor.log.reports import equity_total_verified
+        if not equity_total_verified(state, equity_total_key, balance.total.as_decimal()):
+            raise AccountUnavailable('native account equity source could not be verified')
     currency = balance.total.currency
     margins = [m for m in getattr(state, 'margins', ()) or () if getattr(m, 'currency', currency) == currency]
     snapshot = dict(cash=_number(balance.free), equity=_number(balance.total), currency=currency.code,

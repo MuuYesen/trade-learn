@@ -281,6 +281,8 @@ class TradeLogStrategy(Strategy):
         if closing is None:
             return None
         scalars, state_ns = closing
+        if not self.logger.account_equity_verified(event, scalars['equity']):
+            return None
         positions = self._monitor_cache.positions_open(
             strategy_id=StrategyId(settings.framework_strategy_id or settings.strategy_id), account_id=account_id)
         scalars.update(self.logger.account_info(event, reports.account_state_dict(event), positions))
