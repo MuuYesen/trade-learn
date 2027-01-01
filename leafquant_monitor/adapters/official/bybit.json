@@ -1,4 +1,5 @@
 {
+  "account_total": "wallet",
   "account_identity": {
     "account_id_template": "BYBIT-{account}",
     "fields": [

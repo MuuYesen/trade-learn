@@ -33,6 +33,7 @@ cerebro.run(monitor=False)           # 明确关闭：不写、不发
 - `run`/`seq`：运行 ID 与运行内递增序号；`kind`：记录类型；`obs`：本进程观测时间（UTC 纳秒）；`ts`：事件自身时间；`mono`：单调时钟（只用于计算延迟）。
 - 订单事件、账户状态、持仓和挂单报告的正文就是 Nautilus 官方序列化（`to_dict`，去掉空值）。
 - TradeLearn 自有记录：`run_start`（运行身份与版本）、`order_intent`（下单意图，先于订单写）、`fill_detail`（成交明细：基于标准事件 `OrderFilled.commission` 与 `PositionOpened/Changed/Closed.realized_pnl` 增量写出 `fee_gross_paid`、`fee_gross_rebate`、`amount`、`ccy`、`gross_realized_pnl`）、`account_snapshot`（账户快照，变化才写、60 秒心跳）、`session_close`（收盘记录）、`bar` 等。机读定义是包内的 `leafquant_monitor/log/format.json`。
+- 账户快照和收盘使用适配器登记的 `account_total`。`equity` 代表已含未实现盈亏的权益，原金额直接使用。`wallet` 代表钱包余额，账户权益加上同币种、账户级合约持仓的未实现盈亏。Binance、Bybit 和 OKX 的钱包模式优先用 Nautilus 缓存标记价，缺标记价时沿用中间价或最新成交价。现货库存已在钱包余额里。无合约持仓时未实现盈亏为零。缺价格、结算币种不同或有其他非零币种余额时，缺省单币种权益，原始余额仍保留在 `state.balances`。未声明 `account_total` 的来源缺省权益和派生余额，并记录一次本地诊断。Kabu 保留历史现金投影。
 - 账户快照 `ext.account.accrued_interest`：已计未入账利息（账户币种），仅当适配器描述 `account_info.accrued_interest` 指明的 `AccountState.info` 键（IBKR `AccruedCash`）有数值时写。`ext.account.cash_balance`：券商原样给出的现金余额（账户币种），同一方式（`account_info.cash_balance`，IBKR `TotalCashValue`）。账户结余或持仓出现一种以上币种时两项都不写（`info` 每个键只留一个币种的值），记诊断 `account_info_multi_currency`。两项只作记录，不参与任何计算。`session_close.account` 带同名两项，规则相同，取自该收盘记录所基于的同一条 AccountState。
   - **已知标准路径缺口**：NautilusTrader `v2.0.0rc7` 标准事件（`OrderFilled`、`PositionOpened/Changed/Closed`、`AccountState`、`FillReport`、`PositionStatusReport`）均不含隔夜利息 `swap` 字段，也不单独携带券商 `deal.profit`（`Position.realized_pnl` 为框架按成交价与 `OrderFilled.commission` 所算净额）。按「只走 Nautilus 标准路径、不加私有扩展」约定，`fill_detail.realized.swap` 不在通用路径写出，复盘据此标为融资未取得（`net_excludes_financing=true`、`financing.obtained=false`）。
 - Nautilus 框架自己的日志不在这里：控制台只显示 WARNING 及以上，完整内容写 Nautilus 自己的日志文件。
@@ -120,7 +121,7 @@ cerebro.run(monitor={
 
 ## 账户读取与报价（任何适配器通用）
 
-- `NautilusStore(..., account_provider='native')`：用适配器发布的 Nautilus `AccountState` 作标准投影。币种取账户 `base_currency`（多币种且无基础币种时报错，不猜）；`equity`=该币种 `total`，`cash`=`free`，`margin_init`/`margin_maint`=已报告保证金之和；不从持仓或报价推算。
+- `NautilusStore(..., account_provider='native')` 使用适配器发布的 Nautilus `AccountState`。权益与账户日志共用上述估值口径，权益不可得时返回 `None`。单币种投影使用账户 `base_currency` 或唯一余额币种，`cash` 仍是该币种原报的 `free`，`margin_init` 与 `margin_maint` 是该币种已报告的保证金之和。
 - `broker.account_clock`：最近一次 `AccountState` 的 `{ts_event, ts_init}`（无则 `None`），用于判断“卖出成交后账户是否已更新”；`broker.getaccount()` 返回完整快照副本。
 - `store.subscribe_quotes(instrument_id)` + `broker.getquote(data或品种)`：订阅买卖盘报价并读取最近一笔 `{bid, ask, mid, ts_event, ts_init}`（首笔前为 `None`）。只提供数据，定价口径仍由策略决定。
 

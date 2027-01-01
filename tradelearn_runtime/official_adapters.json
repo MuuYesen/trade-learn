@@ -2,7 +2,12 @@
   "nautilus_version": "2.0.0rc7",
   "source": "https://pypi.org/pypi/nautilus_trader/2.0.0rc7/json",
   "source_wheel_sha256": "b3928f37d75d57508030a421dc762186ad1f9ffc5d5420d7daf1d2c6badb8044",
-  "scope": "public factory declarations, not execution capability or binary authentication",
+  "scope": "public factory declarations and account-total capabilities",
+  "legacy_account_totals": {
+    "CTRADER": "equity",
+    "MT5": "equity",
+    "KABU": "legacy_cash"
+  },
   "adapters": [
     {
       "package": "architect_ax",
@@ -16,6 +21,7 @@
     },
     {
       "package": "binance",
+      "account_total": "wallet",
       "data_factory": true,
       "execution_factory": true
     },
@@ -81,6 +87,7 @@
     },
     {
       "package": "okx",
+      "account_total": "wallet",
       "data_factory": true,
       "execution_factory": true
     },

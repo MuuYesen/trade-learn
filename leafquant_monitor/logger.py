@@ -170,8 +170,11 @@ class TradeLogger:
             preflight_sender(settings, credential_files=sender_factory is None)
         self.settings = settings
         self._diagnostics = LogDiagnostics()
-        from .log import reports
-        self._account_info_keys = reports.account_info_keys(settings.source)
+        from .adapters import account_descriptor, account_total_mode
+        account_id = settings.framework_account_id or settings.account_id
+        descriptor = account_descriptor(settings.source, account_id)
+        self._account_info_keys = descriptor.get('account_info', {})
+        self._account_total_mode = account_total_mode(settings.source, account_id, descriptor)
         if recorder is None:
             from tradelearn._rust import Recorder
             recorder = Recorder(str(Path(settings.state_dir) / 'segments'), settings.capacity,
@@ -1037,17 +1040,14 @@ class TradeLogger:
         position_reports = [reports.position_report(p, account_id=native_account, ts_init=observed_ts_ns)
                             for p in positions]
         positions_block = dict(complete=True, reports=position_reports)
-        # The same for every adapter: positions valued at their open price; unrealized (and so the cash balance) from
-        # the cache marks. What cannot be known is absent.
         ext = reports.open_price_valuation(cache, positions, observed_ns=observed_ts_ns, prefer_last=prefer_last)
-        balance = reports.account_balance(state)
-        if balance is not None:
-            unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
-            scalars = reports.account_scalars(balance, unrealized)
+        scalars = self.account_scalars(state, cache, native_account, positions, prefer_last=prefer_last)
+        if scalars is not None:
             scalars.update(self.account_info(account.last_event, state, positions))
             ext = dict(ext or {}, account=scalars)
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
-        fingerprint = self._snapshot_fingerprint(state, position_reports, order_reports, ext, positions_block['complete'])
+        fingerprint = self._snapshot_fingerprint(state, position_reports, order_reports, ext, positions_block['complete'],
+                                                 wallet=self._account_total_mode == 'wallet')
         last = self._last_snapshot
         if (not force and last is not None and last[0] == fingerprint
                 and observed_ts_ns - last[1] < ACCOUNT_HEARTBEAT_NS):
@@ -1056,6 +1056,24 @@ class TradeLogger:
                                source_ts_ns=state.get('ts_event'), ext=ext)
         self._last_snapshot = (fingerprint, observed_ts_ns)
         return record_id
+
+    def account_scalars(self, state, cache, account_id, positions, *, prefer_last=False, closing=False):
+        from .log import reports
+        mode = self._account_total_mode
+        if mode is None:
+            self._diagnostics.report('account_total_undeclared')
+        balance = reports.account_balance(state)
+        if balance is None:
+            return None
+        currency = balance['currency']
+        unrealized = None
+        if mode == 'wallet':
+            balances = ((row['currency'], row['total']) for row in state['balances'])
+            unrealized = reports.wallet_unrealized(cache, account_id, state['account_type'], currency, balances, prefer_last)
+        elif mode is not None and not closing:
+            unrealized = reports.unrealized_from_marks(cache, positions, currency, prefer_last)
+        scalars = reports.account_scalars(balance, unrealized, mode=mode)
+        return dict(scalars, ccy=currency) if closing else scalars
 
     def account_info(self, account_state, state, positions):
         """The venue's ``account_info`` facts of one ``AccountState``, the same for ``account_snapshot`` and
@@ -1074,7 +1092,7 @@ class TradeLogger:
     _MARK_DERIVED = {'account': ('balance', 'unrealized_pnl'), 'positions': ('mark_price', 'unrealized_pnl')}
 
     @classmethod
-    def _snapshot_fingerprint(cls, state, position_reports, order_reports, ext, complete):
+    def _snapshot_fingerprint(cls, state, position_reports, order_reports, ext, complete, *, wallet=False):
         def stable(rows):  # report_id/ts_init are fresh per sample like the valuation clocks
             return [{k: v for k, v in row.items() if k not in ('report_id', 'ts_init')} for row in rows]
 
@@ -1086,7 +1104,10 @@ class TradeLogger:
         if isinstance(stable_ext, dict):
             account = stable_ext.get('account')
             if isinstance(account, dict):
-                stable_ext['account'] = {k: v for k, v in account.items() if k not in cls._MARK_DERIVED['account']}
+                stable_ext['account'] = {k: v for k, v in account.items()
+                                         if k not in cls._MARK_DERIVED['account'] and (not wallet or k != 'equity')}
+                if wallet:
+                    stable_ext['account']['equity_available'] = 'equity' in account
             positions = stable_ext.get('positions')
             if isinstance(positions, dict):
                 stable_ext['positions'] = {name: ({k: v for k, v in row.items() if k not in cls._MARK_DERIVED['positions']}

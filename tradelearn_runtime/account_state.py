@@ -3,11 +3,10 @@
 Any adapter that publishes an ``AccountState`` can be read without a strategy-owned provider. The projection is
 generic and deliberately small:
 
-* the account currency is the account's ``base_currency``; an account with several balances and no base currency has
-  no unambiguous projection and raises instead of guessing;
-* ``equity`` = that currency's ``total`` balance and ``cash`` = its ``free`` balance, as the adapter reports them (a
-  margin adapter that reports net liquidation as ``total`` therefore gives equity directly; nothing is derived from
-  positions or quotes here);
+* the account currency is the account's ``base_currency`` or its sole balance currency. A wallet with several
+  balances and no base currency is unavailable as a scalar projection;
+* ``equity`` uses the adapter's account-total declaration and the same valuation as the account log.
+  ``cash`` is the selected currency's native ``free`` balance, used for available funds;
 * ``margin_init`` / ``margin_maint`` = the sums of the reported margin balances in that currency (absent if none);
 * ``account_ts_event`` / ``account_ts_init`` expose the latest ``AccountState`` clock so a strategy can tell that
   the account has been updated after an execution; ``source_observed_utc_ns`` carries ``ts_init`` for the timed
@@ -32,17 +31,20 @@ class NativeAccountProvider:
     reported unavailable (cash/equity ``None``). Reading ``getcash`` then raises "unavailable" at the reader, the run
     itself continues."""
 
-    def __init__(self, account_id):
+    def __init__(self, account_id, *, source=None):
+        from leafquant_monitor.adapters import account_descriptor, account_total_mode
         self.account_id = str(account_id)
+        self.mode = account_total_mode(source, account_id, account_descriptor(source, account_id))
         self.last_valid = None
 
     def __call__(self, cache, portfolio=None):
         from nautilus_trader.model import AccountId
-        account = cache.account(AccountId(self.account_id))
+        account_id = AccountId(self.account_id)
+        account = cache.account(account_id)
         try:
             if account is None:
                 raise AccountUnavailable('no native account in the cache yet; wait for the adapter AccountState')
-            snapshot = project_account_state(account)
+            snapshot = project_account_state(account, mode=self.mode, cache=cache, account_id=account_id)
         except AccountUnavailable:
             if self.last_valid is not None:
                 return dict(self.last_valid, stale=True)
@@ -51,7 +53,8 @@ class NativeAccountProvider:
         return snapshot
 
 
-def project_account_state(account):
+def project_account_state(account, *, mode='equity', cache=None, account_id=None):
+    from leafquant_monitor.log.reports import account_amounts, wallet_unrealized
     state = getattr(account, 'last_event', None)
     if state is None:
         raise AccountUnavailable('native account has no AccountState yet')
@@ -63,6 +66,8 @@ def project_account_state(account):
         chosen = [b for b in balances if b.total.currency == base]
     elif len(balances) == 1:
         chosen = balances
+    elif mode == 'wallet':
+        return dict(cash=None, equity=None, unavailable=True)
     else:
         raise ValueError('account has several balances and no base currency; an explicit provider is required')
     if len(chosen) != 1:
@@ -70,7 +75,12 @@ def project_account_state(account):
     balance = chosen[0]
     currency = balance.total.currency
     margins = [m for m in getattr(state, 'margins', ()) or () if getattr(m, 'currency', currency) == currency]
-    snapshot = dict(cash=_number(balance.free), equity=_number(balance.total), currency=currency.code,
+    unrealized = None
+    if mode == 'wallet':
+        amounts = ((b.total.currency.code, b.total.as_decimal()) for b in balances)
+        unrealized = wallet_unrealized(cache, account_id, state.account_type, currency.code, amounts)
+    equity, _ = account_amounts(balance.total.as_decimal(), mode, unrealized)
+    snapshot = dict(cash=_number(balance.free), equity=None if equity is None else _number(equity), currency=currency.code,
                     account_ts_event=int(state.ts_event), account_ts_init=int(state.ts_init),
                     source_observed_utc_ns=int(state.ts_init) or None)
     if margins:

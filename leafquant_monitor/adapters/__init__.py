@@ -188,3 +188,32 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def account_descriptor(source, account_id=None):
+    """Native account ID selects the descriptor when the log source is a custom label."""
+    descriptors = registry().values()
+    account_matches = []
+    source_matches = []
+    for descriptor in descriptors:
+        prefix = descriptor["account_identity"]["account_id_template"].partition("{")[0]
+        if prefix and str(account_id).startswith(prefix):
+            account_matches.append(descriptor)
+        if descriptor["source"] == source:
+            source_matches.append(descriptor)
+    matches = account_matches or source_matches
+    return matches[0] if len(matches) == 1 else {}
+
+
+
+def account_total_mode(source, account_id, descriptor=None):
+    """Read the declaration for the native account issuer first, then the registered log source."""
+    catalog = json.loads(resources.files("tradelearn_runtime").joinpath("official_adapters.json").read_text())
+    modes = {row["package"].upper(): row["account_total"] for row in catalog["adapters"] if "account_total" in row}
+    modes.update(catalog["legacy_account_totals"])
+    issuer = str(account_id).partition("-")[0]
+    if issuer in modes and (descriptor is None or descriptor.get("venue") != issuer):
+        return modes[issuer]
+    if descriptor is not None and "account_total" in descriptor:
+        return descriptor["account_total"]
+    return modes.get(issuer) or modes.get(source)

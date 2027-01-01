@@ -76,6 +76,10 @@
         }
       }
     },
+    "account_total": {
+      "enum": ["equity", "wallet", "legacy_cash"],
+      "description": "Meaning of AccountBalance.total for account reporting: equity includes unrealized PnL; wallet excludes it; legacy_cash preserves an existing cash-based output."
+    },
     "account_identity": {
       "type": "object",
       "additionalProperties": false,
