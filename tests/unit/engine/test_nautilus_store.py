@@ -1,6 +1,6 @@
 from tests.unit.backtest._engine_config import feed as _as_feed
 from tradelearn.backtest.event_runtime import StrategyRuntime
-from tradelearn.strategy_logging.tradelearn import TradeLogStrategy
+from leafquant_monitor.tradelearn import TradeLogStrategy
 """Store assembly is offline; native callbacks remain owned by ExecutionHost."""
 import asyncio
 from types import SimpleNamespace

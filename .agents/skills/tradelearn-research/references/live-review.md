@@ -36,7 +36,7 @@
 
 ### 方式 A：Sentinel 只读查询（首选）
 
-先做能力核验（`routes.md` 第零节），确认 `sentinel` 为"可用"后，使用 `tradelearn.sentinel.QueryClient`（与 `tradelearn.query.QueryClient` 同一实现，默认连接 `https://sentinel.leafquant.com`）。**禁止自己拼接口地址去请求，禁止向用户索要或写入凭据**（仅使用环境中已配置好的只读查询凭据）。凭据由用户在 Sentinel 首页「接入指南」第 5 节「用程序读取数据」生成查询密钥（只显示一次，可轮换，只能查询），保存到环境变量或本地文件后再运行；没有时请用户自行配置，不要在对话里索取。
+先做能力核验（`routes.md` 第零节），确认 `sentinel` 为"可用"后，使用 `tradelearn.sentinel.QueryClient`（默认连接 `https://sentinel.leafquant.com`）。**禁止自己拼接口地址去请求，禁止向用户索要或写入凭据**（仅使用环境中已配置好的只读查询凭据）。凭据由用户在 Sentinel 首页「接入指南」第 5 节「用程序读取数据」生成查询密钥（只显示一次，可轮换，只能查询），保存到环境变量或本地文件后再运行；没有时请用户自行配置，不要在对话里索取。
 
 1. **先 `connect()` 再 `describe()`**：连接令牌约 60 秒有效，过期后重新 `connect()`。每次开始查询前**先调用 `describe()`**，查看 `apis`、`bindings`（`binding_id`、`generation`、`visible_rows`）、`sources`（已登记关系与列）、`metrics`（可查指标族、绑定与最大跨度）和 `day_format`（`YYYYMMDD`），**不得猜测表名、视图名、列名或指标名**。`sources[*].definitions` 给出每个视图、每个字段的口径（单位、符号、归日规则、缺值含义），**按它解释数字**，不要凭字段名猜；`undefined_columns` 里的字段口径尚未定义，只描述不推断，并在报告里写明。
 2. **按能力查询并遵守限制**：

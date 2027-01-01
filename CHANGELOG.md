@@ -32,13 +32,25 @@
 #### 接入参数精简(**接口变更**)
 - 监控设置只有 `cerebro.run(monitor={...})` 一处(直连 Nautilus 用 `MonitorSettings(declarations=...)`)。删除:策略类 `monitor_*` 属性(写了定义类时报错)、`monitor={calendar|strategy_id|market|trading_calendar}`、`LEAFQUANT_MONITOR_CONFIG`、`LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS`。
 - 日历取 `cerebro.addcalendar()`/数据源;时区、市场、交易日类型自动得出;来源按适配器识别;策略 ID 自动取类名。
+- 升级注意:只在 `StrategyConfig` 写了 `strategy_id`(没写 `monitor={"strategy_id": ...}`)的策略,框架 ID 与状态目录不变,但平台 ID 从该值变为类名,平台上按新策略处理。自建适配器请写 `monitor={"source": ...}`,否则来源取包名大写。
 
 #### 接入
 - 非 ASCII 类名(如中文)不再启动崩溃:默认策略 ID 自动取 `S-<类名短哈希>`,原类名作 `display_name`;英文类名的 ID 不变。
 - 策略 ID 一律自动取类名,公开示例与指南不再写 `strategy_id`/`trader_id`;同类重名限制改为按账户(提示改类名)。只带 `oms_type` 等设置、没有 ID 的 `StrategyConfig` 同样按类名生成 ID。
 - 示例与指南:股票/期货用 `cerebro.addcalendar(...)` 写日历,`monitor={...}` 只写凭据(`display_name` 可选),不再教类属性写法。无日历时 `timezone` 为 UTC,可在 `monitor={...}` 覆盖。
 
+
 - 监控账户快照：声明了交易日历的策略，午休按非交易时段处理（持仓标记价取最新成交价而非中间价），与 Monitor 读侧一致。无午休的市场（美股、24x7）不变。
+
+#### 单一接口
+
+- **One way to do one thing** (breaking; old form -> new form):
+  - `tradelearn.query` -> `tradelearn.sentinel` (the platform query client; no alias is kept).
+  - `tradelearn.strategy_logging.{tradelearn,nautilustrader}.TradeLogStrategy` -> `leafquant_monitor.tradelearn` / `leafquant_monitor.strategy` (`strategy_logging.order_replacement` stays).
+  - `tradelearn.integrations.search.grid_search` removed: use `cerebro.optstrategy`, `Backtest.optimize` or `tradelearn.optimize`.
+  - Provider classes are no longer exported by `tradelearn.data`: use `market_data_provider("ssga"|"tdx"|"tradingview")` / `reference_data_provider("US"|"CN")`.
+  - `SharadarProvider(api_key=...)` -> `token=...`, the same name as Tushare.
+  - Spread units (unchanged): Engine `broker.setspread(points=)` is in price units; Lite `Backtest(spread=)` is a fraction of price.
 
 #### Fixed
 - Log viewer 已用: records that carry the broker facts show the initial margin (`used_margin`, shared with the Monitor); older records are unchanged.

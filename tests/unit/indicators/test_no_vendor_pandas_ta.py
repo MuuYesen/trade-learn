@@ -10,7 +10,7 @@ def test_legacy_vendor_tree_is_absent():
     import tradelearn
 
     root = Path(tradelearn.__file__).resolve().parent.parent
-    assert not (root / "tradelearn/query/tec/pandas_ta").exists()
+    assert not (root / "tradelearn/sentinel/tec/pandas_ta").exists()
 
 
 def test_direct_retired_backend_import_explains_migration():

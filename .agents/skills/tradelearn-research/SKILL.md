@@ -40,7 +40,7 @@ description: 用于通过 AI 做量化策略研究，包括读取或复现已有
 **缺的是数据而不是参数时，停下问用户。** 不要改用仓库自带的样例或演示数据跑出"结论"（`references/data-audit.md` 第一节）。
 
 **判断你在哪种环境**（只影响实盘数据从哪来，研究在任何环境都能做）
-- **Sentinel 只读查询客户端（首选）**：先做能力核验，确认 `sentinel` 为"可用"后，优先使用 `tradelearn.sentinel.QueryClient`（与 `tradelearn.query.QueryClient` 同一实现，默认连接 `https://sentinel.leafquant.com`）只读查询。先 `connect()` 再调用 `describe()` 核对可用绑定、视图和列，再查询数据；实盘口径和数据截止时间以 Sentinel 为准。**不要自己拼接口地址去请求**，也**不要向用户索要凭据或把凭据写进你会读或会改的文件**（仅当运行环境中已有用户配置好的只读凭据，或由用户自行通过环境变量/只读文件提供给运行代码时使用）。
+- **Sentinel 只读查询客户端（首选）**：先做能力核验，确认 `sentinel` 为"可用"后，优先使用 `tradelearn.sentinel.QueryClient`（默认连接 `https://sentinel.leafquant.com`）只读查询。先 `connect()` 再调用 `describe()` 核对可用绑定、视图和列，再查询数据；实盘口径和数据截止时间以 Sentinel 为准。**不要自己拼接口地址去请求**，也**不要向用户索要凭据或把凭据写进你会读或会改的文件**（仅当运行环境中已有用户配置好的只读凭据，或由用户自行通过环境变量/只读文件提供给运行代码时使用）。
 - **退路一（本机实盘日志）**：当 `sentinel` 为"缺失"、当前环境未配置查询凭据，或需要排查本地尚未上传的分段时，若能读到 `<state_dir>` 下递归查找到的 `segments/*.log`（按策略身份可能分在子目录或 `logs/` 下，用 `**/segments/*.log` 查找），则在实盘机器上只读本机日志（`references/live-review.md` 第三节方式 B）。
 - **退路二（用户下载的原文）**：不在实盘机器上且无法使用只读查询时，请用户从 Sentinel「日志」页下载原文或从「复盘」导出交给你（`references/live-review.md` 第三节方式 C）。不要让用户把凭据交给你。
 

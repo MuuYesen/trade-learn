@@ -69,6 +69,8 @@ class DataFeed(MarketStatusMixin, RuntimeDataFeed, LineRoot):
         self._tz=resolve_timezone(kwargs.get('tz',None))
         self.datetime._tz=self._tz
         from ._calendar import resolve_calendar
+        if isinstance(kwargs.get('calendar'), str):      # the declared exchange calendar ID (Store feeds come this way)
+            self._calendar_name = kwargs['calendar']
         self._calendar=resolve_calendar(kwargs.get('calendar',None))
         self.lines.datetime = self.datetime
         self.lines.open = self.open
