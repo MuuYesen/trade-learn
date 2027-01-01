@@ -130,10 +130,12 @@ def _workbook_with_sedol(fund, rows):
 
 
 def test_ssga_accepts_a_short_futures_hedge_line_but_not_a_short_equity(tmp_path):
-    """2026-12-30 XLP carried an index-futures line at -0.002286 (no SEDOL): not an equity, so it is left out, not an error."""
+    """2026-12-30 XLP carried an index-futures line at -0.002286 (no SEDOL):
+    not an equity, so it is left out, not an error."""
     provider = market_data_provider("ssga", cache_root=tmp_path, transport={}.__getitem__)
-    day, weights = provider._holdings("XLP", _workbook_with_sedol("XLP", [("AAA", "2000001", 99.9), ("IXRH7", "-", -0.002286)]))
+    rows = [("AAA", "2000001", 99.9), ("IXRH7", "-", -0.002286)]
+    day, weights = provider._holdings("XLP", _workbook_with_sedol("XLP", rows))
     assert day == pd.Timestamp("2026-12-30") and weights == {"AAA": 99.9}
     with pytest.raises(ValueError, match="equity weight"):
-        provider._holdings("XLP", _workbook_with_sedol("XLP", [("AAA", "2000001", 100.1), ("BBB", "2000002", -0.1)]))
-
+        short = [("AAA", "2000001", 100.1), ("BBB", "2000002", -0.1)]
+        provider._holdings("XLP", _workbook_with_sedol("XLP", short))
