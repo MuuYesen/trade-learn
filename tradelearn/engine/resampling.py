@@ -43,7 +43,9 @@ class _ClosedBarResampler:
                     for key, value in row.items():
                         if key not in {'open', 'high', 'low', 'close', 'volume'}:
                             self._bar[key] = value
-                self._last = late
+                # Keep the newest accepted source time. Rewinding _last would
+                # admit a duplicate of a later bar and double-count its volume.
+                self._last = late if self._last is None else max(self._last, late)
             return []
         if self._last is not None and stamp <= self._last:
             raise ValueError('resample requires ordered distinct source bars; revisions need replay')
@@ -172,7 +174,9 @@ class _ConfiguredSubdayResampler:
                 from tradelearn.backtest.clock import num2date
                 import pandas as pd
                 late=pd.Timestamp(num2date(self._number(self._delivered)+.000001)).value
+                previous=self._last
                 self._merge(row,late)
+                self._last=late if previous is None else max(previous, late)
             return []
         onedge=self._check_eos(stamp,True)
         if not onedge:

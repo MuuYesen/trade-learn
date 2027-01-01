@@ -376,6 +376,30 @@ def _live_after_clock_close(takelate):
              item[1]['close'], item[1]['volume']) for item in emitted]
 
 
+def test_late_boundary_second_does_not_rewind_last_or_double_count_a_duplicate():
+    builder = _ClosedBarResampler(60_000_000_000)
+    start = pd.Timestamp('2026-01-02T09:00:31Z').value
+    for i in range(29):
+        builder.push(start + i * SECOND, _row(i))
+    label = pd.Timestamp('2026-01-02T09:01:00Z').value
+    builder._bar = None
+    builder._delivered = label
+    builder.push(label + SECOND, _row(30))
+    builder.push(label + 2 * SECOND, _row(31))
+    assert builder._bar['volume'] == 2.0
+    last_after_later_bars = builder._last
+    builder.push(label, _row(29))
+    assert builder._last == last_after_later_bars
+    assert builder._bar['volume'] == 3.0
+    try:
+        builder.push(label + 2 * SECOND, _row(31))
+    except ValueError as error:
+        assert 'ordered distinct' in str(error)
+    else:
+        raise AssertionError('duplicate later source bar was accepted after a late boundary second')
+    assert builder._bar['volume'] == 3.0
+
+
 def test_historical_1s_to_1m_resample_ohlcv_stays_bitwise_the_same():
     builder = _ClosedBarResampler(60_000_000_000)
     start = pd.Timestamp('2026-01-02T09:00:31Z').value
