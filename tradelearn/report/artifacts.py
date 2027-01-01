@@ -28,8 +28,9 @@ def write_artifact_bundle(
 
     This helper owns artifact materialization for both HTML reports and
     MLflow logging. MLflow-specific code should only upload the returned files.
-    Pass the actual source-bar timeframe (minute count, 1D, 1W, or 1M) to
-    preserve it in metadata. Omitted periods remain unknown, never guessed.
+    ``timeframe`` is the bar period of the source data (minute count, 1D, 1W, or 1M);
+    it is only recorded in metadata, never guessed when omitted. It is not ``periods``
+    (observations per year, used for annualisation): that comes from the run's stats.
     """
 
     if timeframe is not None and timeframe not in {
