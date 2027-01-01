@@ -100,8 +100,9 @@ def data_provider(source: str, **options) -> DataProvider:
 
 
 class TdxProvider(DataProvider):
-    label = "通达信 TDX"
     """TDX-backed A-share OHLCV provider."""
+
+    label = "通达信 TDX"
 
     def __init__(
         self,
@@ -297,8 +298,9 @@ class TdxProvider(DataProvider):
 
 
 class TradingViewProvider(DataProvider):
-    label = "TradingView"
     """TradeLearn TradingView transport with legacy tvDatafeed client injection."""
+
+    label = "TradingView"
 
     def __init__(
         self,

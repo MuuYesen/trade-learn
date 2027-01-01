@@ -93,6 +93,7 @@ def parse_date(value: Any, name: str = "date") -> pd.Timestamp:
 
 
 def parse_optional_date(value: Any, name: str) -> pd.Timestamp | None:
+    """``parse_date`` when ``value`` is given; ``None`` stays ``None``."""
     return None if value is None else parse_date(value, name)
 
 
@@ -153,33 +154,42 @@ class DataProvider:
         self, symbol, *, start=None, end=None, freq="1d", adjust="none",
         exchange=None, anchor=None, **legacy
     ):
+        """OHLCV bars for ``symbol`` (or a list) from ``start`` to ``end`` at ``freq``."""
         raise self._unsupported("history_ohlc")
 
     def history_window(
         self, symbol, resolution, *, count=300, to=None, forward=False,
         adjust="none", **legacy
     ):
+        """TradingView window of ``count`` bars at ``resolution``, ending at ``to``."""
         raise self._unsupported("history_window")
 
     def search(self, query):
+        """Search symbols matching ``query``."""
         raise self._unsupported("search")
 
     def resolve(self, symbol, *, adjust="none"):
+        """Resolve ``symbol`` to this source's canonical identifier."""
         raise self._unsupported("resolve")
 
     def index_daily_close(self, index, *, start, end):
+        """Daily close of ``index`` from ``start`` to ``end``."""
         raise self._unsupported("index_daily_close")
 
     def index_weights(self, index, *, start, end):
+        """Constituent weights of ``index`` from ``start`` to ``end``."""
         raise self._unsupported("index_weights")
 
     def security_industry(self, symbol, *, as_of, **legacy):
+        """Industry of ``symbol`` as of ``as_of``."""
         raise self._unsupported("security_industry")
 
     def daily_basic(self, symbol, *, start, end):
+        """Daily valuation fields of ``symbol`` from ``start`` to ``end``."""
         raise self._unsupported("daily_basic")
 
     def members_on(self, as_of, **legacy):
+        """Index or ETF members on ``as_of``."""
         raise self._unsupported("members_on")
 
     # -- helpers ----------------------------------------------------------------

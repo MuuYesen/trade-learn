@@ -26,6 +26,7 @@ def cash_flow_return(
     """
 
     def number(value):
+        """Finite float amount; booleans and non-finite values are rejected."""
         if isinstance(value, bool):
             raise ValueError("boolean is not an amount")
         result = float(value)
