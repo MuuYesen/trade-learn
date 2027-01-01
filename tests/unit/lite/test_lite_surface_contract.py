@@ -32,7 +32,7 @@ def test_lite_facade_accepts_lite_strategy_surface() -> None:
             seen["df_columns"] = list(self.data.df.columns)
             seen["index"] = self.data.index
             seen["ticker"] = self.data.the_ticker
-            self.start_on_day(2)
+            self.start_on_bar(2)
             self.direct = self.data.close - 9
             self.callable = tl.talib.SMA(self.data.close, timeperiod=2)
 
@@ -73,6 +73,32 @@ def test_lite_facade_rejects_removed_capitalized_data_aliases() -> None:
 
     with pytest.raises(AttributeError, match="use 'close' instead"):
         Backtest(_data(), CapitalizedStrategy).run()
+
+
+def test_lite_start_on_day_is_gone_and_names_its_replacement() -> None:
+    class OldName(Strategy):
+        def init(self) -> None:
+            self.start_on_day(2)
+
+        def next(self) -> None:
+            pass
+
+    with pytest.raises(AttributeError, match=r"start_on_bar\(n\)"):
+        Backtest(_data(), OldName).run()
+
+
+def test_lite_start_on_bar_delays_next() -> None:
+    first = []
+
+    class Late(Strategy):
+        def init(self) -> None:
+            self.start_on_bar(2)
+
+        def next(self) -> None:
+            first.append(len(self.data))
+
+    Backtest(_data(), Late).run()
+    assert first[0] == 3
 
 
 def test_lite_facade_rejects_unknown_strategy_params() -> None:
