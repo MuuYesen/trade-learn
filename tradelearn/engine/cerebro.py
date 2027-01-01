@@ -406,8 +406,7 @@ class Cerebro:
         self._validate_options(kwargs)
         from tradelearn_runtime.assembly import select_driver
         driver = select_driver(self)
-        if monitor is not None and monitor is not False and driver is None:
-            raise ValueError('remote monitor requires a Store-owned native driver')
+        # `monitor` only means something on a live Store run; a backtest ignores it, so one script runs as a backtest and live.
         self._apply_run_kwargs(kwargs)
         if self._dooptimize and (driver is not None or self.mode != 'backtest'
                 or any(getattr(data, 'is_live', False) for data in self.datas)):

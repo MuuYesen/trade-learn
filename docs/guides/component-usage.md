@@ -2,7 +2,7 @@
 
 本页对应未发布源码候选。Engine以固定Backtrader源码为对照；实际已支持和明确拒绝的能力见[Engine指南](engine.md)。Lite共用Runtime、Lines、指标状态与订单事实，保留便利外观。
 
-实时使用`from tradelearn.engine.stores import NautilusStore`，沿`getdata/getbroker`组装Cerebro，唯一启动入口为`engine.run()`；监控使用`engine.run(monitor=...)`（源码候选，正式032保持历史字节）。只有一个官方NA宿主，配置与能力边界见[执行接入指南](live.md)。
+实时使用`bt.stores.NautilusStore`，沿`getdata/getbroker`组装Cerebro，唯一启动入口为`engine.run()`；监控使用`engine.run(monitor=...)`（源码候选，正式032保持历史字节）。只有一个官方NA宿主，配置与能力边界见[执行接入指南](live.md)。
 
 ## Lite / Engine 总览
 
