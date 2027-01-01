@@ -7,6 +7,11 @@ import logging
 
 from tradelearn.engine.base import TimeFrame
 
+# Live resample waits this long past the bucket boundary for a late source bar.
+# Network lateness is independent of the source period; periods shorter than
+# this wait use the source period instead.
+LIVE_RESAMPLE_BOUNDARY_WAIT_NS = 1_000_000_000
+
 
 def register_resample(source, options, *, clone, kind='resample'):
     store = source._store
@@ -253,8 +258,12 @@ class LiveResample:
                         TimeFrame.Minutes:60_000_000_000}
         source_tf = recipe['source_period'].get('timeframe', TimeFrame.Days)
         source_comp = recipe['source_period'].get('compression', 1)
-        self._source_timeframe = source_tf
         self._source_period_ns = source_units.get(source_tf, 0) * int(source_comp)
+
+    def _boundary_wait_ns(self):
+        if self._source_period_ns and self._source_period_ns < LIVE_RESAMPLE_BOUNDARY_WAIT_NS:
+            return self._source_period_ns
+        return LIVE_RESAMPLE_BOUNDARY_WAIT_NS
 
     def next_check_ns(self):
         if self.pending is not None or self.builder._bar is None:return None
@@ -267,15 +276,9 @@ class LiveResample:
             deadline=self.builder._label(True,boundary=True)
             if self.builder._eos is not None:deadline=min(deadline,self.builder._eos)
         if deadline<=self.builder._last:return None
-        # Sub-minute sources can stamp a bar on the bucket boundary and still
-        # arrive after the clock has reached it. Wait one source period,
-        # independent of whether the previous bar was one period before the
-        # boundary. Minute-or-coarser idle checks stay on the BT boundary so
-        # the existing idle对照 remains valid. Historical resample is unchanged.
-        if (self._source_period_ns and
-                self._source_timeframe < TimeFrame.Minutes):
-            return deadline + self._source_period_ns
-        return deadline
+        # All live sources wait past the boundary for a late source bar.
+        # Historical resample is unchanged.
+        return deadline + self._boundary_wait_ns()
 
     def check(self,observed_ns):
         deadline=self.next_check_ns()

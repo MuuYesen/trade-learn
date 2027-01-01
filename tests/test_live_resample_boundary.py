@@ -227,14 +227,35 @@ def test_consecutive_three_minutes_each_late_boundary_second_emits_once():
     assert len(labels) == len(set(labels))
 
 
-def test_five_second_source_waits_five_seconds_after_the_boundary():
+def test_five_second_source_waits_one_second_after_the_boundary():
     view = _live(source=dict(timeframe=TimeFrame.Seconds, compression=5))
     stamp = pd.Timestamp('2026-01-02T09:00:55Z').value
     view.push(stamp, _row(0))
     boundary = pd.Timestamp('2026-01-02T09:01:00Z').value
-    assert view.next_check_ns() == boundary + 5 * SECOND
+    assert view.next_check_ns() == boundary + SECOND
     assert view.check(boundary) is None
-    assert view.check(boundary + 5 * SECOND) is not None
+    assert view.check(boundary + SECOND) is not None
+
+
+def test_minute_source_waits_one_second_after_the_boundary():
+    view = _live(source=dict(timeframe=TimeFrame.Minutes, compression=1))
+    stamp = pd.Timestamp('2026-01-02T09:00:30Z').value
+    view.push(stamp, _row(0))
+    boundary = pd.Timestamp('2026-01-02T09:01:00Z').value
+    assert view.next_check_ns() == boundary + SECOND
+    assert view.check(boundary) is None
+    assert view.check(boundary + SECOND) is not None
+
+
+def test_subsecond_source_waits_one_source_period_after_the_boundary():
+    view = _live(source=dict(timeframe=TimeFrame.MicroSeconds, compression=500_000))
+    stamp = pd.Timestamp('2026-01-02T09:00:59.500000Z').value
+    view.push(stamp, _row(0))
+    boundary = pd.Timestamp('2026-01-02T09:01:00Z').value
+    half = 500_000_000
+    assert view.next_check_ns() == boundary + half
+    assert view.check(boundary) is None
+    assert view.check(boundary + half) is not None
 
 
 def _bt_historical_takelate(takelate):
