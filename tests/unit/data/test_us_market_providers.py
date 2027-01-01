@@ -113,3 +113,37 @@ def test_ssga_snapshot_is_rebuilt_from_the_archived_raw_workbooks(tmp_path):
     )
     assert replay.refresh() == day
     pd.testing.assert_frame_equal(replay.snapshot(day), first.snapshot(day))
+
+
+def _workbook_with_sedol(fund, rows):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "holdings"
+    sheet.append(["Ticker Symbol:", fund])
+    sheet.append(["Holdings:", "As of 30-Dec-2026"])
+    sheet.append(["Name", "Ticker", "Identifier", "SEDOL", "Weight", "Sector"])
+    for ticker, sedol, percent in rows:
+        sheet.append(["Example", ticker, "ID", sedol, percent, "-"])
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def test_ssga_accepts_a_short_futures_hedge_line_but_not_a_short_equity(tmp_path):
+    """2026-12-30 XLP carried an index-futures line at -0.002286 (no SEDOL): not an equity, so it is left out, not an error."""
+    provider = market_data_provider("ssga", cache_root=tmp_path, transport={}.__getitem__)
+    day, weights = provider._holdings("XLP", _workbook_with_sedol("XLP", [("AAA", "2000001", 99.9), ("IXRH7", "-", -0.002286)]))
+    assert day == pd.Timestamp("2026-12-30") and weights == {"AAA": 99.9}
+    with pytest.raises(ValueError, match="equity weight"):
+        provider._holdings("XLP", _workbook_with_sedol("XLP", [("AAA", "2000001", 100.1), ("BBB", "2000002", -0.1)]))
+
+
+def test_ssga_parses_the_real_xlp_workbook_of_2026_12_30(tmp_path):
+    from pathlib import Path
+
+    raw = (Path(__file__).parent / "fixtures" / "ssga_xlp_20261230.xlsx").read_bytes()
+    provider = market_data_provider("ssga", cache_root=tmp_path, transport={}.__getitem__)
+    day, weights = provider._holdings("XLP", raw)
+    assert day == pd.Timestamp("2026-12-30")
+    assert "IXRH7" not in weights and all(weight >= 0 for weight in weights.values())
+    assert 99 < sum(weights.values()) < 100
