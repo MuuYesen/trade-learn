@@ -358,8 +358,8 @@ class SharadarProvider(DataProvider):
     def members_on(self, as_of, **legacy):
         """S&P 500 members in force on ``as_of`` (events dated D are in force on D)."""
         self._reject_options(legacy=legacy)
-        current, events = self._membership()
         wanted = self._date(as_of).strftime("%Y-%m-%d")
+        current, events = self._membership()
         members = set(current)
         for date, name, change in events:
             if date <= wanted:

@@ -25,6 +25,7 @@
 
 ### 数据层（破坏性）
 
+- Sharadar `members_on` 先校验 `as_of` 再请求 SP500 表；非法日期不再先联网。
 - 入口改为 `data_provider("<数据源名>")`；`market_data_provider` / `reference_data_provider` / `security_daily` / `resolve_symbol` / `search_symbols` / `stocksearch` 删除，调用即报错并写出新名。
 - 各源 `history_ohlc` 等同签名；`adjust` 取值 `none/split/dividend/pre/post`，默认 `none`。Sharadar 必须显式 `adjust="split"` 或 `"dividend"`（分别等于 0.6.x 的 `none`/`post`，数值不变）。
 - TradingView `history_window` / `resolve` 的默认复权由 0.6.x 的 `splits` 改为 `none`：不传 `adjust` 得到未复权价，不再静默拆股复权。需要拆股复权时显式写 `adjust="split"`。

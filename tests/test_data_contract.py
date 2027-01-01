@@ -188,6 +188,50 @@ def test_every_date_entry_refuses_the_same_bad_form(source, call):
         call(provider(source))
 
 
+def _fail_if_called(*_args, **_kwargs):
+    raise AssertionError("invalid date must be refused before any I/O")
+
+
+OFFLINE_DATE_CALLS = [
+    ("tdx", {"client_factory": _fail_if_called},
+     lambda p: p.history_ohlc("SZ:000001", start="2024/01/01", end="2024-01-31")),
+    ("tradingview", {"client_factory": _fail_if_called},
+     lambda p: p.history_ohlc("NASDAQ:AAPL", start="2024/01/01", end="2024-01-31")),
+    ("tradingview", {"client_factory": _fail_if_called},
+     lambda p: p.history_window("NASDAQ:AAPL", "1D", to="2024/01/01")),
+    ("tushare", {"transport": _fail_if_called},
+     lambda p: p.history_ohlc("000001.SZ", start="2024/01/01", end="2024-01-31")),
+    ("tushare", {"transport": _fail_if_called},
+     lambda p: p.index_daily_close("000300.SH", start="2024/01/01", end="2024-01-31")),
+    ("tushare", {"transport": _fail_if_called},
+     lambda p: p.index_weights("000300.SH", start="2024/01/01", end="2024-01-31")),
+    ("tushare", {"transport": _fail_if_called},
+     lambda p: p.daily_basic("000001.SZ", start="2024/01/01", end="2024-01-31")),
+    ("tushare", {"transport": _fail_if_called},
+     lambda p: p.security_industry("000001.SZ", as_of="2024/01/01")),
+    ("sharadar", {"transport": _fail_if_called},
+     lambda p: p.history_ohlc("AAPL", start="2024/01/01", end="2024-01-31", adjust="split")),
+    ("sharadar", {"transport": _fail_if_called},
+     lambda p: p.index_daily_close("SPY", start="2024/01/01", end="2024-01-31")),
+    ("sharadar", {"transport": _fail_if_called},
+     lambda p: p.security_industry("AAPL", as_of="2024/01/01")),
+    ("sharadar", {"transport": _fail_if_called},
+     lambda p: p.members_on("2024/01/01")),
+    ("ssga", {"cache_root": "/nonexistent-ssga", "transport": _fail_if_called},
+     lambda p: p.index_weights("SPY", start="2024/01/01", end="2024-01-31")),
+    ("ssga", {"cache_root": "/nonexistent-ssga", "transport": _fail_if_called},
+     lambda p: p.security_industry("AAPL", as_of="2024/01/01")),
+    ("ssga", {"cache_root": "/nonexistent-ssga", "transport": _fail_if_called},
+     lambda p: p.members_on("2024/01/01")),
+]
+
+
+@pytest.mark.parametrize("source,options,call", OFFLINE_DATE_CALLS)
+def test_every_date_entry_refuses_a_bad_form_before_any_io(source, options, call):
+    with pytest.raises(ValueError, match="日期格式不支持"):
+        call(data.data_provider(source, **options))
+
+
 def test_history_ohlc_start_end_are_keyword_only():
     with pytest.raises(TypeError):
         provider("tushare").history_ohlc("000001.SZ", "2024-01-01", "2024-01-31")
