@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="PyPI version">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python versions">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/release-0.3.5-blue?style=flat-square" alt="Source version">
+  <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="Source version">
   <a href="https://discord.gg/JbqZ7p33ra"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -103,16 +103,16 @@
 
 ## 安装
 
-当前正式版本为 [0.3.5](https://pypi.org/project/trade-learn/0.3.5/)，发行源码固定为 `v0.3.5`/`250a0678`。16个真实wheel和sdist的17公开文件均已核SHA；Linux公网全新组合569项通过，Mac公开wheel的代码/native与已验实物一致。完整范围见[Release说明](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5)。旧版本及其固定字节保留。
+最新正式版见 [PyPI](https://pypi.org/project/trade-learn/)；各版本的发行范围、文件校验和资格检查见对应的 [GitHub Release 说明](https://github.com/MuuYesen/trade-learn/releases)，旧版本及其固定字节保留。下面的命令不写死版本号；要固定版本请自行加 `==x.y.z`。
 
 ```bash
-pip install trade-learn==0.5.2
+pip install trade-learn
 # 官方NA/cTrader组合需要CPython3.13或3.14及匹配平台wheel
-pip install "trade-learn[nautilus,tl-store]==0.5.2"
+pip install "trade-learn[nautilus,tl-store]"
 # 使用 uv 时需加 --prerelease=allow：NautilusTrader 精确钉预发布版 2.0.0rc7（pip 不需要）
-uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
+uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]"
 # 研究工具、JupyterLab、本地MLflow
-pip install "trade-learn[research]==0.5.2"
+pip install "trade-learn[research]"
 ```
 
 | 安装组 | 当前契约 |
@@ -120,17 +120,17 @@ pip install "trade-learn[research]==0.5.2"
 | 默认 | Engine/Lite、共同Runtime和本地日志；不自动连接账户、交易或发送日志 |
 | `[research]` | 数据查询/指标后端/因子/模型/报表与JupyterLab；MLflow默认本地记录，不编排服务 |
 | `[nautilus]` | 精确官方`nautilus_trader==2.0.0rc7`与按需云发送依赖；执行ABI限CP313/314 |
-| `[tl-store]` | 精确公开`tl-store==0.2.9`；唯一实现命名`tl_store.ctrader`，不保旧adapter别名 |
+| `[tl-store]` | 精确公开`tl-store`（版本见 `pyproject.toml`）；唯一实现命名`tl_store.ctrader`，不保旧adapter别名 |
 
 统一`uv.lock`已闭合并过CI，Store a8已公开，不再沿用“a2未公开/锁不可解”的旧状态。Python3.11–3.12安装extra时官方NA会被marker跳过，不能据此使用NA桥。CLI仅`new/lab/doctor`及help/version；`lab`只管理自有Jupyter，不启动MCP/MLflow附带服务。
 
-TL0.3.5真实构建范围为Mac arm64、Windows AMD64、Linux x64的CP310–314及Linux ARM64 CP313。Linux CP313+Storea8+NA2rc7全新安装/RECORD/native/pip check已验；Mac CP312研究实物与独立资格已验，公开wheel执行字节一致；Windows/ARM另有构建和原生smoke，不外推为完整公网research环境。Store的其他平台构建资格、自然venue和KQ后端分别标注，不从TL wheel标签外推。KQ Windows桥未实现/LinuxARM未验，不表示整个TL不支持Windows或ARM。
+真实构建范围为Mac arm64、Windows AMD64、Linux x64的CP310–314及Linux ARM64 CP313。Linux CP313+Storea8+NA2rc7全新安装/RECORD/native/pip check已验；Mac CP312研究实物与独立资格已验，公开wheel执行字节一致；Windows/ARM另有构建和原生smoke，不外推为完整公网research环境。Store的其他平台构建资格、自然venue和KQ后端分别标注，不从TL wheel标签外推。KQ Windows桥未实现/LinuxARM未验，不表示整个TL不支持Windows或ARM。
 
 公开用户通过`bt.stores.NautilusStore`配置，普通`bt.Strategy`后唯一`cerebro.run(monitor=...)`；不导入内部runtime或调用`Store.run`。二字段monitor仅endpoint与AccessKey pair，可信发现失败保本地原件。完整例子见[公开模板](examples/live/ctrader_monitor.py)，边界与历史差异见[更新日志](CHANGELOG.md)。真实Sender/归档roundtrip仍单独验收，不把发行当投递成功。 正式cTrader a8执行当前只接普通Market IOC/typed close；通用NA条件单/订单组资格不外推到此适配器。
 
 ## 快速上手
 
-以下快速上手示例调用 TradingView、TDX 指标和报表，请先安装 `pip install "trade-learn[research]==0.5.2"`。单标的时间序列因子评估见 [Research 指南](./docs/guides/research.md)。
+以下快速上手示例调用 TradingView、TDX 指标和报表，请先安装 `pip install "trade-learn[research]"`。单标的时间序列因子评估见 [Research 指南](./docs/guides/research.md)。
 
 **Lite——最短路径**（适合快速验证、教学、多资产目标权重）：
 

@@ -7,14 +7,14 @@
 
 ## [Unreleased]
 
-## [0.7.0] - 未发布
+## [0.7.0] - 待发布
 
 ### 升级必读(改名与行为对照,不留别名)
 
 | 旧写法 | 新写法 |
 |---|---|
 | Lite `self.start_on_day(n)`(n 其实是 bar 序号) | `self.start_on_bar(n)`;按日期用 `Backtest(trade_start_date=...)`。调用旧名直接报错并提示新名 |
-| 回测里 `cerebro.run(monitor=...)` 报 `remote monitor requires a Store-owned native driver` | 回测直接忽略 `monitor`(`True`/`False`/`{...}` 都行),同一份脚本既能回测也能实盘;实盘行为不变 |
+| 回测里 `cerebro.run(monitor=...)` 报 `remote monitor requires a Store-owned native driver` | 仅回测且没有实时数据源时忽略 `monitor`(`True`/`False`/`{...}` 都行),同一份脚本既能回测也能实盘;有 `is_live` 数据却没有 Store 时仍报原错 |
 | 示例 `examples/research/index_enhance_lite_live.py`、`index_enhance_engine_live.py`(只转发,不做实盘) | 删除;用 `index_enhance_lite.py`、`index_enhance_engine.py` |
 | 文档里 `from tradelearn.engine.stores import NautilusStore` | 文档与示例统一 `bt.stores.NautilusStore`(两个路径仍是同一个类,代码未删) |
 
@@ -22,6 +22,12 @@
 
 - 默认日志目录 `.tradelearn/nautilus` 收成一个常量 `leafquant_monitor.log.root.DEFAULT_STATE_DIR`,`NautilusStore` 与 `tradelearn logs` 共用。
 - 文档:默认写本机日志以 `strategy-logs.md` 为准,删掉“普通策略默认不记录”与 `monitor=True` 的旧说法;点差在 Lite(比例)与 Engine(价格绝对值)的单位并排写清;`periods`(每年观测数)与 `timeframe`(bar 周期)用词区分。
+
+### 文档
+
+- README（中/英/日/zh）与 quickstart 不再写死版本号与 `tl-store` 版本（徽章改为 PyPI 动态徽章，安装命令不加 `==`）；新增测试 `tests/test_docs_versions.py` 防再过期。
+- `docs/guides/query-api.md`：单次上限 3 秒、超时 HTTP 504 `QUERY_TIMEOUT`；`describe()["metrics"]["bindings"]` 的新形状（`name`/`strategy_id`/`metric_strategy`）与 `metrics()` 完整示例（`strategy` 标签 = `metric_strategy`，原生 ID 在 `business_strategy_id`）；`logs()` 行；SQL 示例补 `generation`；`records` 的关键字参数；`views()` 返回键；导航标签。
+- `docs/guides/data.md`：复权取值词表（各家 `none` 的实际含义）与频率写法说明。
 
 ## [0.6.1] - 2027-01-01
 
