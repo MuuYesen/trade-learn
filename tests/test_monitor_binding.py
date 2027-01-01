@@ -182,10 +182,36 @@ def test_an_expired_or_overlong_registration_is_still_refused_and_says_so(monkey
         module.resolve(KEYS, 'SampleMomentum')
 
 
-def test_without_a_platform_time_the_rejection_names_the_clock_skew(monkeypatch):
+def test_a_challenge_without_date_says_the_platform_time_is_missing(monkeypatch):
     from leafquant_monitor.bootstrap import MonitorBindingRejected
-    module, _, _ = platform(monkeypatch, 10, date=False)
-    with pytest.raises(MonitorBindingRejected, match='本机时间与平台相差'):
+    module, _, _ = platform(monkeypatch, 45, date=False)
+    with pytest.raises(MonitorBindingRejected, match='平台响应没有时间，无法核对本机时间'):
+        module.resolve(KEYS, 'SampleMomentum')
+
+
+def test_a_binding_without_date_says_the_platform_time_is_missing(monkeypatch):
+    from email.utils import formatdate
+
+    from leafquant_monitor import _monitor_binding as module
+    from leafquant_monitor.bootstrap import MonitorBindingRejected
+    server = time.time() + 45
+
+    class ChallengeDated(Response):
+        def getheader(self, name, default=None):
+            if name.lower() == 'date':
+                return formatdate(server, usegmt=True)
+            return super().getheader(name, default)
+
+    class BindingUndated(Response):
+        def getheader(self, name, default=None):
+            if name.lower() == 'date':
+                return None
+            return super().getheader(name, default)
+
+    answer = binding() | dict(expires_at=int(server) + 60)
+    monkeypatch.setattr(module.http.client, 'HTTPSConnection',
+                        transport([ChallengeDated(challenge()), BindingUndated(answer)], []))
+    with pytest.raises(MonitorBindingRejected, match='平台响应没有时间，无法核对本机时间'):
         module.resolve(KEYS, 'SampleMomentum')
 
 

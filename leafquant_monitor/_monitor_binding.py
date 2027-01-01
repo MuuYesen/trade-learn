@@ -49,11 +49,18 @@ def _clock_reject(seconds):
         f'local clock differs from the platform by {n} s; calibrate the system clock')
 
 
-def _corrected_now(server_time, *, estimate=None):
+def _missing_date_reject():
+    from .bootstrap import MonitorBindingRejected
+    raise MonitorBindingRejected(
+        '平台响应没有时间，无法核对本机时间；日志保留在本地，远程发送关闭 / '
+        'platform response has no time; cannot check the local clock')
+
+
+def _corrected_now(server_time):
     """Local time shifted by the platform Date offset. Missing Date or >5 min skew is a hard reject."""
     local = time.time()
     if server_time is None:
-        _clock_reject(0 if estimate is None else estimate - local)
+        _missing_date_reject()
     skew = server_time - local
     if abs(skew) > 300:
         _clock_reject(skew)
@@ -163,10 +170,7 @@ def resolve(credentials, strategy_id):
         challenge,challenged_at=_post('/api/monitor/challenge',scope,deadline)
         proof=_sign(credentials,challenge,at=_corrected_now(challenged_at))
         result,answered_at=_post('/api/monitor/binding',{'scope':scope,'proof':proof},deadline)
-        estimate=None
-        if type(result.get('expires_at')) is int:
-            estimate=result['expires_at']-60
-        now=_corrected_now(answered_at, estimate=estimate)
+        now=_corrected_now(answered_at)
         if abs(now-time.time())>5:
             logging.getLogger(__name__).warning('本机时钟比平台%s %.0f 秒（请校时） / local clock is %.0f s %s the platform',
                                                 '慢' if now>time.time() else '快',abs(now-time.time()),
