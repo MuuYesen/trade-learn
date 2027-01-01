@@ -330,6 +330,8 @@ class Cerebro:
 
     def addcalendar(self, calendar: Any) -> None:
         from ._calendar import resolve_calendar
+        # the exchange calendar ID, when given as one: live runs declare it in the trading log
+        self._calendar_name = calendar if isinstance(calendar, str) else None
         self._tradingcal = resolve_calendar(calendar)
         self.calendars[:] = [] if self._tradingcal is None else [self._tradingcal]
 

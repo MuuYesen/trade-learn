@@ -171,7 +171,7 @@ def _assemble(strategy):
     version_ok = tradelearn.__version__ in supported or re.fullmatch(r'0\.5\.2rc\d+', tradelearn.__version__)
     if not version_ok or OBSERVER_API_VERSION != 1:
         raise RuntimeError(f"TradeLearn {', '.join(supported)} with observer API v1 required")
-    config = getattr(strategy, 'monitor_config', None)
+    config = getattr(strategy, '_tl_monitor_config', None)
     if not isinstance(config, TradeLogConfig):
         raise ValueError('explicit TradeLogConfig required before Runtime assembly')
     if sum(value is not None for value in (config.settings, config.logger, config.logger_provider)) != 1:
@@ -231,5 +231,4 @@ def _timing_submissions(strategy):
 
 class TradeLogStrategy(Strategy):
     """Business callbacks belong entirely to TradeLearn, including no-super users."""
-    monitor_config = None
     strategy_observer_factories = (_assemble, _errors, _timing_callbacks, _timing_submissions)

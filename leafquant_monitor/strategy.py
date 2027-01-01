@@ -192,7 +192,15 @@ class TradeLogStrategy(Strategy):
         from .log.declared import FIELDS, declared_registry_fields
         from .log.derived import derived_registry_fields
         declarations = self.logger.settings.declarations
-        fields = derived_registry_fields(declarations.get('calendar'), self._monitor_instruments())
+        instruments = self._monitor_instruments()
+        sending = self.logger.settings.sender_config is not None or getattr(self.logger, '_sender_pending', False)
+        if sending and not declarations.get('calendar'):
+            exchange_traded = sorted({type(i).__name__ for i in instruments} & {'Equity', 'FuturesContract', 'OptionContract'})
+            if exchange_traded:
+                raise ValueError(f'{", ".join(exchange_traded)} trade on an exchange calendar: add '
+                                 'cerebro.addcalendar("XNYS") (or the data feed\'s calendar) / '
+                                 '股票、期货要写交易所日历：cerebro.addcalendar("XNYS")')
+        fields = derived_registry_fields(declarations.get('calendar'), instruments)
         fields.update({k: v for k, v in declarations.items() if k in FIELDS})
         fields = declared_registry_fields(**fields)
         if fields:

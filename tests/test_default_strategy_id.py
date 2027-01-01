@@ -38,7 +38,8 @@ def test_a_second_live_run_of_one_class_without_an_id_is_refused(tmp_path, monke
     import fcntl
     import os
     from pathlib import Path
-    directory = Path(os.environ["TRADELEARN_STRATEGY_ID_LOCK_DIR"])  # the suite's per-test lock directory
+    from tradelearn_runtime.store import NautilusStore
+    directory = Path(NautilusStore._strategy_id_lock_dir)  # the suite's per-test lock directory
     directory.mkdir(exist_ok=True)
     with open(directory / _lock_name("Twin"), "w") as held:  # another process running class Twin on the same account
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -75,7 +76,8 @@ def test_the_lock_is_machine_wide_by_default_and_same_name_still_refuses(tmp_pat
     semantic: a second claim of one name refuses, a different name does not, and release frees the name."""
     import tempfile
 
-    monkeypatch.delenv("TRADELEARN_STRATEGY_ID_LOCK_DIR")
+    from tradelearn_runtime.store import NautilusStore
+    monkeypatch.setattr(NautilusStore, "_strategy_id_lock_dir", None)
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
     first, second, other = _claimant("Dup"), _claimant("Dup"), _claimant("Other")
     first._claim_default_strategy_id()
@@ -93,7 +95,8 @@ def test_the_lock_is_machine_wide_by_default_and_same_name_still_refuses(tmp_pat
 
 
 def test_the_lock_directory_can_be_moved_for_isolation(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRADELEARN_STRATEGY_ID_LOCK_DIR", str(tmp_path / "private"))
+    from tradelearn_runtime.store import NautilusStore
+    monkeypatch.setattr(NautilusStore, "_strategy_id_lock_dir", str(tmp_path / "private"))
     store = _claimant("Moved")
     store._claim_default_strategy_id()
     assert (tmp_path / "private" / _lock_name("Moved")).exists()
@@ -129,7 +132,8 @@ def test_two_live_runs_of_one_non_ascii_class_are_refused_like_any_other(tmp_pat
     import os
     from hashlib import sha256
     from pathlib import Path
-    directory = Path(os.environ["TRADELEARN_STRATEGY_ID_LOCK_DIR"])
+    from tradelearn_runtime.store import NautilusStore
+    directory = Path(NautilusStore._strategy_id_lock_dir)
     directory.mkdir(exist_ok=True)
     with open(directory / _lock_name("S-" + sha256("动量".encode()).hexdigest()[:8]), "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
