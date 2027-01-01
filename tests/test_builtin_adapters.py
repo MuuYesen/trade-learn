@@ -39,6 +39,7 @@ def test_the_same_calls_assemble_an_official_node_without_connecting(name):
     ("ibkr", dict(account="DU1"), "要写明参数 demo"),
     ("ibkr", dict(account="U1234567", demo=True), "与账户号"),
     ("binance", dict(account="a", testnet=True), "已改名为 demo"),
+    ("ibkr", dict(account="DU1", practice=True), "已改名为 demo"),
     ("binance", dict(account="a", demo=True, api_key="k"), "写在 credentials 里"),
     ("binance", dict(account="a", demo=True, credentials={"api_key": "k"}), "credentials 要写成"),
     ("okx", dict(account="a", demo=True, credentials=KEYS), "passphrase"),

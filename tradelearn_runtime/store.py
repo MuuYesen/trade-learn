@@ -34,6 +34,28 @@ def with_cache_purge(config):
     return type(config)(**values)
 
 
+def _reject_old_adapter_names(adapter, given):
+    """Old simple-adapter names fail here with the new spelling, before the adapter package loads."""
+    renamed = {'practice': 'demo', 'testnet': 'demo', 'sandbox': 'demo'}
+    for name in given:
+        if name in renamed:
+            raise ValueError(
+                f'{adapter} 的参数 {name} 已改名为 demo：模拟环境写 demo=True，实盘写 demo=False')
+    if adapter == 'ctrader':
+        wanted = ('{"client_id": ..., "client_secret": ..., '
+                  '"access_token": ..., "refresh_token": ...}')
+        for name in ('client_id', 'client_secret', 'access_token', 'refresh_token'):
+            if name in given:
+                raise ValueError(f'ctrader 的 {name} 写在 credentials 里：credentials={wanted}')
+    if adapter == 'mt5':
+        if 'server' in given:
+            raise ValueError('mt5 不接受参数 server；服务器名由网关 hello 回报 account_server')
+        for name in ('token', 'data_token', 'trade_token'):
+            if name in given:
+                raise ValueError(
+                    f'mt5 的 {name} 写在 credentials 里：credentials={{"data_token": ..., "trade_token": ...}}')
+
+
 class _Disconnected:
     def __getattr__(self, name):
         raise RuntimeError('NautilusStore is not started')
@@ -165,6 +187,7 @@ class NautilusStore:
                     or account_provider is not None or routed_execution is not None):
                 raise ValueError('independent adapter config owns native assembly parameters')
             from tradelearn_runtime._adapters import resolve
+            _reject_old_adapter_names(adapter, adapter_parameters)
             binding = resolve(adapter)(config, **adapter_parameters)
             if not isinstance(binding, dict) or binding.get('api_version') != 2:
                 raise TypeError('adapter assembly API 2 mapping required')
@@ -792,6 +815,8 @@ class NautilusStore:
                 return descriptor['source']
         # No descriptor: the adapter's own name, e.g. nautilus_trader.adapters.binance -> BINANCE.
         name = parts[2] if parts[:2] == ['nautilus_trader', 'adapters'] and len(parts) > 2 else parts[0]
+        if name == '__main__':
+            raise ValueError('自建适配器请写 monitor={"source": ...}：工厂写在脚本里时来源会变成 __MAIN__')
         return name.upper()
 
     @staticmethod
