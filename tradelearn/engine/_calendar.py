@@ -8,8 +8,12 @@ def resolve_calendar(value):
     if isinstance(value,type):
         value=value()
     if isinstance(value,str):
-        import pandas_market_calendars as calendars
-        value=calendars.get_calendar(value)
+        try:
+            import pandas_market_calendars as calendars
+        except ImportError:      # a live install has exchange_calendars (the monitoring dependency) only
+            value=_ExchangeCalendar(value)
+        else:
+            value=calendars.get_calendar(value)
     if not callable(getattr(value,'schedule',None)):
         raise TypeError('calendar must provide schedule(day, tz)')
     if callable(getattr(value,'valid_days',None)):
@@ -31,6 +35,20 @@ class CalendarTimezone(tzinfo):
         return self.zone.tzname(value.replace(tzinfo=self.zone) if value is not None else None)
     def fromutc(self,value):
         return self.zone.fromutc(value.replace(tzinfo=self.zone)).replace(tzinfo=self)
+
+
+class _ExchangeCalendar:
+    """The same session table shape from ``exchange_calendars``."""
+    def __init__(self,name):
+        import exchange_calendars
+        self._calendar=exchange_calendars.get_calendar(name)
+
+    def schedule(self,start_date,end_date):
+        table=self._calendar.schedule.loc[str(start_date):str(end_date)]
+        return table.rename(columns={'open':'market_open','close':'market_close'})
+
+    def valid_days(self,start_date,end_date):
+        return self.schedule(start_date,end_date).index
 
 
 class _MarketCalendar:

@@ -254,7 +254,7 @@ def test_official_bar_replay_uses_one_runtime_and_existing_params(tmp_path, monk
 
     if logged and not risk_sizing:
         assert business.monitor_logger is a._host.logger
-        assert business.monitor_config.context['run_id'] == a._host.logger.run_id
+        assert business._tl_monitor_config.context['run_id'] == a._host.logger.run_id
     else:
         assert not hasattr(business, 'monitor_logger')
         assert not hasattr(a._host, 'logger') or a._host.logger is None
@@ -285,9 +285,9 @@ def test_tradelog_strategy_no_super_has_generated_local_context(tmp_path, monkey
     monkeypatch.setattr(a, '_build_node', lambda: node)
     [business] = engine.run()
     assert isinstance(business, Business)
-    assert Business.monitor_config is None
-    assert business.monitor_config.context['run_id'] == a._host.logger.run_id
-    assert business.monitor_config.context['environment'] == 'paper'
+    assert "_tl_monitor_config" not in vars(Business)
+    assert business._tl_monitor_config.context['run_id'] == a._host.logger.run_id
+    assert business._tl_monitor_config.context['environment'] == 'paper'
     assert a._host.logger.sender is None
 
 
@@ -437,8 +437,8 @@ def test_engine_monitor_assembles_one_logger_and_joins_sender(tmp_path, monkeypa
     assert isinstance(business, Business)
     assert business.observed_period == 3 and business.started
     assert business.monitor_logger is a._host.logger
-    assert business.monitor_config.context['run_id'] == a._host.logger.run_id
-    assert 'monitor_config' not in vars(Business)
+    assert business._tl_monitor_config.context['run_id'] == a._host.logger.run_id
+    assert '_tl_monitor_config' not in vars(Business)
     from tradelearn.core.strategy_events import observation_failures
     assert observation_failures(business).total == 0
 
