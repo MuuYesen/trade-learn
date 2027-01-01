@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 待发布
+
+### 文档
+
+- README（中/英/日/zh）与 quickstart 不再写死版本号与 `tl-store` 版本（徽章改为 PyPI 动态徽章，安装命令不加 `==`）；新增测试 `tests/test_docs_versions.py` 防再过期。
+- `docs/guides/query-api.md`：单次上限 3 秒、超时 HTTP 504 `QUERY_TIMEOUT`；`describe()["metrics"]["bindings"]` 的新形状（`name`/`strategy_id`/`metric_strategy`）与 `metrics()` 完整示例（`strategy` 标签 = `metric_strategy`，原生 ID 在 `business_strategy_id`）；`logs()` 行；SQL 示例补 `generation`；`records` 的关键字参数；`views()` 返回键；导航标签。
+- `docs/guides/data.md`：复权取值词表（各家 `none` 的实际含义）与频率写法说明。
+
 ## [0.6.1] - 2027-01-01
 
 ### 修复:币安/Bybit/OKX 合约账户权益漏计浮动盈亏

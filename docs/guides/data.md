@@ -173,6 +173,21 @@ DataExplorer 的报告表格快照按数据/索引/列类型/来源属性与内�
 
 Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取复用Dataset。Provider获取、缓存TTL/恢复、本地Dataset查询与策略Feed仍分层，不自动联网补数或修原数据。时间筛选共用UTC转换；Provider保原整日end包含全天，本地查询end为精确包含端点，Feed保自己的BT日期与时区语义。DuckDB先校验完整OHLCV再投影，单选close不能掩盖非法high/low；未知字段与空symbol列表明确拒绝。完整训练/推理链路见[研究指南](research.md)。
 
+### 复权与频率词表（各数据源实际取值）
+
+不同数据源对“复权”用的参数名与取值不同，`none` 的含义也不同。**不要跨数据源直接比较价格水平。**
+
+| 数据源（入口） | 参数 | 取值 | `none` 的实际含义 |
+|---|---|---|---|
+| TDX `history_ohlc` | 无（固定 `none`） | — | 不复权（`attrs["adjust"] == "none"`） |
+| TradingView `history_ohlc` | 无（固定 `none`） | — | 不复权 |
+| TradingView `history_window` / `resolve_symbol` | `adjustment=`（默认 `"splits"`） | `none` / `splits` / `dividends` | 不复权；**默认是拆股复权，与 `history_ohlc` 不同** |
+| Tushare `history_ohlc` / `security_daily` | `adjust=`（默认 `"none"`） | `none` / `pre` / `post` | 原始不复权价；`pre` 锚定到请求结束日（可用 `anchor=` 改），`post` 按复权因子 |
+| Sharadar `security_daily` | `adjust=`（默认 `"none"`） | `none` / `post`（无 `pre`，传入报错） | **拆股已复权价，不是原始价**；`post` = `closeadj`（含分红再投资）缩放 OHLC |
+| 标准 Bars `normalize_bars` | `adjust=`（默认 `"pre"`） | `pre` / `post` / `none` | 各 Provider 显式传入自己的值，`attrs["adjust"]` 记录 |
+
+频率写法也区分大小写：`1m` = 一分钟，`1M` = 月；`M` / `monthly` 只有 TDX 与 TradingView 接受（归一为 `1M`），Tushare 只接受 `1d` / `1w` / `1M`，Sharadar 只有日线。TradingView 的分辨率写法（`60`、`1D`、`1W`）只出现在 `history_window` 与报告 `timeframe`，与 `freq` 不是同一套。
+
 <a id="market-reference-data"></a>
 
 ## 市场参考数据
