@@ -474,3 +474,13 @@ def test_risk_sizer_requires_account_provider_before_building_node(tmp_path, mon
     monkeypatch.setattr(a, "_build_node", lambda: pytest.fail("missing provider reached node build"))
     with pytest.raises(ValueError, match="RiskSizer requires an authoritative account provider"):
         engine.run(monitor=False)
+
+
+@pytest.mark.parametrize("name", ["monitor_calendar", "monitor_display_name"])
+def test_a_backtrader_strategy_with_a_former_class_setting_is_refused(name):
+    pytest.importorskip("nautilus_trader")
+    from tradelearn import engine as bt
+    from tradelearn_runtime.store import NautilusStore
+    value = SimpleNamespace(strategy_spec=(type("Old", (bt.Strategy,), {name: "x"}), (), {}))
+    with pytest.raises(ValueError, match=f"{name} is not a class setting"):
+        NautilusStore._make_host(value, SimpleNamespace(datas=[]))

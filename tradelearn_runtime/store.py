@@ -610,7 +610,11 @@ class NautilusStore:
         parameters = dict(parameters)
         monitor = None
         sender_factory = None
+        from leafquant_monitor.strategy import _REMOVED_CLASS_SETTINGS
         from leafquant_monitor.tradelearn import TradeLogStrategy
+        for name, instead in _REMOVED_CLASS_SETTINGS.items():   # written on a Backtrader strategy: refuse, never ignore
+            if any(name in base.__dict__ for base in strategy_cls.__mro__):
+                raise ValueError(f'{name} is not a class setting any more: {instead} / {name} 不再写在类里：{instead}')
         if getattr(self, '_monitor_disabled', False):
             if issubclass(strategy_cls, TradeLogStrategy):
                 raise ValueError('monitor=False conflicts with a TradeLogStrategy, which always logs')
