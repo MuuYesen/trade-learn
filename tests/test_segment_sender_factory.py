@@ -76,14 +76,19 @@ def test_factory_does_not_enable_unconfigured_sender(tmp_path):
         TradeLogger(replace(settings(tmp_path),sender_config=None),recorder=Recorder(),sender_factory=lambda *a:None)
 
 
-def test_stop_while_provider_waits_never_constructs_or_sends(tmp_path,monkeypatch):
+def test_stop_while_provider_waits_still_constructs_and_drains(tmp_path,monkeypatch):
     import leafquant_monitor.sender as module
     entered=threading.Event();release=threading.Event();constructed=[]
     def provider():entered.set();release.wait(2);return object()
-    monkeypatch.setattr(module,'SegmentSender',lambda *a:constructed.append(a))
+    class Segment:
+        def __init__(self,*a):constructed.append(a)
+        def send_once(self,deadline=None):return 0
+        def maintenance_error(self):return None
+        def close(self):pass
+    monkeypatch.setattr(module,'SegmentSender',Segment)
     sender=BackgroundSender(settings(tmp_path),client_factory=provider,queue_url='fixed',interval=.01)
     sender.start();assert entered.wait(1);sender.stop.set();release.set();sender.close()
-    assert constructed==[]
+    assert constructed
 
 
 def test_factory_error_reopens_same_outbox_and_retries_same_event(tmp_path,monkeypatch):
@@ -92,10 +97,11 @@ def test_factory_error_reopens_same_outbox_and_retries_same_event(tmp_path,monke
     class Segment:
         def __init__(self,cfg,client,url):
             assert cfg.state_dir==str(tmp_path) and url=='fixed';self.client=client
-        def send_once(self):
+        def send_once(self,deadline=None):
             attempts.append('immutable-event-1')
             if self.client==1:raise TimeoutError('unknown acknowledgement')
             complete.set();return 1
+        def maintenance_error(self):return None
         def close(self):closed.append(self.client)
     def provider():calls.append(len(calls)+1);return calls[-1]
     monkeypatch.setattr(module,'SegmentSender',Segment)
@@ -103,7 +109,7 @@ def test_factory_error_reopens_same_outbox_and_retries_same_event(tmp_path,monke
     sender.start()
     try:assert complete.wait(.5)
     finally:sender.close()
-    assert calls==[1,2] and attempts[:2]==['immutable-event-1']*2 and closed==[1,2]
+    assert calls[:2]==[1,2] and attempts[:2]==['immutable-event-1']*2 and closed[:2]==[1,2]
 
 
 def test_real_outbox_unknown_ack_reloads_provider_without_changing_event(tmp_path,monkeypatch):

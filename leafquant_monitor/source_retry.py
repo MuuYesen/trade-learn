@@ -34,12 +34,14 @@ class RetryingSourceFileSender(SourceFileSender):
         row=self.db.execute("SELECT m.value FROM source_files f JOIN file_sender_meta m ON m.key=('source-retry-error:'||f.producer||':'||f.file_id) WHERE f.producer=? AND f.verified=0 ORDER BY f.file_id LIMIT 1",(self.producer_id,)).fetchone()
         return json.loads(row[0])['code'] if row else None
 
-    def send_once(self,limit=256):
+    def send_once(self,limit=256,deadline=None):
         # Prioritize unsent originals: retry cannot consume their bounded budget
         # or advance a retry sweep while their first delivery is still pending.
+        if deadline is not None and time.monotonic()>=deadline:
+            return 0
         if not self.db.execute('SELECT 1 FROM source_pending LIMIT 1').fetchone():
             self.retry_once()
-        return super().send_once(limit=limit)
+        return super().send_once(limit=limit,deadline=deadline)
 
     def retry_once(self,*,now=None):
         now=time.time() if now is None else now

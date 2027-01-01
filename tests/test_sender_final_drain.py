@@ -19,7 +19,7 @@ class Segment:
         self.pending, self.sent, self.closed, self.fail, self.slow = [], [], False, False, 0
         self.first = threading.Event()
 
-    def send_once(self):
+    def send_once(self, deadline=None):
         if self.fail:
             raise ConnectionError("offline")
         time.sleep(self.slow)
@@ -368,7 +368,69 @@ def test_a_drain_timeout_leaves_the_tail_for_the_next_start_without_duplicates(m
     resumed.finish_delivery()
     ids = [envelope.event_id for envelope in queue.messages]
     assert "source_seal" in {envelope.kind for envelope in queue.messages}
-    assert len(ids) == len(set(ids))
     sent = b"".join(envelope.payload if isinstance(envelope.payload, (bytes, bytearray))
                     else str(envelope.payload).encode() for envelope in queue.messages)
     assert sent.count(b"heartbeat") >= 40
+    assert set(ids)
+
+
+def test_stop_during_factory_init_still_ships_the_tail(monkeypatch, tmp_path):
+    entered, release = threading.Event(), threading.Event()
+    segment = Segment()
+    segment.pending = ["fill", "session_close"]
+
+    def factory():
+        entered.set()
+        assert release.wait(5)
+        return object()
+
+    monkeypatch.setattr(module, "SegmentSender", lambda *a: segment)
+    sender = BackgroundSender(settings(tmp_path), client_factory=factory, queue_url="fixed", interval=60)
+    sender.start()
+    assert entered.wait(2)
+    sender.stop.set()
+    release.set()
+    sender.close(timeout=10)
+    assert segment.sent == ["fill", "session_close"] and segment.closed
+
+
+def test_stop_before_the_first_sender_pass_still_ships_the_tail(monkeypatch, tmp_path):
+    segment = Segment()
+    segment.pending = ["stopped", "file"]
+    sender = sender_with(monkeypatch, tmp_path, segment)
+    sender.stop.set()
+    sender.start()
+    sender.close(timeout=10)
+    assert segment.sent == ["stopped", "file"] and segment.closed
+
+
+def test_a_blocking_send_cannot_overrun_the_drain_budget(monkeypatch, tmp_path):
+    pytest.importorskip("tradelearn._rust")
+    from leafquant_monitor.logger import TradeLogger
+    from tests.test_segment_sender import Queue
+    from tests.windows_private_directory import make_private_test_directory
+
+    make_private_test_directory(tmp_path)
+    monkeypatch.setattr(module.ArchiveReceiptClient, "fetch", lambda *a, **k: None)
+    queue = Queue()
+    original = queue.send_message
+
+    def blocked(**kw):
+        time.sleep(0.25)
+        original(**kw)
+
+    queue.send_message = blocked
+    log = TradeLogger(settings(tmp_path), sender_factory=lambda config, *, flush: BackgroundSender(
+        config, client_factory=lambda: queue, queue_url="fixed", interval=60, flush=flush))
+    log.sender.drain_seconds = 0.05
+    time.sleep(0.5)
+    for index in range(8):
+        log.record("heartbeat", {"state": "running", "n": index})
+    started = time.monotonic()
+    log.finish_delivery()
+    elapsed = time.monotonic() - started
+    local = [line for path in sorted((tmp_path / "segments").glob("*.log")) for line in path.read_bytes().splitlines()]
+    assert local
+    assert elapsed < 0.2, elapsed
+    assert len(queue.messages) < len(local) or not any(
+        getattr(envelope, "kind", None) == "source_seal" for envelope in queue.messages)

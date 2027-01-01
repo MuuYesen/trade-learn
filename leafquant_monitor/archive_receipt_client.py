@@ -18,7 +18,7 @@ class ArchiveReceiptClient:
         self.factory=connection_factory or http.client.HTTPSConnection
         self.context=ssl.create_default_context()
 
-    def fetch(self,seal_event_id,token):
+    def fetch(self,seal_event_id,token,timeout=5):
         if not isinstance(seal_event_id,str) or re.fullmatch('[0-9a-f]{64}',seal_event_id) is None:
             raise ValueError('exact seal event id required')
         if not isinstance(token,str) or re.fullmatch('[A-Za-z0-9_-]{43}',token) is None:
@@ -26,7 +26,9 @@ class ArchiveReceiptClient:
         raw=base64.b64decode(token+'=',altchars=b'-_',validate=True)
         if len(raw)!=32 or base64.urlsafe_b64encode(raw).decode().rstrip('=')!=token:
             raise ValueError('canonical receipt capability required')
-        connection=self.factory(self.host,self.port,timeout=5,context=self.context)
+        if not isinstance(timeout,(int,float)) or timeout<=0:
+            raise TimeoutError('receipt fetch budget exhausted')
+        connection=self.factory(self.host,self.port,timeout=timeout,context=self.context)
         try:
             connection.request('GET','/v1/archive-receipts/'+seal_event_id,
                                headers={'Authorization':'Bearer '+token,'Accept':'application/json'})

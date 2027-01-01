@@ -35,6 +35,31 @@ def _is_access_denied(exc):
     response = getattr(exc, 'response', None)
     return isinstance(response, dict) and (response.get('Error') or {}).get('Code') == 'AccessDenied'
 
+
+def call_until(deadline, fn):
+    """Run ``fn`` only inside the remaining stop budget. A call that overruns is abandoned; its result stays unconfirmed."""
+    if deadline is None:
+        return fn()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('monitor sender stop budget exhausted')
+    box = {}
+
+    def run():
+        try:
+            box['value'] = fn()
+        except Exception as exc:
+            box['error'] = exc
+
+    worker = threading.Thread(target=run, name='leafquant-sqs-deadline', daemon=True)
+    worker.start()
+    worker.join(remaining)
+    if worker.is_alive():
+        raise TimeoutError('monitor sender stop budget exhausted')
+    if 'error' in box:
+        raise box['error']
+    return box.get('value')
+
 from ._diagnostics import LogDiagnostics
 from .recovery import RecoveryIndex
 from .publications import source_publication, retire_source_sidecars
@@ -127,18 +152,24 @@ class SegmentSender:
                             business_start=self._migration_start(path),native_time_anchor=anchor,
                             publication=publication)
 
-    def send_once(self):
+    def send_once(self, deadline=None):
         # Existing proven segments can be retired before admitting new ones.
         # A receipt outage must not stop already durable messages being sent.
         receipt_error = None
         try:
-            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve)
+            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline)
         except Exception as exc:
             receipt_error = exc
+        if deadline is not None and time.monotonic() >= deadline:
+            if receipt_error is not None:
+                raise receipt_error
+            return 0
         self._retire_source_metadata()
-        sent=self.outbox.send_once()
+        sent=self.outbox.send_once(deadline=deadline)
         bad={}
         for path in sorted((self.root/'segments').glob('*.log')):
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             try:
                 if path.is_symlink() or not re.fullmatch(r'[a-f0-9]{32}-[0-9]{20}\.log',path.name):
                     raise ValueError('unexpected sealed segment identity')
@@ -152,8 +183,9 @@ class SegmentSender:
                         'sealed segment %s cannot be captured and stays in place (%s); later segments continue',
                         path.name,type(exc).__name__)
         self._bad_segments=bad
-        sent+=self.outbox.send_once()
-        self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve)
+        sent+=self.outbox.send_once(deadline=deadline)
+        if deadline is None or time.monotonic() < deadline:
+            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline)
         if receipt_error is not None:
             raise receipt_error
         return sent
@@ -269,19 +301,21 @@ class BackgroundSender:
         self.thread = threading.Thread(target=self._run, name='leafquant-sqs-sender', daemon=True)
         self.thread.start()
 
+    def _open_sender(self, deadline=None):
+        """The one SQS client + outbox construction path, including a stop that arrives during startup."""
+        if self.factory is None:
+            sqs, url = call_until(deadline, lambda: client_from_config(self.settings.sender_config))
+        else:
+            sqs, url = call_until(deadline, self.factory), self.queue_url
+        return SegmentSender(self.settings, sqs, url)
+
     def _run(self):
         sender = None
         try:
             while not self.stop.is_set():
                 try:
                     if sender is None:
-                        if self.factory is None:
-                            sqs, url = client_from_config(self.settings.sender_config)
-                        else:
-                            sqs, url = self.factory(), self.queue_url
-                            if self.stop.is_set():
-                                break
-                        sender = SegmentSender(self.settings, sqs, url)
+                        sender = self._open_sender()
                     if self.factory is not None and self.stop.is_set():
                         break
                     flush_error = None
@@ -354,20 +388,27 @@ class BackgroundSender:
                 self.stop.wait(DENIED_RETRY_SECONDS[min(self._denied_streak, len(DENIED_RETRY_SECONDS)) - 1]
                                if self._denied_streak else self.interval)
         finally:
+            if self.stop.is_set() and not self._denied_streak:
+                deadline = time.monotonic() + self.drain_seconds
+                try:
+                    if sender is None:
+                        sender = self._open_sender(deadline)
+                    self._drain(sender, deadline)
+                except Exception as exc:
+                    self._state.update(error=type(exc).__name__, error_reason=_safe_error_reason(exc), stalled=True,
+                                       checked_at=time.time())
+                    self._record_error_log(type(exc).__name__, self._state['error_reason'])
             if sender is not None:
-                if self.stop.is_set() and not self._denied_streak:
-                    self._drain(sender)
                 sender.close()
             self._state['running'] = False
             self._write_health_file()
 
-    def _drain(self, sender):
+    def _drain(self, sender, deadline):
         """The logger seals its last segment before it asks the sender to stop: ship what is left, for a bounded time.
         Anything not sent (offline, too slow) stays in the local log and outbox and goes out on the next start."""
-        deadline = time.monotonic() + self.drain_seconds
         try:
             while time.monotonic() < deadline:
-                count = sender.send_once()
+                count = sender.send_once(deadline=deadline)
                 if not count:
                     return
                 self._state['sent'] += count
