@@ -119,7 +119,7 @@ store = NautilusStore(config, data_factories=data_factories, exec_factories=exec
 |---|---|
 | `NautilusStore(config=None, *, adapter=None, data_factories=None, exec_factories=None, strategy_config=None, state_dir=None, account_provider=None)` | `config` 为官方 `LiveNodeConfig`；factory 的键与对应 client config 的键完全匹配，并官方直接配置路径限定于固定NA版本清单及实际factory类型；独立适配器须显式选择已安装/注册的adapter，并校验API2、NA接口、配置及路由。此检查不是二进制来源认证。官方路径每Store恰好一个暴露account_id的exec config；独立路径由已选择的adapter从其权威配置派生，冲突时拒绝。连接、重连、路由、provider 等参数由官方配置拥有，不在 Store 重复定义。 |
 | `strategy_config` | 官方 `StrategyConfig`，省略时框架内的策略名取 `<策略类名>-001`（启动时按类名确定，无固定常量）；平台上按类名区分策略，见[策略日志](strategy-logs.md)。NA 执行身份/OMS 等放这里，业务参数仍放 `addstrategy(MyStrategy, *args, **parameters)`，沿用 TL `params` 与构造参数机制。 |
-| `getdata(bar_type=None, *, name=None, **parameters)` | 接收原生 `BarType` 或其字符串；标的、周期、价格类型、聚合来源由其唯一表达。默认 feed 名为 instrument ID。接收BT已有的 `tz/sessionstart/sessionend/calendar` 视图元数据；它们不重解释原生UTC输入。每标的仍只有一个原始Bar订阅；标准resample/replay可注册同源派生视图，不新增Tick回调、隐式补空秒或历史回填。 |
+| `getdata(bar_type=None, *, name=None, **parameters)` | 接收原生 `BarType` 或其字符串；标的、周期、价格类型、聚合来源由其唯一表达。默认 feed 名为 instrument ID。接收BT已有的 `tz/sessionstart/sessionend/calendar` 视图元数据；它们不重解释原生UTC输入。每标的仍只有一个原始Bar订阅；标准resample/replay可注册同源派生视图，不新增Tick回调、隐式补空秒或历史回填。要更长周期用 `cerebro.resampledata`。实盘把 1 秒线合成 1 分钟时，整分那根 1 秒线即使晚于整分时钟到达，也并入该分钟，不会再发一根相同时间标签的分钟线。 |
 | `getbroker()` | 返回该实例唯一的 `NautilusBroker`；启动时直接绑定 ExecutionHost，无 Store 逐笔转发。启动前读取现金/持仓显式失败。 |
 | `account_provider(cache, portfolio)` | 可选，沿用执行桥已有权威账户投影；涉及现金/权益读取时需要提供合格投影，缺失即拒绝，不推测余额等于权益。使用资格由具体来源验收。 |
 | `state_dir` | 本地状态根目录；按 trader/account/strategy 身份摘要隔离意图与日志。意图复用现有 `IntentJournal` 的独占锁与恢复检查，不是第二订单账本。重启须保留状态并完成原生订单核对，不能清空目录解除未知订单阻断。 |

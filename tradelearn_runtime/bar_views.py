@@ -246,15 +246,32 @@ class LiveResample:
                 if configured else _CalendarBarResampler(timeframe,compression,
                     source.p.timeframe,source.p.compression))
         self.pending = None
+        source_units = {TimeFrame.MicroSeconds:1000, TimeFrame.Seconds:1_000_000_000,
+                        TimeFrame.Minutes:60_000_000_000}
+        source_tf = recipe['source_period'].get('timeframe', TimeFrame.Days)
+        source_comp = recipe['source_period'].get('compression', 1)
+        self._source_period_ns = source_units.get(source_tf, 0) * int(source_comp)
 
     def next_check_ns(self):
         if self.pending is not None or self.builder._bar is None:return None
-        if hasattr(self.builder,'_end'):return self.builder._end
-        if (getattr(self.builder,'timeframe',TimeFrame.Days)>=TimeFrame.Days or
-                not self.builder.options['bar2edge']):return None
-        deadline=self.builder._label(True,boundary=True)
-        if self.builder._eos is not None:deadline=min(deadline,self.builder._eos)
-        return deadline if deadline>self.builder._last else None
+        if hasattr(self.builder,'_end'):
+            deadline=self.builder._end
+        elif (getattr(self.builder,'timeframe',TimeFrame.Days)>=TimeFrame.Days or
+                not self.builder.options['bar2edge']):
+            return None
+        else:
+            deadline=self.builder._label(True,boundary=True)
+            if self.builder._eos is not None:deadline=min(deadline,self.builder._eos)
+        if deadline<=self.builder._last:return None
+        # The source bar stamped at the bucket end belongs to this aggregate.
+        # If the previous source bar is exactly one source period earlier, that
+        # boundary bar may still be in flight; wait one source period before
+        # treating it as missing. A gap already larger than one source period
+        # still closes on the original deadline.
+        if (self._source_period_ns and
+                self.builder._last == deadline - self._source_period_ns):
+            return deadline + self._source_period_ns
+        return deadline
 
     def check(self,observed_ns):
         deadline=self.next_check_ns()
