@@ -7,12 +7,13 @@ import sys
 import time
 
 from .render import format_date_banner, render_lines
+from .root import DEFAULT_STATE_DIR
 
-DEFAULT_ROOT = Path('.tradelearn/nautilus')
+DEFAULT_ROOT = Path(DEFAULT_STATE_DIR)
 
 
 def find_files(paths):
-    """Segment files under the given files/directories; default: every strategy under ``.tradelearn/nautilus``."""
+    """Segment files under the given files/directories; default: every strategy under ``DEFAULT_STATE_DIR``."""
     roots = [Path(p) for p in paths] or [DEFAULT_ROOT]
     found = []
     for root in roots:
@@ -54,7 +55,7 @@ def show(lines, *, account=False, market=False, show_all=False, raw=False, run=N
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='tradelearn logs', description='Show the local strategy log (trades and errors by default).')
-    parser.add_argument('paths', nargs='*', help='log files or directories (default: .tradelearn/nautilus)')
+    parser.add_argument('paths', nargs='*', help=f'log files or directories (default: {DEFAULT_STATE_DIR})')
     parser.add_argument('--account', action='store_true', help='also show account snapshots')
     parser.add_argument('--market', action='store_true', help='also show bars and market health')
     parser.add_argument('--all', dest='show_all', action='store_true', help='show every record')
