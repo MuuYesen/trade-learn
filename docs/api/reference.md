@@ -22,7 +22,7 @@
 |---|---|---|---|
 | `tradelearn.lite` | Lightweight Tradelearn 1.x style API. | `Backtest`, `Strategy`, `Indicator`, `TargetOrderConstraints` | [Lite](reference/lite.md) |
 | `tradelearn.engine` | Backtrader-style advanced event-driven API. | `Cerebro`, `OptReturn`, `CommInfoBase`, `LineSeries`, `Order`, `Position`, `Sizer`, `Strategy`, `Trade`, `Indicator`, ... (+30) | [Engine](reference/engine.md) |
-| `tradelearn.data` | OHLCV data providers, caching, and resampling utilities. | `BarsCache`, `CacheEntry`, `CacheExpiredError`, `CacheMissError`, `DataExplorer`, `DataProvider`, `DuckDBBarsBackend`, `TdxProvider`, `TushareProvider`, `TradingViewProvider`, ... (+2) | [Data](reference/data.md) |
+| `tradelearn.data` | OHLCV data providers, caching, and resampling utilities. | `BarsCache`, `CacheEntry`, `CacheExpiredError`, `CacheMissError`, `DataExplorer`, `DataProvider`, `DuckDBBarsBackend`, `UnsupportedCapabilityError`, `UnsupportedOptionError`, `data_provider`, ... (+3) | [Data](reference/data.md) |
 | `tradelearn.indicators` | Qualified TA-Lib, TDX and TradingView indicators with stateful execution. | `DEFAULT_SOURCE`, `FunctionIndicator`, `Indicator`, `IndicatorState` | [Indicators](reference/indicators.md) |
 | `tradelearn.metrics` | Return, risk, drawdown, trade, and factor evaluation metrics. | `cash_flow_return`, `alpha`, `annual_return`, `autocorrelation`, `avg_loss`, `avg_win`, `beta`, `calmar`, `cum_returns`, `cvar`, ... (+25) | [Metrics](reference/metrics.md) |
 | `tradelearn.factor` | Alpha formulas and factor analysis tools. | `FactorAnalyzer`, `alphas` | [Factor](reference/factor.md) |
@@ -44,7 +44,7 @@
 
 ### [`tradelearn.data`](reference/data.md)
 
-`BarsCache`, `CacheEntry`, `CacheExpiredError`, `CacheMissError`, `DataExplorer`, `DataProvider`, `DuckDBBarsBackend`, `TdxProvider`, `TushareProvider`, `TradingViewProvider`, `Dataset`, `open_dataset`
+`BarsCache`, `CacheEntry`, `CacheExpiredError`, `CacheMissError`, `DataExplorer`, `DataProvider`, `DuckDBBarsBackend`, `UnsupportedCapabilityError`, `UnsupportedOptionError`, `data_provider`, `parse_date`, `Dataset`, `open_dataset`
 
 ### [`tradelearn.indicators`](reference/indicators.md)
 

@@ -138,13 +138,13 @@ class DataProvider:
     def index_weights(self, index, *, start, end):
         raise self._unsupported("index_weights")
 
-    def security_industry(self, symbol, *, as_of):
+    def security_industry(self, symbol, *, as_of, **legacy):
         raise self._unsupported("security_industry")
 
     def daily_basic(self, symbol, *, start, end):
         raise self._unsupported("daily_basic")
 
-    def members_on(self, as_of):
+    def members_on(self, as_of, **legacy):
         raise self._unsupported("members_on")
 
     # -- helpers ------------------------------------------------------------------------------------------------------------------------------------

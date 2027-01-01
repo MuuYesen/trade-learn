@@ -150,8 +150,9 @@ class SSGASPYProvider(DataProvider):
         """Read the exact dated snapshot. Missing dates raise FileNotFoundError."""
         return pd.read_parquet(self._path(as_of))
 
-    def members_on(self, as_of):
+    def members_on(self, as_of, **legacy):
         """Return the ticker set observed in the exact SPY snapshot."""
+        self._reject_options(legacy=legacy)
         return set(self.snapshot(as_of)["symbol"])
 
     def index_weights(self, index, *, start, end):
@@ -170,8 +171,9 @@ class SSGASPYProvider(DataProvider):
         frames = [pd.read_parquet(path, columns=columns) for path in paths]
         return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
 
-    def security_industry(self, symbol, *, as_of):
+    def security_industry(self, symbol, *, as_of, **legacy):
         """Return observed GICS level 1, or None when no classification is supplied."""
+        self._reject_options(legacy=legacy)
         frame = self.snapshot(as_of)
         found = frame.loc[frame["symbol"].eq(str(symbol).strip().upper()), ["l1_code", "l1_name"]]
         if found.empty or pd.isna(found["l1_code"].iat[0]):

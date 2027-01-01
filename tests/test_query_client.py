@@ -354,3 +354,87 @@ def test_the_proof_is_signed_with_the_platforms_time_whatever_this_machine_says(
         server.shutdown()
     signed = dt.datetime.strptime(proofs[0]["headers"]["x-amz-date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
     assert abs(signed.timestamp() - platform) < 2
+
+
+def test_files_and_restricted_query_share_one_day_parser():
+    import datetime as dt
+
+    from tradelearn.sentinel._restricted import parse_day
+
+    assert parse_day("20261218") == parse_day("2026-12-18") == parse_day(dt.date(2026, 12, 18)) == "20261218"
+    for bad in ("2026/12/18", "2026121", dt.datetime(2026, 12, 18), 20261218, None):
+        with pytest.raises(ValueError, match="YYYYMMDD"):
+            parse_day(bad)
+    RestrictedQuery(FakeService(), "b1", "2", dt.date(2026, 12, 1), "2026-12-07")
+
+
+def test_files_sends_yyyymmdd_for_both_string_forms_and_date():
+    import datetime as dt
+    import http.server
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+            seen.append(body)
+            _reply(self, 200, {"ok": "files"})
+
+    server, base = _serve(Handler)
+    try:
+        c = QueryClient.delegated("sess.1", base, internal=True)
+        c.files("b", "20261218")
+        c.files("b", "2026-12-18")
+        c.files("b", dt.date(2026, 12, 18))
+        assert [item["day"] for item in seen] == ["20261218", "20261218", "20261218"]
+        with pytest.raises(ValueError, match="YYYYMMDD"):
+            c.files("b", "2026/12/18")
+    finally:
+        server.shutdown()
+
+
+def test_signed_client_reconnects_once_on_expired_connection_delegated_does_not():
+    import http.server
+
+    state = {"connects": 0, "forbid_once": True}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+            if self.path.endswith("/challenge"):
+                iss = f"https://127.0.0.1:{self.server.server_port}/oidc"
+                reply = envelope(issuer=iss)
+                reply["headers"] = {**reply["headers"], "x-leafquant-context":
+                                    client.expected_context(iss, reply["challenge_id"], reply["nonce"])}
+                _reply(self, 200, reply)
+                return
+            if self.path.endswith("/connect"):
+                state["connects"] += 1
+                _reply(self, 200, {"connection_id": f"c{state['connects']}", "expires_at": 1})
+                return
+            if state["forbid_once"]:
+                state["forbid_once"] = False
+                _reply(self, 403, {"error": "FORBIDDEN"})
+                return
+            _reply(self, 200, {"ok": self.headers.get("LeafQuant-Connection")})
+
+    server, base = _serve(Handler)
+    try:
+        signed = QueryClient(CREDENTIALS, base, allow_custom_endpoint=True)
+        issuer = f"https://127.0.0.1:{server.server_port}/oidc"
+        signed.connect(issuer)
+        assert signed.describe() == {"ok": "c2"} and state["connects"] == 2
+        state["forbid_once"] = True
+        delegated = QueryClient.delegated("session-conn.1", base, internal=True)
+        with pytest.raises(QueryError) as denied:
+            delegated.describe()
+        assert (denied.value.status, denied.value.code) == (403, "FORBIDDEN")
+        assert state["connects"] == 2
+    finally:
+        server.shutdown()

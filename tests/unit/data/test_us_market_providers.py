@@ -75,7 +75,7 @@ def test_ssga_only_exposes_observed_snapshots_and_sectors(tmp_path, unmatched):
             "l1_name": name,
         }
     assert provider.security_industry("NOSECTOR", as_of=day) is None
-    weights = provider.index_weights("SPY", "2024-03-01", "2024-03-05")
+    weights = provider.index_weights("SPY", start="2024-03-01", end="2024-03-05")
     assert weights["weight"].sum() == pytest.approx(1.0)
     assert weights["date"].unique().tolist() == [day]
     with pytest.raises(FileNotFoundError):

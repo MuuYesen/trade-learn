@@ -265,8 +265,9 @@ class TushareProvider(DataProvider):
             return pd.DataFrame(columns=["date", "symbol", "weight"])
         return pd.concat(frames).sort_values(["date", "symbol"], ignore_index=True)
 
-    def security_industry(self, symbol, *, as_of):
+    def security_industry(self, symbol, *, as_of, **legacy):
         """Return historical Shenwan levels 1–3, with [in_date, out_date) membership."""
+        self._reject_options(legacy=legacy)
         day, _ = self._reference_dates(as_of, as_of)
         symbol = self._symbol(symbol)
         levels = [f"l{level}_{field}" for level in range(1, 4) for field in ("code", "name")]

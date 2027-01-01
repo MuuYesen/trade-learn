@@ -16,6 +16,28 @@ MAX_CHARS = 30_000
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _AGG = re.compile(r"^(count|sum|avg|min|max)\(\s*(\*|[a-z_][a-z0-9_]*)\s*\)$")
 _DAY = re.compile(r"^[0-9]{8}$")
+_DAY_DASH = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def parse_day(value):
+    """One day parser for ``QueryClient.files`` and ``RestrictedQuery``: ``YYYYMMDD``, ``YYYY-MM-DD``, or a ``date``.
+
+    Returns ``YYYYMMDD``. ``datetime`` is refused (a day is a calendar date, not a timestamp).
+    """
+    import datetime as dt
+
+    if isinstance(value, dt.datetime):
+        raise ValueError("day must be YYYYMMDD or YYYY-MM-DD")
+    if isinstance(value, dt.date):
+        return value.strftime("%Y%m%d")
+    if not isinstance(value, str):
+        raise ValueError("day must be YYYYMMDD or YYYY-MM-DD")
+    text = value.strip()
+    if _DAY.fullmatch(text):
+        return text
+    if _DAY_DASH.fullmatch(text):
+        return text.replace("-", "")
+    raise ValueError("day must be YYYYMMDD or YYYY-MM-DD")
 
 
 class QueryRejected(ValueError):
@@ -42,10 +64,7 @@ class RestrictedQuery:
 
     @staticmethod
     def _day(value):
-        day = str(value).replace("-", "")
-        if not _DAY.match(day):
-            raise ValueError("day must be YYYYMMDD or YYYY-MM-DD")
-        return day
+        return parse_day(value)
 
     # ---- registered views, from describe(), fetched once ----
     def views(self):

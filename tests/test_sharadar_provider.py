@@ -139,6 +139,25 @@ def test_prefetch_serves_a_narrower_window_than_it_loaded():
     assert len(bars) == 2
 
 
+def test_split_and_dividend_match_the_0_6_none_and_post_values_bit_for_bit():
+    """0.6.x none was split-adjusted close; 0.6.x post scaled OHLC by closeadj/close. Same fixture, exact equality."""
+    p = provider()
+    split = p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="split")
+    dividend = p.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="dividend")
+    # fixture: 2024-01-30 close=10 closeadj=5; 2024-01-31 close=10 closeadj=8
+    old_none_close = [10.0, 10.0]
+    old_post_close = [5.0, 8.0]
+    old_post_open = [5.0, 8.0]  # open 10 * closeadj/close
+    assert split["close"].tolist() == old_none_close
+    assert split["open"].tolist() == [10.0, 10.0]
+    assert dividend["close"].tolist() == old_post_close
+    assert dividend["open"].tolist() == old_post_open
+    assert dividend["high"].tolist() == [5.5, 8.8]
+    assert dividend["low"].tolist() == [4.5, 7.2]
+    pd.testing.assert_series_equal(split["close"], pd.Series(old_none_close, index=split.index, name="close"), check_exact=True)
+    pd.testing.assert_series_equal(dividend["close"], pd.Series(old_post_close, index=dividend.index, name="close"), check_exact=True)
+
+
 def test_post_adjusted_bars_keep_the_ohlc_order_where_scaling_would_round_it_away():
     close, adjusted = 529.51, 486.722  # close * (adjusted / close) is one ulp below adjusted
 

@@ -290,8 +290,10 @@ class SharadarProvider(DataProvider):
         bars.attrs.update(adjustment_anchor="none", volume_unit="shares", amount_unit="USD")
         return bars
 
-    def security_industry(self, symbol, *, as_of):
+    def security_industry(self, symbol, *, as_of, **legacy):
         """Sharadar sector (current reference snapshot, not point-in-time), or None when absent."""
+        self._reject_options(legacy=legacy)
+        parse_date(as_of, "as_of")  # same date types as every other method; the snapshot itself is current, not point-in-time
         ticker = str(symbol).strip().upper()
         frame = (
             self._sectors
@@ -338,8 +340,9 @@ class SharadarProvider(DataProvider):
             net[key] = net.get(key, 0) + (1 if kind == "added" else -1)
         return current, sorted(((d, n, v) for (d, n), v in net.items() if v), reverse=True)
 
-    def members_on(self, as_of):
-        """S&P 500 members in force on ``day`` (events dated D are in force on D)."""
+    def members_on(self, as_of, **legacy):
+        """S&P 500 members in force on ``as_of`` (events dated D are in force on D)."""
+        self._reject_options(legacy=legacy)
         current, events = self._membership()
         wanted = self._date(as_of).strftime("%Y-%m-%d")
         members = set(current)
