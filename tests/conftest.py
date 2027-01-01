@@ -50,3 +50,4 @@ def _strategy_id_locks_are_private_to_each_test(monkeypatch, tmp_path_factory):
         yield
         return
     monkeypatch.setattr(NautilusStore, "_strategy_id_lock_dir", str(tmp_path_factory.mktemp("strategy-id-locks")))
+    yield
