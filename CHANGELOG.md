@@ -13,6 +13,8 @@
 
 - 入口改为 `data_provider("<数据源名>")`；`market_data_provider` / `reference_data_provider` / `security_daily` / `resolve_symbol` / `search_symbols` / `stocksearch` 删除，调用即报错并写出新名。
 - 各源 `history_ohlc` 等同签名；`adjust` 取值 `none/split/dividend/pre/post`，默认 `none`。Sharadar 必须显式 `adjust="split"` 或 `"dividend"`（分别等于 0.6.x 的 `none`/`post`，数值不变）。
+- TradingView `history_window` / `resolve` 的默认复权由 0.6.x 的 `splits` 改为 `none`：不传 `adjust` 得到未复权价，不再静默拆股复权。需要拆股复权时显式写 `adjust="split"`。
+- 经 `client_factory` 注入旧 tvDatafeed 客户端时，`history_ohlc(..., adjust="split"|"dividend")` 直接报错，不再丢掉复权请求并把结果标成 `none`。
 - `normalize_bars` 是底层函数，默认仍为 `adjust="pre"`，与各 Provider 默认 `"none"` 不同。
 - Sentinel：`files(day)` 与 `RestrictedQuery` 接受 `YYYYMMDD`、`YYYY-MM-DD`、`date`；签名客户端连接过期自动重连一次，委托连接不重连。
 - `docs/guides/data.md`：改为 `data_provider`、支持矩阵、构造参数表与新 `adjust` 词表；Sharadar 示例必须显式写 `adjust`。

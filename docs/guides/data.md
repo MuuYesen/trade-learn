@@ -191,7 +191,7 @@ p.history_ohlc("600000.SH", start="2024-01-01", end="2024-06-30", freq="1d", adj
 | 源 | 关键字 | 说明 |
 |---|---|---|
 | `tdx` | `host`, `port`, `timeout`, `count`, `client_factory` | `client_factory` 注入通达信客户端 |
-| `tradingview` | `username`, `password`, `n_bars`, `client_factory` | `client_factory` 注入 TradingView 客户端。经旧 tvDatafeed 注入时不传复权参数（取该库默认，`attrs` 仍记 `none`）；只有默认的 `TradingViewTransport` 才保证 `none` = 原始价 |
+| `tradingview` | `username`, `password`, `n_bars`, `client_factory` | `client_factory` 注入 TradingView 客户端。经旧 tvDatafeed 注入时只接受 `adjust="none"`；`split` / `dividend` 报错。只有默认的 `TradingViewTransport` 才保证复权取值生效，且 `none` = 原始价 |
 | `tushare` | `token`, `transport`, `cache` | `cache` 是 `BarsCache` 对象。`transport(api, params, fields)` |
 | `sharadar` | `token`, `transport`, `cache`, `http` | `transport(route, params)`。`cache` 目前只保存、读取路径未使用（历史遗留）。`http` 是可选 HTTP 客户端 |
 | `ssga` | `cache_root`, `transport` | `cache_root` 是 SSGA 存档目录，与上面的 `cache=`（`BarsCache`）不是同一个东西。`transport(fund) -> bytes` |
@@ -234,7 +234,7 @@ Sharadar **没有** `index_weights` 与 `daily_basic`。
 | 数据源 | `adjust` 取值 | 说明 |
 |---|---|---|
 | TDX | 仅 `none` | 不复权 |
-| TradingView `history_ohlc` / `history_window` / `resolve` | `none` / `split` / `dividend` | 默认 `none` = 原始价。旧值 `splits` / `dividends`、旧参数 `adjustment=` 报错并写出新名 |
+| TradingView `history_ohlc` / `history_window` / `resolve` | `none` / `split` / `dividend` | 默认 `none` = 原始价。`history_window` / `resolve` 在 0.6.x 传输层默认是 `splits`，0.7.0 起不传 `adjust` 不再拆股复权。旧值 `splits` / `dividends`、旧参数 `adjustment=` 报错并写出新名 |
 | Tushare | `none` / `pre` / `post` | `pre` 锚定请求结束日（可用 `anchor=` 改）；`post` 按复权因子 |
 | Sharadar | **必须显式** `split` 或 `dividend` | 没有未复权价。不传或传 `none` 报错，并给出可照抄的 `adjust="split"`。`split` = 0.6.x 的 `none`（拆股已复权，数值不变）；`dividend` = 0.6.x 的 `post`（`closeadj` 缩放 OHLC）。旧值 `post` 报错并写出 `dividend` |
 

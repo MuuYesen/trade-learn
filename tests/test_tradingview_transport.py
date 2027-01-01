@@ -115,6 +115,16 @@ def test_provider_end_is_sent_to_transport(monkeypatch):
     assert bars.attrs["source"] == "tradelearn:tradingview"
 
 
+@pytest.mark.parametrize("adjust", ["split", "dividend"])
+def test_legacy_injected_client_refuses_adjust_instead_of_dropping_it(adjust):
+    class Legacy:
+        def get_hist(self, **kwargs):
+            raise AssertionError("legacy client must not be asked for adjusted bars")
+    provider = providers.TradingViewProvider(client_factory=Legacy)
+    with pytest.raises(data.UnsupportedOptionError, match='adjust="none"'):
+        provider.history_ohlc("NASDAQ:AAPL", adjust=adjust)
+
+
 def test_provider_exposes_chart_methods():
     class Client:
         def history_window(self, *args, **kwargs):

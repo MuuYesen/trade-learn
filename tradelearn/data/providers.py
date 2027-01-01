@@ -371,6 +371,11 @@ class TradingViewProvider(DataProvider):
         client = self._make_client()
         from tradelearn.data.tradingview_transport import RESOLUTIONS, TradingViewTransport
 
+        if not isinstance(client, TradingViewTransport) and adjust != "none":
+            raise UnsupportedOptionError(
+                f"{self.label} 注入的旧客户端不能做复权；请去掉 client_factory 使用默认 TradingViewTransport，"
+                f'或显式 adjust="none"'
+            )
         kwargs = dict(
             symbol=tv_symbol,
             exchange=exchange_name,
