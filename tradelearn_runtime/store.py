@@ -562,7 +562,7 @@ class NautilusStore:
         parameters = dict(parameters)
         monitor = None
         sender_factory = None
-        from tradelearn.strategy_logging.tradelearn import TradeLogStrategy
+        from leafquant_monitor.tradelearn import TradeLogStrategy
         if getattr(self, '_monitor_disabled', False):
             if issubclass(strategy_cls, TradeLogStrategy):
                 raise ValueError('monitor=False conflicts with a TradeLogStrategy, which always logs')

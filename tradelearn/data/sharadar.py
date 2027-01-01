@@ -38,8 +38,8 @@ class SharadarProvider:
     ENDPOINT = "https://api.sharadar.com/v1.0/data"
     ROW_LIMIT = 20000
 
-    def __init__(self, api_key=None, transport=None, *, cache=None, http=None):
-        self._key = api_key
+    def __init__(self, token=None, transport=None, *, cache=None, http=None):
+        self._key = token
         self._http = http
         self._transport = transport or self._request
         self._cache = cache
@@ -67,7 +67,7 @@ class SharadarProvider:
     def _auth_headers(self):
         """Return the request headers carrying the API key."""
         if not self._key:
-            raise ValueError("Sharadar api_key is required")
+            raise ValueError("Sharadar token is required")
         return {"x-api-key": self._key}
 
     def _request(self, route, params):

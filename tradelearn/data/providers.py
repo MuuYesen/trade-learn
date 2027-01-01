@@ -116,7 +116,7 @@ def reference_data_provider(
     if market == "US":
         from tradelearn.data.sharadar import SharadarProvider
 
-        return SharadarProvider(api_key=token, transport=transport, cache=cache)
+        return SharadarProvider(token=token, transport=transport, cache=cache)
     if market != "CN":
         raise UnsupportedReferenceMarketError(market)
 
@@ -126,12 +126,19 @@ def reference_data_provider(
 
 
 def market_data_provider(source: str, **options):
-    """Select the State Street SPY and sector-fund holdings provider."""
+    """Create a market data source: ``ssga`` (SPY and sector-fund holdings), ``tdx`` or ``tradingview``.
+
+    ``options`` are the keyword arguments of that source.
+    """
     source = source.strip().lower()
     if source == "ssga":
         from tradelearn.data.ssga import SSGASPYProvider
 
         return SSGASPYProvider(**options)
+    if source == "tdx":
+        return TdxProvider(**options)
+    if source == "tradingview":
+        return TradingViewProvider(**options)
     raise ValueError(f"Unsupported market data source: {source}")
 
 

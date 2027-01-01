@@ -11,7 +11,7 @@
    - `capabilities()` 只看名字在不在，不调用；
    - `native_known_answers()` 用冻结输入核对已安装的 `sharpe_se`、`paired_sharpe_diff`、`probabilistic_sharpe`、`deflated_sharpe`、`minimum_track_record_length`，结果为 通过 / 不过 / 受阻。
 
-   "不过"说明已安装实现与约定不符（例如配对差方向反了），停下报告，不用它出数。下面标"新增"的接口（`metrics` 的推断函数与 `hac_mean_se`、`research.validation`、`research.parameter_surface`）不在 0.3.6 发行版中，只在更新的源码里；以能力核验为准。`sentinel` 对应 `tradelearn.sentinel`（与 `tradelearn.query` 同一只读客户端）；当某个接口或 `sentinel` 显示"缺失"时，不要换一个"看起来差不多"的接口，也不要自己拼接口地址去请求服务。
+   "不过"说明已安装实现与约定不符（例如配对差方向反了），停下报告，不用它出数。下面标"新增"的接口（`metrics` 的推断函数与 `hac_mean_se`、`research.validation`、`research.parameter_surface`）不在 0.3.6 发行版中，只在更新的源码里；以能力核验为准。`sentinel` 对应 `tradelearn.sentinel`（与 `tradelearn.sentinel` 同一只读客户端）；当某个接口或 `sentinel` 显示"缺失"时，不要换一个"看起来差不多"的接口，也不要自己拼接口地址去请求服务。
 3. **年化期数**：`periods_per_year(市场, bar)` 按市场时钟取（A 股日线 252、加密货币日线 365、加密 30 分钟 17520）。框架结果里的年化指标先看 `metric_metadata[...]["periods"]` 与 `period_source`，用 `metric_periods_ok()` 核对；不一致时用 `tradelearn.metrics.sharpe(returns, periods=...)` 在收益序列上重算，并在口径表里写明。新版日内样本未覆盖一周时，`insufficient_intraday_coverage` 仅是兼容回退。须按市场时钟显式给 `periods` 后重新计算。0.3.6 的 `stats.summary["sharpe"]` 按每根 bar 当一天、取 252（`period_source = default_per_bar_profile`），日内数据会严重失真。
 4. **市场数据保全**：原始数据只读，不就地改写、不前值填平、不替换成样例数据；记内容 sha256、区间、根数（`trial_records` 的 `config.data` 已带这些）。
 
@@ -122,7 +122,7 @@
 
 **触发**：「复盘一下实盘」「策略失效了吗」「滑点比回测差多少」。
 
-- **运行入口**：首选方式 A（Sentinel 只读查询）：先做第零节能力核验，确认 `sentinel` 为"可用"后，使用 `tradelearn.sentinel.QueryClient`（与 `tradelearn.query.QueryClient` 同一实现，默认连接 `https://sentinel.leafquant.com`，禁止自拼地址）；调用 `connect()` 后**必须先 `describe()`** 核对开放接口、绑定、可用视图与列及 `day_format`（`YYYYMMDD`），再按需用 `sql()`（写明列名且视图带 `leafquant_batch.` 前缀，按 `day` 范围取数）、`records()`、`files()`/`download()`、`metrics()` 取数，以 Sentinel 给出的口径和数据截止时间为准（见 `live-review.md` 第三节方式 A）。未提供查询凭据或 `sentinel` 为"缺失"时，退回方式 B（实盘本机只读 `**/segments/*.log`）或方式 C（用户从 Sentinel 下载的原文）。解码函数按已安装包实际提供的为准，没有就按原文 JSON 字段读。同一窗口、同一参数用第二节的入口重跑回测作对照。
+- **运行入口**：首选方式 A（Sentinel 只读查询）：先做第零节能力核验，确认 `sentinel` 为"可用"后，使用 `tradelearn.sentinel.QueryClient`（默认连接 `https://sentinel.leafquant.com`，禁止自拼地址）；调用 `connect()` 后**必须先 `describe()`** 核对开放接口、绑定、可用视图与列及 `day_format`（`YYYYMMDD`），再按需用 `sql()`（写明列名且视图带 `leafquant_batch.` 前缀，按 `day` 范围取数）、`records()`、`files()`/`download()`、`metrics()` 取数，以 Sentinel 给出的口径和数据截止时间为准（见 `live-review.md` 第三节方式 A）。未提供查询凭据或 `sentinel` 为"缺失"时，退回方式 B（实盘本机只读 `**/segments/*.log`）或方式 C（用户从 Sentinel 下载的原文）。解码函数按已安装包实际提供的为准，没有就按原文 JSON 字段读。同一窗口、同一参数用第二节的入口重跑回测作对照。
 - **最少证据**：核账闭合、确认按设计运行、版本窗口、数据截止时间。
 - **关卡**：不发起交易、不改实盘、不索要凭据、不自拼接口地址；账不平不做归因；半年实盘的好坏不当作确认或证伪（`live-review.md` 第二节）。
 - **缺证状态**：拿不到只读查询数据与原文 → "受阻"，请用户自行通过环境提供只读凭据或从 Sentinel 下载原文；自算的复盘数字标"近似"。

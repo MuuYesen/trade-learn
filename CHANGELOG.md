@@ -7,6 +7,13 @@
 
 ## [Unreleased]
 
+- **One way to do one thing** (breaking; old form -> new form):
+  - `tradelearn.query` -> `tradelearn.sentinel` (the platform query client; no alias is kept).
+  - `tradelearn.strategy_logging.{tradelearn,nautilustrader}.TradeLogStrategy` -> `leafquant_monitor.tradelearn` / `leafquant_monitor.strategy` (`strategy_logging.order_replacement` stays).
+  - `tradelearn.integrations.search.grid_search` removed: use `cerebro.optstrategy`, `Backtest.optimize` or `tradelearn.optimize`.
+  - Provider classes are no longer exported by `tradelearn.data`: use `market_data_provider("ssga"|"tdx"|"tradingview")` / `reference_data_provider("US"|"CN")`.
+  - `SharadarProvider(api_key=...)` -> `token=...`, the same name as Tushare.
+  - Spread units (unchanged): Engine `broker.setspread(points=)` is in price units; Lite `Backtest(spread=)` is a fraction of price.
 - 监控账户快照：声明了交易日历的策略，午休按非交易时段处理（持仓标记价取最新成交价而非中间价），与 Monitor 读侧一致。无午休的市场（美股、24x7）不变。
 
 #### Fixed

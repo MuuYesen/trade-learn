@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 
 import tradelearn.data as data
+from tradelearn.data.sharadar import SharadarProvider
 
 
 def transport(route, params):
@@ -45,7 +46,7 @@ def provider():
 
 
 def test_us_is_supported_and_jp_is_not():
-    assert isinstance(provider(), data.SharadarProvider)
+    assert isinstance(provider(), SharadarProvider)
     with pytest.raises(data.UnsupportedReferenceMarketError):
         data.reference_data_provider("JP")
 
@@ -141,7 +142,7 @@ def test_post_adjusted_bars_keep_the_ohlc_order_where_scaling_would_round_it_awa
             columns="ticker,date,open,high,low,close,volume,closeadj".split(","),
         )
 
-    bar = data.SharadarProvider(transport=rows).security_daily(
+    bar = SharadarProvider(transport=rows).security_daily(
         "C", "2024-01-01", "2024-01-31", adjust="post"
     )
     assert bar.iloc[0][["open", "high", "low", "close"]].tolist() == [adjusted] * 4

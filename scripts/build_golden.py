@@ -129,7 +129,7 @@ class _OpenTdxReferenceClient:
         end: str | None = None,
         adjust: str | None = None,
     ) -> Any:
-        from tradelearn.data import TdxProvider
+        from tradelearn.data.providers import TdxProvider
 
         global _LAST_REFERENCE_TDX_ERROR
         try:
@@ -182,7 +182,7 @@ def load_reference_query(allow_provider_stubs: bool = False) -> Any:
         reference_pkg = types.ModuleType("tradelearn")
         reference_pkg.__path__ = [str(REFERENCE)]
         sys.modules["tradelearn"] = reference_pkg
-        query_module = importlib.import_module("tradelearn.query")
+        query_module = importlib.import_module("tradelearn.sentinel")
         Query = query_module.Query
     except ModuleNotFoundError as exc:
         missing_name = exc.name or str(exc)

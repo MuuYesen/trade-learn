@@ -23,9 +23,9 @@ data.get_array("factor")
 ## 单标的读取
 
 ```python
-from tradelearn.data import TradingViewProvider
+from tradelearn.data import market_data_provider
 
-provider = TradingViewProvider()
+provider = market_data_provider("tradingview")
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 ```
 
