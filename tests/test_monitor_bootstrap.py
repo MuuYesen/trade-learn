@@ -145,7 +145,7 @@ def _handshake(monkeypatch, binding):
     sent = []
     def post(path, value, deadline):
         sent.append((path, value))
-        return ({'challenge_id': 'c'} if path.endswith('challenge') else binding), None
+        return ({'challenge_id': 'c'} if path.endswith('challenge') else binding), time.time()
     monkeypatch.setattr(mb, '_post', post)
     monkeypatch.setattr(mb, '_sign', lambda credentials, challenge, at=None: {'challenge_id': 'c', 'headers': {}})
     return mb, sent
