@@ -35,10 +35,52 @@ def test_both_public_store_imports_use_the_existing_implementation():
     assert not hasattr(NautilusStore, 'run')
 
 
-def test_cerebro_monitor_without_native_store_is_rejected_before_state():
+@pytest.mark.parametrize('monitor', [True, False, {'credentials': {'access_key_id': 'x', 'secret_access_key': 'y'}}])
+def test_backtest_ignores_monitor_so_one_script_runs_both_ways(monitor):
+    """`monitor` only means something on a live Store run; a backtest must not fail on it."""
+    import pandas as pd
     from tradelearn import engine as bt
-    with pytest.raises(ValueError, match='Store-owned'):
-        bt.Cerebro().run(monitor=True)
+
+    bars = pd.DataFrame(
+        {'open': [9.0, 10.0, 11.0], 'high': [11.0, 12.0, 13.0], 'low': [8.0, 9.0, 10.0],
+         'close': [10.0, 11.0, 12.0], 'volume': [1000.0, 1100.0, 1200.0]},
+        index=pd.to_datetime(['2026-01-01', '2026-01-02', '2026-01-03'], utc=True))
+
+    class Idle(bt.Strategy):
+        def next(self):
+            pass
+
+    def run(**options):
+        cerebro = bt.Cerebro()
+        cerebro.adddata(bt.feeds.PandasData(dataname=bars, name='daily'))
+        cerebro.addstrategy(Idle)
+        return cerebro.run(**options)
+
+    assert len(run(monitor=monitor)) == len(run()) == 1
+
+
+@pytest.mark.parametrize('monitor', [True, {'credentials': {'access_key_id': 'x', 'secret_access_key': 'y'}}])
+def test_live_data_without_a_store_still_rejects_monitor(monitor):
+    """Historical backtests ignore monitor; live data without a Store still requires the native driver."""
+    import pandas as pd
+    from tradelearn import engine as bt
+
+    bars = pd.DataFrame(
+        {'open': [9.0, 10.0, 11.0], 'high': [11.0, 12.0, 13.0], 'low': [8.0, 9.0, 10.0],
+         'close': [10.0, 11.0, 12.0], 'volume': [1000.0, 1100.0, 1200.0]},
+        index=pd.to_datetime(['2026-01-01', '2026-01-02', '2026-01-03'], utc=True))
+    data = bt.feeds.PandasData(dataname=bars, name='daily')
+    data.is_live = True
+
+    class Idle(bt.Strategy):
+        def next(self):
+            pass
+
+    cerebro = bt.Cerebro()
+    cerebro.adddata(data)
+    cerebro.addstrategy(Idle)
+    with pytest.raises(ValueError, match='remote monitor requires a Store-owned native driver'):
+        cerebro.run(monitor=monitor)
 
 
 def test_native_cerebro_applies_public_run_options_before_driver(tmp_path, monkeypatch):

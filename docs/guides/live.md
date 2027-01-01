@@ -68,7 +68,6 @@ Store 仅组装配置、订阅、现有 ExecutionHost 与 NautilusBroker。`engi
 ```python
 import os
 from tradelearn import engine as bt
-from tradelearn.engine.stores import NautilusStore
 from nautilus_trader.common import Environment
 from nautilus_trader.live import LiveNodeConfig
 from nautilus_trader.model import AccountId
@@ -106,7 +105,7 @@ config = LiveNodeConfig(
     )},
 )
 engine = bt.Cerebro()
-store = NautilusStore(
+store = bt.stores.NautilusStore(
     config,
     data_factories={"BINANCE": BinanceDataClientFactory()},
     exec_factories={"BINANCE": BinanceExecutionClientFactory()},
@@ -131,7 +130,7 @@ engine.run()
 不添加Python全局handler。IC部署通过同一配置入口提供`/app/logs`默认目录。
 
 ```python
-store = NautilusStore(config, data_factories=data_factories, exec_factories=exec_factories,
+store = bt.stores.NautilusStore(config, data_factories=data_factories, exec_factories=exec_factories,
     logging={"stdout_level": "INFO", "fileout_level": "DEBUG", "directory": "logs/debug",
              "max_bytes": 10 * 1024 * 1024, "backup_count": 5})
 ```
@@ -204,7 +203,7 @@ class Ma(bt.SessionGuardStrategy):
 
 ### 可选 SQS 监控
 
-**入口**：用 `from tradelearn.engine.stores import NautilusStore` 或 `bt.stores.NautilusStore` 组装 `getdata/getbroker`。普通 `bt.Strategy` 与 `bt.talib.SMA` 不接收私有运行对象或 SDK 基类；只调用 `cerebro.run()`。`monitor=True` 与默认一致，只开通用原生宿主的本地日志。
+**入口**：用 `bt.stores.NautilusStore` 组装 `getdata/getbroker`。普通 `bt.Strategy` 与 `bt.talib.SMA` 不接收私有运行对象或 SDK 基类；只调用 `cerebro.run()`。实盘默认写本机日志，`monitor=False` 关闭；仅回测且没有实时数据时传入 `monitor` 会被忽略；有实时数据却没有 Store 时仍报错。
 
 监控的连接配置只有 `credentials` 一项（股票、期货另加 `cerebro.addcalendar("XNYS")`，见[策略日志](strategy-logs.md)）：access_key_id/secret_access_key 是平台按客户发给你的受限长期 IAM 发送钥对（一个客户一把，可用于该客户的全部策略）。队列地址不再由用户填写：启动时用本策略的类名向平台握手，由平台返回；平台拒绝该策略（类名重名、非本客户、凭据无效）时启动即报错。示例字符串明确表示本人参数，不是可用生产凭据：
 

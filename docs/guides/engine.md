@@ -90,6 +90,15 @@ cerebro.broker.setstopout(level=0.5)           # 权益 < level × 维持保证�
 cerebro.broker.setcommission(swap_long=-0.0001, swap_short=-0.00015)  # 每日名义金额费率，负数扣款
 ```
 
+点差在 Lite 与 Engine 是两种写法、两种单位，不能混用：
+
+| | 写法 | 单位 | close=100 时 |
+|---|---|---|---|
+| Lite | `Backtest(..., spread=0.0002)` | 占价格的**比例** | 总价差 0.02（买 +0.01，卖 −0.01） |
+| Engine | `cerebro.broker.setspread(points=0.20)` | **价格单位的绝对值** | 总价差 0.20（买 +0.10，卖 −0.10） |
+
+两者都不能与 bar 的 `spread` 列同配；Engine 没有“比例”写法，需要时按 `points = close × 比例` 自行换算。
+
 多空（按标的净头寸，不做双向持仓）：
 
 - `broker.set_shortcash(True|False)`：对齐 Backtrader `shortcash`。默认 `True`，开空所得计入现金；`False` 时开空按成本扣现金、空头市值记入权益，**权益两种取值相同**，现金与可开空额度不同。只对现金账户有效，与保证金配置（`margin`/`margin_init`）同配会在运行前报错。Backtrader 在价格高于开仓价 2 倍时对空头市值取绝对值，TL 不复制该异常，保持权益连续。
@@ -264,7 +273,7 @@ Position空仓price按BT归零；`len(Position)`保固定BT的整数尺寸约束
 
 随后本地主时钟读接口修复将增量`strategy.datetime`接到共同Runtime的有界日期视图，不再借用Data0最后一根时间。该视图只有日期，不注册为行情Data、不补OHLC；每个源事件的原始ns和执行采样边界不变。显式完整历史请求仍受prefix预算限制，超限在接收下一根行情前失败。固定BT的当前日期/lag/get已对照；完整日期Line代数、多数据迟到情况下Analyzer分桶与完整恢复仍需继续。这也是0.3.2标签之后的未发行源码。
 
-`v0.3.2`之后的本地Store修复允许普通`bt.Strategy`通过`engine.run(monitor=...)`启用远程日志，通过`monitor=True`只启用同一原生宿主的本地日志。策略仍只写`params/self.p`及标准回调，不接收monitor_config、宿主或SDK基类。Store按运行生成内部observer class属性，原用户类不变；继承的旧SDK factories按身份去重，不启动第二Sender。普通策略默认不记录；旧`TradeLogStrategy`默认本地记录保留兼容。`monitor=True`当前限通用原生宿主，私有driver尚未接通此本地开关；拒绝不计完成。该修复仅源码/离线验证，未包含在0.3.2发行，完整保护接回与IC迁移仍独立验收。
+普通`bt.Strategy`通过`engine.run(monitor={...})`把日志发送到监控服务；实盘默认只写本机日志，`monitor=False`关闭；仅回测且没有实时数据时传入的`monitor`被忽略，同一份脚本既能回测也能实盘；有实时数据却没有 Store 时仍报错。策略仍只写`params/self.p`及标准回调，不接收monitor_config、宿主或SDK基类。Store按运行生成内部observer class属性，原用户类不变；继承的旧SDK factories按身份去重，不启动第二Sender。旧`TradeLogStrategy`保留兼容。
 
 033候选e14f490之后的本地有效期修复单列：Engine的`valid`按固定BT保留绝对ordinal数字；数字0为无到期，不等于`Order.DAY`（timedelta零）。date/datetime/timedelta公开`order.valid`转换成BT日期数字，DAY对照固定BT的23:59:59.009999。回测Market忽略valid，NA路径同样不构造Market GTD，已有`tif="ioc"`仍保留IOC；None/数字0的Limit走无到期GTC。Lite的相对秒契约不变。非Market明确deadline仍受固定NA GTD资格门约束，两个真实失败不绕过。这些后续字节尚不在033候选wheel中。
 

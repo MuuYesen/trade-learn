@@ -15,6 +15,7 @@ import logging
 from .execution import create_execution_host  # validates optional dependency/version
 from .broker import NautilusBroker
 from leafquant_monitor.log.declared import RUN_KEYS as REGISTRY_KEYS
+from leafquant_monitor.log.root import DEFAULT_STATE_DIR
 
 
 # Nautilus keeps every closed order, closed position and account event in memory until told otherwise (its own suggested
@@ -219,7 +220,7 @@ class NautilusStore:
                 raise TypeError('adapter feed validator must be callable')
         self._configure_native(config, data_factories=data_factories,
             exec_factories=exec_factories, strategy_config=strategy_config,
-            state_dir=state_dir or '.tradelearn/nautilus', account_provider=account_provider,
+            state_dir=state_dir or DEFAULT_STATE_DIR, account_provider=account_provider,
             account_id=account_id, independent=independent and adapter not in _OFFICIAL_BUILTINS,
             routed_execution=routed_execution)
 

@@ -33,7 +33,7 @@ class Strategy(CoreStrategy):
         self._bt_primary_data = None
         self._records: dict[str, pd.Series | pd.DataFrame] = {}
         self._storage: dict[str, Any] | None = None
-        self._start_on_day = 0
+        self._start_on_bar = 0
 
     def init(self):
         """Initialize shared streaming lines and strategy-owned state."""
@@ -354,15 +354,15 @@ class Strategy(CoreStrategy):
                 orders.append(order)
         return orders
 
-    def start_on_day(self, n: int) -> None:
-        if isinstance(n, bool) or not isinstance(n, int) or n < 0:
-            raise ValueError("bar index must be a non-negative integer")
-        self._start_on_day = int(n)
-        self.addminperiod(int(n) + 1)
-
     def start_on_bar(self, n: int) -> None:
         """Start ``next`` no earlier than bar index ``n``."""
-        self.start_on_day(n)
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+            raise ValueError("bar index must be a non-negative integer")
+        self._start_on_bar = int(n)
+        self.addminperiod(int(n) + 1)
+
+    def start_on_day(self, n: int) -> None:
+        raise AttributeError("start_on_day was renamed start_on_bar(n); n is a bar index (or pass Backtest(trade_start_date=...) for a date)")
 
     def setsizer(self, sizer: Any, name: Any = None) -> Any:
         """Refuse custom sizers on the Lite facade."""
