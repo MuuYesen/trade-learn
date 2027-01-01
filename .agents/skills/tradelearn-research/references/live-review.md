@@ -41,7 +41,7 @@
 1. **先 `connect()` 再 `describe()`**：连接令牌约 60 秒有效，过期后重新 `connect()`。每次开始查询前**先调用 `describe()`**，查看 `apis`、`bindings`（`binding_id`、`generation`、`visible_rows`）、`sources`（已登记关系与列）、`metrics`（可查指标族、绑定与最大跨度）和 `day_format`（`YYYYMMDD`），**不得猜测表名、视图名、列名或指标名**。`sources[*].definitions` 给出每个视图、每个字段的口径（单位、符号、归日规则、缺值含义），**按它解释数字**，不要凭字段名猜；`undefined_columns` 里的字段口径尚未定义，只描述不推断，并在报告里写明。
 2. **按能力查询并遵守限制**：
    - `sql(statement, parameters=())`：只读一条 `SELECT`，视图必须带 `leafquant_batch.` 前缀且写明列名（`select *` 会被拒绝，可用 `count(*)`），单次限 1 秒、500 行、256 KiB；必须按 `binding_id`、`generation` 与 `day`（`YYYYMMDD`）范围分页查询。常见已登记关系为元数据表 `results` 以及 `review_fills_v`、`review_roundtrips_v`、`review_exec_fills_v`、`review_cost_hist_v`、`review_daily_v`、`review_attribution_v`（实际以 `describe()["sources"]` 为准）。
-   - `records(binding_id, file_key, offset=0, kinds=...)`：按记录类型分页读取完整日志记录（优先于 `logs` 块）；或用 `files(binding_id, "YYYYMMDD")` 与 `download(binding_id, file_key)` 取完整原文。
+   - `records(binding_id, file_key, *, offset=0, kinds=...)`：按记录类型分页读取完整日志记录（优先于 `logs` 块）；或用 `files(binding_id, "YYYYMMDD")` 与 `download(binding_id, file_key)` 取完整原文。
    - `metrics(endpoint, ...)`：仅查询 `describe()["metrics"]` 列出的已登记绑定与指标族，且跨度不超过 `max_range_seconds`。
    - 不想手写 SQL 时用 `RestrictedQuery(client, binding_id, generation, start, end).run({"view": ..., "select": [...], "where": [[列, 比较符, 值]], "group_by": [...], "order_by": [...], "limit": n})`：只能选 `describe()` 登记的视图与列，强制限定绑定、代次与区间，聚合限 `count/sum/avg/min/max`，行数与字符数有上限（`QueryRejected` 说明被拒原因）。
 3. **口径与截止时间**：实盘数值口径与数据截止时间（如 `results` 表的 `as_of` / `committed_at`）**一律以 Sentinel 返回为准**，不从原始日志另算一套替代它。
