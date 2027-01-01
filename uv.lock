@@ -5271,21 +5271,21 @@ wheels = [
 
 [[package]]
 name = "tl-store"
-version = "0.2.8"
+version = "0.2.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "nautilus-trader", marker = "python_full_version >= '3.13' and python_full_version < '3.15'" },
     { name = "tzdata", marker = "python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform == 'win32'" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5d/c7/47808a2ca21b17a0a3fc3da88759c12ca446d02034ec28158be61c8d395e/tl_store-0.2.8-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:ce0322b2f07d94fccdc4972559383621832439b8c51185350963e738e661171d", size = 46779658 },
-    { url = "https://files.pythonhosted.org/packages/7a/25/75fff0f8791dd55debf666dce02d3e02cd6ba9ba80ca929c912a7ce6a2e4/tl_store-0.2.8-cp313-cp313-manylinux_2_34_aarch64.whl", hash = "sha256:81d3021171eac91a512cd2bf1c946c6735d92b0b57be8ebd4942a182f93e40fd", size = 47152420 },
-    { url = "https://files.pythonhosted.org/packages/68/b4/e430465e42362277416ca4d269c99b640a47acea34896f6e2f1887c3b50e/tl_store-0.2.8-cp313-cp313-manylinux_2_34_x86_64.whl", hash = "sha256:1656db47e8220cbbc568f94c6aa9b0c11be8ccc01605fc944fe9c8bbbc473158", size = 47128628 },
-    { url = "https://files.pythonhosted.org/packages/a8/60/fd3425803b1f12471367fc6d229c89829da2d41c39aac8b9ba0e9645babb/tl_store-0.2.8-cp313-cp313-win_amd64.whl", hash = "sha256:8f66e2cbfe88fbca673a868fdb2502e13cedcc04c205517f27e167b319c890c5", size = 46423773 },
-    { url = "https://files.pythonhosted.org/packages/07/0f/41f4dad478678a7b5d94e0fbdfb0e49242f2f9cd29aa5e69df8ee4dbb296/tl_store-0.2.8-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:d442ed0c4f5e9b3c7cd3543109241f9e9f35949c9a61874ca1d09e42df51ea8d", size = 46786730 },
-    { url = "https://files.pythonhosted.org/packages/f8/7c/51e76a5d54aac546d928753d5bd636e315514fe7b5e5a880689866ce3d38/tl_store-0.2.8-cp314-cp314-manylinux_2_34_aarch64.whl", hash = "sha256:fa86d3a2405ea13c4076a4c03cad15074ca99561003525c150b3bf55bc5901d0", size = 47150943 },
-    { url = "https://files.pythonhosted.org/packages/fc/a9/609907a3bf24d4f80e66a24e88231f4230402d02622770ae5addd88176a2/tl_store-0.2.8-cp314-cp314-manylinux_2_34_x86_64.whl", hash = "sha256:8fd32b812427aa027cbca47abd9b1edb7eb03fe0c1bd19d5408ae3489de60dcf", size = 47133470 },
-    { url = "https://files.pythonhosted.org/packages/a3/91/6d9d3621b8c5dc33edf6e0b0ab119eb103eaf824d2f4196f2ec8946fa570/tl_store-0.2.8-cp314-cp314-win_amd64.whl", hash = "sha256:81856a60c1c97aba419fe9d0d25ef5812d84d84bc6bafbab94831f8630b54c88", size = 46734388 },
+    { url = "https://files.pythonhosted.org/packages/ac/24/2651c8b980dd513ec134744d80de09366d244ce53f32d31f9e71a9b92449/tl_store-0.2.9-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:0143ee3d6c6c476548f36a2b03560a1b1276537c87aed11e2fe7cac145ed9d7f", size = 46781307 },
+    { url = "https://files.pythonhosted.org/packages/31/f1/f1b1ae14401cc7b2476b79f083647464673e5b49eb0f9accfa009f28bbfe/tl_store-0.2.9-cp313-cp313-manylinux_2_34_aarch64.whl", hash = "sha256:78fdcd56a417f95fa6dcededf5ceaf18d5273c82a04b83480b6e461f11b16b93", size = 47154075 },
+    { url = "https://files.pythonhosted.org/packages/6f/31/c36d24269a1874a35eef14f3f87124c974d189f53a6ce15eb29d029489f4/tl_store-0.2.9-cp313-cp313-manylinux_2_34_x86_64.whl", hash = "sha256:720932a56c07321e252ecfcf197f5871514e53f81c78aa9232be1cb26a6207e0", size = 47130278 },
+    { url = "https://files.pythonhosted.org/packages/2e/11/5778be81e13bfa057fa9edf43d726e693344735d4ec1c7303afb83ecea8c/tl_store-0.2.9-cp313-cp313-win_amd64.whl", hash = "sha256:9aee499a9d6b259be5a6dca47e7c1e520108476ff2703a4e61f3bc521f3eacdc", size = 46425423 },
+    { url = "https://files.pythonhosted.org/packages/29/20/72cd3dc9156b2c83ec8a3d3ef418a86e1ec0e1dcac59371918c47ad11d8c/tl_store-0.2.9-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:76cf3e8efb36075cd0bb1c0178e6dcc7a7df6e265a31fc161aec190a5ed42f20", size = 46788378 },
+    { url = "https://files.pythonhosted.org/packages/19/d5/495ebcf44473ad6e1e82b4d5b2413be275d75740e314667743d6daa00e0f/tl_store-0.2.9-cp314-cp314-manylinux_2_34_aarch64.whl", hash = "sha256:86848ebd3476f90391431d4809bfbca15c486589d37ce02298e42c0f4957e910", size = 47152595 },
+    { url = "https://files.pythonhosted.org/packages/f9/0b/54fde8d1d3bb083290492a95f31c0b7d321e7f8c05ca1cde02dfa7a292c7/tl_store-0.2.9-cp314-cp314-manylinux_2_34_x86_64.whl", hash = "sha256:2eab18ab496473aec97abd4ace55ebd0893e6cfefefa4fa04ab1ee3fcd90baef", size = 47135122 },
+    { url = "https://files.pythonhosted.org/packages/23/c5/cb77fa4b93e0cc5a7990a1ec2f481a1b43ef7501c830322af8a048a00cff/tl_store-0.2.9-cp314-cp314-win_amd64.whl", hash = "sha256:c62eee9906c276e78274b96d373ae02dd91882c6a8d41a1a2180b43a6f660e74", size = 46736071 },
 ]
 
 [[package]]
@@ -5550,7 +5550,7 @@ requires-dist = [
     { name = "scikit-learn", marker = "extra == 'research'" },
     { name = "scipy", marker = "extra == 'research'" },
     { name = "ta-lib", specifier = "==0.8.3" },
-    { name = "tl-store", marker = "(python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'tl-store') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'tl-store') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'tl-store') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'tl-store')", specifier = "==0.2.8" },
+    { name = "tl-store", marker = "(python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'tl-store') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'tl-store') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'tl-store') or (python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'tl-store')", specifier = "==0.2.9" },
     { name = "tqdm" },
     { name = "urllib3", marker = "extra == 'nautilus'", specifier = ">=2.8.0,<3" },
     { name = "urllib3", marker = "extra == 'research'", specifier = ">=2.8.0,<3" },

@@ -918,6 +918,12 @@ class NautilusStore:
         return result
 
     async def _run_native(self, engine):
+        self._stop_requested = False     # of this run only
+        # Watched from the start: a signal that arrives while the node is being built counts too.
+        with _signals_seen() as signals:
+            return await self._drive_native(engine, signals)
+
+    async def _drive_native(self, engine, signals):
         from tradelearn.backtest.event_runtime import _safe_cleanup_diagnostic
         node = None
         primary = None
@@ -930,8 +936,7 @@ class NautilusStore:
             prepare = getattr(self._host, 'prepare_monitor', None)
             if prepare is not None:
                 prepare()
-            with _signals_seen() as signals:
-                await node.run_async()
+            await node.run_async()
             if self._host.frontend is not None and self._host.frontend.failed:
                 raise RuntimeError('native business Runtime failed; reconciliation required')
             if getattr(self, '_stop_requested', False) and not signals:

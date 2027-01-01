@@ -15,7 +15,7 @@ async def _drained():
     return None
 
 
-def run(during, handler=None):
+def run(during, handler=None, building=None, stale_stop=False):
     written = []
     store = NS(_close_adapter=None)
     store._host = None
@@ -31,6 +31,11 @@ def run(during, handler=None):
     store._build_node = lambda: NS(handle=lambda: NS(stop=lambda: None), add_strategy=lambda s: None,
                                    run_async=run_async, dispose=lambda: None)
     store.register_exec_algorithms = lambda node: None
+    store._drive_native = lambda engine, signals: NautilusStore._drive_native(store, engine, signals)
+    if building is not None:
+        build = store._build_node
+        store._build_node = lambda: (building(store), build())[1]
+    store._stop_requested = stale_stop
     store.stop = lambda reason=None: NautilusStore.stop(store, reason)
     store._record_finished = lambda: NautilusStore._record_finished(store)
     store._record_stop = lambda error: None
@@ -80,3 +85,15 @@ def test_an_error_is_not_finished():
 
     with pytest.raises(RuntimeError, match="boom"):
         run(during)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_a_sigterm_while_the_node_is_being_built_is_not_finished():
+    def building(store):
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    assert run(lambda store: store.stop(), handler=lambda number, frame: None, building=building) == []
+
+
+def test_a_stop_left_over_from_an_earlier_run_does_not_count():
+    assert run(lambda store: None, stale_stop=True) == []
