@@ -166,6 +166,7 @@ _ABNORMAL_LIFECYCLE_KEYWORDS = (
 _NORMAL_LIFECYCLE_REASONS = frozenset({
     "",
     "completed",
+    "finished",
     "normal",
     "shutdown",
     "user",

@@ -7,6 +7,28 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
+### 升级必读(删除了接口,有破坏性改动)
+
+| 旧写法 | 新写法 |
+|---|---|
+| `tradelearn.query` | `tradelearn.sentinel`(不留别名) |
+| `tradelearn.strategy_logging.{tradelearn,nautilustrader}.TradeLogStrategy` | `leafquant_monitor.tradelearn` / `leafquant_monitor.strategy` |
+| `tradelearn.integrations.search.grid_search` | `cerebro.optstrategy` / `Backtest.optimize` / `tradelearn.optimize` |
+| `from tradelearn.data import <某个 Provider 类>` | `market_data_provider("ssga"\|"tdx"\|"tradingview")` / `reference_data_provider("US"\|"CN")`;需要构造参数时从子模块导入 |
+| `SharadarProvider(api_key=...)` | `SharadarProvider(token=...)` |
+| 策略类上的 `monitor_*` 属性 | `cerebro.run(monitor={...})`(直连 Nautilus 用 `MonitorSettings(declarations=...)`);类上仍写会报错 |
+| `monitor={calendar, strategy_id, market, trading_calendar}` | 日历取 `cerebro.addcalendar()`/数据源;时区、市场、交易日类型自动得出;策略 ID 取类名 |
+| `LEAFQUANT_MONITOR_CONFIG`、`LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS` | 删除 |
+
+升级前请核对:
+
+- 股票、期货、期权策略发送监控但没写日历:**启动即报错**,加 `cerebro.addcalendar("XNYS")` 之类。只写本机日志不受影响。
+- 用 `monitor={"strategy_id": ...}` 手写 ID 的:启动即报错(不会静默换 ID)。
+- 只在 `StrategyConfig` 里写了 `strategy_id` 的:框架 ID 和状态目录不变,但**平台上的策略 ID 变成类名,会被当成新策略**。
+- 日志的 `source` 改按适配器客户端模块识别(IBKR 等官方适配器结果不变);自建适配器请写 `monitor={"source": ...}`,否则取包名大写。
+
 #### 接入参数精简(**接口变更**)
 - 监控设置只有 `cerebro.run(monitor={...})` 一处(直连 Nautilus 用 `MonitorSettings(declarations=...)`)。删除:策略类 `monitor_*` 属性(写了定义类时报错)、`monitor={calendar|strategy_id|market|trading_calendar}`、`LEAFQUANT_MONITOR_CONFIG`、`LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS`。
 - 日历取 `cerebro.addcalendar()`/数据源;时区、市场、交易日类型自动得出;来源按适配器识别;策略 ID 自动取类名。
@@ -15,8 +37,9 @@
 #### 接入
 - 非 ASCII 类名(如中文)不再启动崩溃:默认策略 ID 自动取 `S-<类名短哈希>`,原类名作 `display_name`;英文类名的 ID 不变。
 - 策略 ID 一律自动取类名,公开示例与指南不再写 `strategy_id`/`trader_id`;同类重名限制改为按账户(提示改类名)。只带 `oms_type` 等设置、没有 ID 的 `StrategyConfig` 同样按类名生成 ID。
-- 发送到监控但缺 `timezone`,或声明 `trading_calendar="trading_days"` 却没写 `calendar`,启动即报错并给出写法(只写本机日志不受影响)。
-- 示例与指南:`monitor={...}` 写明 `display_name`、`timezone`、`calendar`,不再教类属性写法。
+- 有交易所日历的策略,`run_start` 默认写 `log_lead_seconds=-300`、`log_tail_seconds=0`(开盘后 5 分钟起到收盘应有日志,平台据此对停跑告警;原来没写这两项的策略没有任何告警)。只在盘中某一段运行的策略要自己写这两项。
+- 程序自己结束运行(调用 `store.stop()` 正常返回)时,日志写一条 `lifecycle` `phase=stopped reason=finished`;收到 SIGINT/SIGTERM、异常退出、被杀都不写。平台据此区分“按计划跑完”与“意外停了”。
+- 示例与指南:股票/期货用 `cerebro.addcalendar(...)` 写日历,`monitor={...}` 只写凭据(`display_name` 可选),不再教类属性写法。无日历时 `timezone` 为 UTC,可在 `monitor={...}` 覆盖。
 
 
 - 监控账户快照：声明了交易日历的策略，午休按非交易时段处理（持仓标记价取最新成交价而非中间价），与 Monitor 读侧一致。无午休的市场（美股、24x7）不变。
@@ -45,7 +68,7 @@
 - **接口变更**：市场与交易时段由策略声明,不再由适配器决定。官方适配器描述删除 `calendar` 与 `run_state_policy.calendar/open_grace_s/close_grace_s`(只留 `mode`、`timeout_s`);`run_start.market` 放开为任意大写短代码。
 
 #### Added
-- `run_start` 新增 `log_lead_seconds`、`log_tail_seconds`(类属性 `monitor_log_lead_seconds/monitor_log_tail_seconds` 或 `run(monitor={...})` 声明,与 `calendar` 一起决定何时应有日志);`instruments[]` 不带每手数:Nautilus 2.0.0rc7 的 IB 适配器对所有股票报 `lot_size=100`,是假值。
+- `run_start` 新增 `log_lead_seconds`、`log_tail_seconds`(`run(monitor={...})` 声明,与交易所日历一起决定何时应有日志);`instruments[]` 不带每手数:Nautilus 2.0.0rc7 的 IB 适配器对所有股票报 `lot_size=100`,是假值。
 - 收盘记录 `session_close.account` 带 `accrued_interest`、`cash_balance`（与账户快照同键同规则；此前收盘记录没有这两项，收盘日的现金与利息停在盘中最后一条快照）。
 - 账户快照 `ext.account.accrued_interest`：已计未入账利息（账户币种）。取适配器描述 `account_info.accrued_interest` 指明的 `AccountState.info` 键（IBKR `AccruedCash`），缺该键或非数值时不写。
 - 账户快照 `ext.account.cash_balance`：券商原样现金余额（`account_info.cash_balance`，IBKR `TotalCashValue`），只记录不参与计算。结余或持仓出现一种以上币种时 `accrued_interest`/`cash_balance` 都不写（原来会取到最后一个币种的值），记诊断 `account_info_multi_currency`。
