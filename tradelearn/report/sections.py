@@ -1,3 +1,5 @@
+"""Report section protocol and helpers that turn analysis payloads into tables."""
+
 from __future__ import annotations
 
 from collections.abc import Callable as Callable

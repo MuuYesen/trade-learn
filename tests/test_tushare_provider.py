@@ -73,8 +73,14 @@ def test_pagination_is_bounded_and_chronological():
     f = Fixture(rows=daily(dates))
     p = provider(f)
     p.PAGE_SIZE = 1000
-    b = p.history_ohlc('600000.SH', start='2005-01-01', end='2020-01-01')
+    with pytest.raises(ValueError, match="truncated"):
+        p.history_ohlc('600000.SH', start='2005-01-01', end='2020-01-01')
+    f = Fixture(rows=daily(dates))
+    p = provider(f)
+    p.PAGE_SIZE = 1000
+    b = p.history_ohlc('600000.SH', end='2020-01-01')  # no explicit start: keep the latest rows
     assert len(b) == 5000
+    assert b.attrs["possibly_truncated"] is True
     assert b.index.is_monotonic_increasing
     assert len(f.calls) == 5
 

@@ -15,7 +15,7 @@
 from tradelearn.sentinel import QueryClient
 
 client = QueryClient({"access_key_id": "AKIA...", "secret_access_key": "..."})
-client.connect()                       # 签名连接，有效期约 60 秒，过期后重新 connect()
+client.connect()                       # 签名连接，有效期约 60 秒。过期后签名客户端会自动 connect() 一次再重试；委托连接不重连
 info = client.describe()               # 开放的接口、可查的指标族、策略绑定（binding_id/generation）及视图
 binding_id = info["bindings"][0]["binding_id"]
 
@@ -43,7 +43,7 @@ files = client.files(binding_id, "20261218")
 | `describe()` | 列出开放的接口、指标族、策略绑定，以及可查询的视图与列（`sources`）|
 | `sql(statement, parameters=())` | 复盘结果与实测成本视图（见 `describe()["sources"]`），只读，必须按 `day` 取数；单次默认最多 3 秒、500 行（`describe()["limits"]` 给出当前值）；超时返回 HTTP 504 `QUERY_TIMEOUT`（「查询超时，请缩小日期范围」），抛 `QueryError`（`status == 504`、`code == "QUERY_TIMEOUT"`），缩小 `day` 范围或少取列即可 |
 | `records(binding_id, file_key, *, offset=0, kinds=None, max_bytes=...)` | 按记录类型取完整日志记录；按 `next_offset` 翻页直到 `complete` |
-| `files(binding_id, day)` | 列出该日的日志文件（`file_key`）；`day` 只接受 `YYYYMMDD` 字符串（`RestrictedQuery` 另外接受 `YYYY-MM-DD`） |
+| `files(binding_id, day)` | 列出该日的日志文件（`file_key`）；`day` 接受 `YYYYMMDD`、`YYYY-MM-DD` 或 `date`，与 `RestrictedQuery` 共用同一个解析函数，发给服务端的仍是 `YYYYMMDD` |
 | `download(binding_id, file_key)` | 下载完整原文；传输中断会抛错 |
 | `metrics(endpoint, **params)` | 查询已登记指标族（受 `describe()["metrics"]` 范围与 `max_range_seconds` 限制）；`endpoint` 取 `query / query_range / series / labels / label_values`，时间参数是 Unix 秒的**字符串**，见下节示例 |
 | `logs(binding_id=..., start=..., end=..., kind=None, contains=None, limit=100)` | 按绑定取原始日志行；`start`/`end` 为 RFC3339 UTC 秒（`2026-11-27T00:00:00Z`），范围至多 30 天，`limit` 1–1000；只接受这些参数 |

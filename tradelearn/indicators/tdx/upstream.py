@@ -242,6 +242,7 @@ class SourceState:
         )
 
     def op(self, name, *args, **kwargs):
+        """Apply MyTT operator ``name`` at the next formula slot of this bar."""
         if kwargs:
             signature = inspect.signature(getattr(reference, name))
             bound = signature.bind(*args, **kwargs)
@@ -264,6 +265,7 @@ class SourceState:
         self.nodes,self.position=deepcopy(checkpoint[0]),checkpoint[1]
 
     def update(self, *values):
+        """Feed one bar of inputs and return the formula result."""
         self.position = 0
         args = tuple(np.float64(x) for x in values)
         if any(np.isinf(x) for x in args):
@@ -277,6 +279,7 @@ class SourceState:
         return float(result)
 
     def close(self):
+        """Drop the bound formula and operator state."""
         self.fn = None
         self.nodes.clear()
 
@@ -407,6 +410,7 @@ _OUTPUTS = {
 
 
 def make_indicator(name, **overrides):
+    """Build the streaming MyTT indicator named ``name`` with optional parameter overrides."""
     name = name.upper()
     if name not in SUPPORTED:
         raise NotImplementedError(f"{name} is not qualified")
@@ -450,6 +454,7 @@ def make_indicator(name, **overrides):
     )
 
     def batch(*args, **kwargs):
+        """Evaluate the MyTT formula on the full input arrays."""
         bound = public_signature.bind(*args, **kwargs)
         options = {
             **params,

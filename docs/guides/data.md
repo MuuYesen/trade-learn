@@ -23,9 +23,9 @@ data.get_array("factor")
 ## 单标的读取
 
 ```python
-from tradelearn.data import market_data_provider
+from tradelearn.data import data_provider
 
-provider = market_data_provider("tradingview")
+provider = data_provider("tradingview")
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 ```
 
@@ -157,7 +157,7 @@ Dataset直接查询同schema的本地CSV或Parquet文件，不复制为第二数
 
 ```python
 class MyProvider:
-    def history_ohlc(self, symbol, *, start=None, end=None, freq="1d"):
+    def history_ohlc(self, symbol, *, start=None, end=None, freq="1d", adjust="none"):
         ...
         return bars
 ```
@@ -173,36 +173,100 @@ DataExplorer 的报告表格快照按数据/索引/列类型/来源属性与内�
 
 Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取复用Dataset。Provider获取、缓存TTL/恢复、本地Dataset查询与策略Feed仍分层，不自动联网补数或修原数据。时间筛选共用UTC转换；Provider保原整日end包含全天，本地查询end为精确包含端点，Feed保自己的BT日期与时区语义。DuckDB先校验完整OHLCV再投影，单选close不能掩盖非法high/low；未知字段与空symbol列表明确拒绝。完整训练/推理链路见[研究指南](research.md)。
 
-### 复权与频率词表（各数据源实际取值）
+## 入口：`data_provider`
 
-不同数据源对“复权”用的参数名与取值不同，`none` 的含义也不同。**不要跨数据源直接比较价格水平。**
+按**数据源名**取 Provider，不按国家：
 
-| 数据源（入口） | 参数 | 取值 | `none` 的实际含义 |
-|---|---|---|---|
-| TDX `history_ohlc` | 无（固定 `none`） | — | 不复权（`attrs["adjust"] == "none"`） |
-| TradingView `history_ohlc` | 无（固定 `none`） | — | 不复权 |
-| TradingView `history_window` / `resolve_symbol` | `adjustment=`（默认 `"splits"`） | `none` / `splits` / `dividends` | 不复权；**默认是拆股复权，与 `history_ohlc` 不同** |
-| Tushare `history_ohlc` / `security_daily` | `adjust=`（默认 `"none"`） | `none` / `pre` / `post` | 原始不复权价；`pre` 锚定到请求结束日（可用 `anchor=` 改），`post` 按复权因子 |
-| Sharadar `security_daily` | `adjust=`（默认 `"none"`） | `none` / `post`（无 `pre`，传入报错） | **拆股已复权价，不是原始价**；`post` = `closeadj`（含分红再投资）缩放 OHLC |
-| 标准 Bars `normalize_bars` | `adjust=`（默认 `"pre"`） | `pre` / `post` / `none` | 各 Provider 显式传入自己的值，`attrs["adjust"]` 记录 |
+```python
+from tradelearn.data import data_provider
 
-频率写法也区分大小写：`1m` = 一分钟，`1M` = 月；`M` / `monthly` 只有 TDX 与 TradingView 接受（归一为 `1M`），Tushare 只接受 `1d` / `1w` / `1M`，Sharadar 只有日线。TradingView 的分辨率写法（`60`、`1D`、`1W`）只出现在 `history_window` 与报告 `timeframe`，与 `freq` 不是同一套。
+p = data_provider("tushare", token="...", cache=...)  # tdx | tradingview | tushare | sharadar | ssga
+p.history_ohlc("600000.SH", start="2024-01-01", end="2024-06-30", freq="1d", adjust="pre")
+```
+
+旧入口 `market_data_provider` / `reference_data_provider` 已删除，调用即 `ImportError` 并写出 `data_provider`。某个源没有的方法抛 `UnsupportedCapabilityError`（中文，并列出该源可用方法），不再是 `AttributeError`。
+
+### 构造参数
+
+| 源 | 关键字 | 说明 |
+|---|---|---|
+| `tdx` | `host`, `port`, `timeout`, `count`, `client_factory` | `client_factory` 注入通达信客户端 |
+| `tradingview` | `username`, `password`, `n_bars`, `client_factory` | `client_factory` 注入 TradingView 客户端。经旧 tvDatafeed 注入时只接受 `adjust="none"`；`split` / `dividend` 报错。只有默认的 `TradingViewTransport` 才保证复权取值生效，且 `none` = 原始价 |
+| `tushare` | `token`, `transport`, `cache` | `cache` 是 `BarsCache` 对象。`transport(api, params, fields)` |
+| `sharadar` | `token`, `transport`, `cache`, `http` | `transport(route, params)`。`cache` 目前只保存、读取路径未使用（历史遗留）。`http` 是可选 HTTP 客户端 |
+| `ssga` | `cache_root`, `transport` | `cache_root` 是 SSGA 存档目录，与上面的 `cache=`（`BarsCache`）不是同一个东西。`transport(fund) -> bytes` |
+
+`tdx` / `tradingview` 目前没有 `cache=`。
+
+### 方法（各源同名同签名；标的/指数可位置传入，其余一律关键字）
+
+| 方法 | 签名 |
+|---|---|
+| `history_ohlc` | `(symbol, *, start=None, end=None, freq="1d", adjust="none")`；TradingView 另有 `exchange=`，Tushare 另有 `anchor=` |
+| `history_window` | 仅 TradingView：`(symbol, resolution, *, count=300, to=None, forward=False, adjust="none")` |
+| `search` / `resolve` | `(query)` / `(symbol)` |
+| `index_daily_close` / `index_weights` / `daily_basic` | `(index 或 symbol, *, start, end)` |
+| `security_industry` | `(symbol, *, as_of)` |
+| `members_on` | `(as_of)` |
+
+日期参数 `start` / `end` / `as_of` / `to` / `day` 接受 `'YYYY-MM-DD'`、`'YYYYMMDD'`、`date` / `datetime`。旧方法名 `security_daily`、`resolve_symbol`、`search_symbols`、`stocksearch` 调用即报错并写出新名。
+
+### 支持矩阵
+
+| 方法 | tdx | tradingview | tushare | sharadar | ssga |
+|---|---|---|---|---|---|
+| `history_ohlc` | ✓ | ✓ | ✓ | ✓（仅 `1d`） | ✗ |
+| `history_window` | ✗ | ✓ | ✗ | ✗ | ✗ |
+| `search` | ✗ | ✓ | ✓ | ✗ | ✗ |
+| `resolve` | ✓ | ✓ | ✓ | ✗ | ✗ |
+| `index_daily_close` | ✗ | ✗ | ✓ | ✓ | ✗ |
+| `index_weights` | ✗ | ✗ | ✓ | ✗ | ✓（仅 SPY） |
+| `security_industry` | ✗ | ✗ | ✓ | ✓（当前快照） | ✓ |
+| `daily_basic` | ✗ | ✗ | ✓ | ✗ | ✗ |
+| `members_on` | ✗ | ✗ | ✗ | ✓ | ✓ |
+
+Sharadar **没有** `index_weights` 与 `daily_basic`。
+
+### 复权与频率词表
+
+各 Provider 的 `adjust` 默认一律 `"none"`。取值：`none` / `split` / `dividend` / `pre` / `post`。不支持的取值抛中文错误并写出该源可选值。**不要跨数据源直接比较价格水平。**
+
+| 数据源 | `adjust` 取值 | 说明 |
+|---|---|---|
+| TDX | 仅 `none` | 不复权 |
+| TradingView `history_ohlc` / `history_window` / `resolve` | `none` / `split` / `dividend` | 默认 `none` = 原始价。`history_window` / `resolve` 在 0.6.x 传输层默认是 `splits`，0.7.0 起不传 `adjust` 不再拆股复权。旧值 `splits` / `dividends`、旧参数 `adjustment=` 报错并写出新名 |
+| Tushare | `none` / `pre` / `post` | `pre` 锚定请求结束日（可用 `anchor=` 改）；`post` 按复权因子 |
+| Sharadar | **必须显式** `split` 或 `dividend` | 没有未复权价。不传或传 `none` 报错，并给出可照抄的 `adjust="split"`。`split` = 0.6.x 的 `none`（拆股已复权，数值不变）；`dividend` = 0.6.x 的 `post`（`closeadj` 缩放 OHLC）。旧值 `post` 报错并写出 `dividend` |
+
+```python
+sharadar = data_provider("sharadar", token="...")
+bars = sharadar.history_ohlc("AAPL", start="2024-01-01", end="2024-01-31", adjust="split")
+```
+
+`normalize_bars` 是底层函数，默认仍是 `adjust="pre"`，与各 Provider 的默认 `"none"` 不同；各 Provider 会显式传入自己的规范值，`attrs["adjust"]` 记录该值。
+
+频率：`1m` = 一分钟，`1M` = 月。`history_window` 的 `resolution`（如 `"60"`、`"1D"`）与 `freq` **不是同一套**。`exchange=` 仅 TradingView，`anchor=` 仅 Tushare；传给别家报中文错误。
 
 <a id="market-reference-data"></a>
 
 ## 市场参考数据
 
-`from tradelearn.data import reference_data_provider` 使用现有 Tushare Provider 提供中国市场参考数据。`reference_data_provider("CN")` 从调用方的 `token=` 参数或 `TUSHARE_TOKEN` 环境变量获得凭据。默认 HTTP 传输使用 `[research]`，也可显式传入测试或自定义 `transport`。`reference_data_provider("US", token=<api_key>)` 使用 `SharadarProvider`（Sharadar Prices 订阅）：`index_daily_close` 为基金（如 SPY）`closeadj`（含分红再投资）；`security_daily` 的 `adjust="none"` 为 Sharadar 拆股调整价，`"post"` 为按 `closeadj/close` 缩放 OHLC；`security_industry` 为 Sharadar `sector`（当前快照，非逐日历史）。`index_weights` 为每月最后一个有行情的交易日的 S&P 500 当日成员 × Sharadar `daily.marketcap` 市值加权（非自由流通调整，是指数权重的近似）；`daily_basic` 给 `pb`、`total_mv`（美元）与 `turnover_rate`（%，股本=marketcap÷收盘价）。`JP` 返回 `UnsupportedReferenceMarketError`，包含 `market` 属性。
+```python
+cn = data_provider("tushare", token="...")           # 或环境变量 TUSHARE_TOKEN
+us = data_provider("sharadar", token="...")
+spy = data_provider("ssga", cache_root="...")
+```
 
 | 方法 | 返回值 |
 |---|---|
-| `index_daily_close(index, start, end)` | 价格指数收盘序列，索引为无时区的交易日 |
-| `index_weights(index, start, end)` | 实际公布的月度快照，列为 `date`、`symbol`、`weight`。权重为小数 |
-| `security_industry(symbol, as_of)` | 申万三级行业代码及名称字典（`l1_code`、`l1_name` 等）。按纳入日含、移出日不含选取，缺失返回 `None`，历史冲突抛出 `ValueError` |
-| `security_daily(symbol, start, end, adjust="none")` | 标准 Bars，索引为 `(timestamp, symbol)`。选择 `pre` 时复权锚定到请求结束日 |
-| `daily_basic(symbol, start, end)` | 按交易日索引的估值和流动性表，含 `close`、`turnover_rate`、`pe`、`pe_ttm`、`pb`、`dv_ttm`、`total_mv`、`circ_mv`。换手率和股息率用百分数，市值用万元 |
+| `index_daily_close(index, *, start, end)` | 收盘序列。Tushare 为指数收盘；Sharadar 为基金（如 SPY）`closeadj` |
+| `index_weights(index, *, start, end)` | Tushare 为月度快照；SSGA 为已归档的 SPY 观测。列为 `date`、`symbol`、`weight` |
+| `security_industry(symbol, *, as_of)` | Tushare 为申万历史行业；Sharadar 为当前 `sector` 快照；SSGA 为当日 GICS |
+| `history_ohlc(symbol, *, start, end, freq="1d", adjust=...)` | 标准 Bars。Sharadar 必须显式写 `adjust="split"` 或 `"dividend"` |
+| `daily_basic(symbol, *, start, end)` | 仅 Tushare |
+| `members_on(as_of)` | Sharadar 为当日 S&P 500 成员；SSGA 为当日 SPY 快照 |
 
-范围端点均包含。指数须有来源后缀，例如 `000300.SH`。标的日线可用 `reference_data_provider("CN", cache=BarsCache(...))` 复用 Parquet 缓存，缓存键涵盖日期范围和复权方式。其余参考快照按请求读取。消费端核验月度快照覆盖后，可用合格价格将上一快照权重漂移到下一快照之前的日期。没有参考数据的历史区间按缺失处理。
+范围端点均包含。指数须有来源后缀，例如 `000300.SH`。Tushare 日线可用 `cache=BarsCache(...)`。
 
 [Tushare 指数权重](https://tushare.pro/document/2?doc_id=96) · [申万历史成分](https://tushare.pro/document/2?doc_id=335) · [每日指标](https://tushare.pro/document/2?doc_id=32)
 
@@ -211,8 +275,8 @@ Dataset与DuckDB复用时间、标的和字段筛选；BarsCache的筛选读取�
 
 ### SPY 与行业基金持仓
 
-安装 `trade-learn[research]`。通过 `market_data_provider` 获取，构造时可指定私有缓存目录。日线与复权价格由 `SharadarProvider` 提供，本节不涉及。
+安装 `trade-learn[research]`。通过 `data_provider("ssga", cache_root=...)` 获取。日线与复权价格由 Sharadar 提供，本节不涉及。
 
-- `market_data_provider("ssga", cache_root=...)` 的 `refresh()` 下载 SPY 和 11 只 Select Sector SPDR 的官网工作簿，核对 12 个持仓日期一致后归档：解析结果存为当日 parquet，12 个原始 xlsx 原样存到 `raw/<持仓日期>/<基金>.xlsx`（官网无历史，解析口径以后可能改）。本地 parquet 丢失或解析口径变化时，把某日 `raw/<日期>/` 的 12 个文件经 `transport=lambda fund: Path(...).read_bytes()` 交给同一个提供者再 `refresh()` 即可重建。`snapshot(date)` 和 `members_on(date)` 读取当日归档，缺档时抛出 `FileNotFoundError`。`index_weights("SPY", start, end)` 返回区间内已归档的观测，权益权重按合计归一为 1。每只 SPY 成分的 GICS 一级行业取自同日所属的行业 ETF。行业 ETF 独有的持仓不纳入 SPY 权重，重复归类会报错。未匹配的成分查询 `security_industry` 时返回 `None`，可用 `snapshot(date)` 核验成分和权重覆盖。官网入口提供最新文件，历史日期依靠逐日归档。持仓日期与文件发布时间可能不同，做事前决策时以实际取数时间为准。工作簿及持仓缓存限个人自用。
+- `refresh()` 下载 SPY 和 11 只 Select Sector SPDR 的官网工作簿，核对 12 个持仓日期一致后归档：解析结果存为当日 parquet，12 个原始 xlsx 原样存到 `raw/<持仓日期>/<基金>.xlsx`（官网无历史，解析口径以后可能改）。本地 parquet 丢失或解析口径变化时，把某日 `raw/<日期>/` 的 12 个文件经 `transport=lambda fund: Path(...).read_bytes()` 交给同一个提供者再 `refresh()` 即可重建。`snapshot(as_of)` 和 `members_on(as_of)` 读取当日归档，缺档时抛出 `FileNotFoundError`。`index_weights("SPY", start=..., end=...)` 返回区间内已归档的观测，权益权重按合计归一为 1。每只 SPY 成分的 GICS 一级行业取自同日所属的行业 ETF。行业 ETF 独有的持仓不纳入 SPY 权重，重复归类会报错。未匹配的成分查询 `security_industry` 时返回 `None`，可用 `snapshot(as_of)` 核验成分和权重覆盖。官网入口提供最新文件，历史日期依靠逐日归档。持仓日期与文件发布时间可能不同，做事前决策时以实际取数时间为准。工作簿及持仓缓存限个人自用。
 
 [State Street SPY](https://www.ssga.com/us/en/intermediary/etfs/state-street-spdr-sp-500-etf-trust-spy)

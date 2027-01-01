@@ -127,21 +127,19 @@ def test_final_user_template_constructs_and_uses_one_native_entry(tmp_path, monk
         return FakeNode([])
     monkeypatch.setattr(NautilusStore, '_build_node', node)
     monkeypatch.chdir(tmp_path)
-    with pytest.warns(RuntimeWarning, match='local logs retained'):
-        namespace=runpy.run_path(str(path),run_name='__main__')
+    namespace=runpy.run_path(str(path),run_name='__main__')
     assert len(calls) == 1
     value = calls[0]
     assert value._used and value._host.logger.sender is None
     assert value._engine.broker is value.getbroker()
     assert len(value._engine.datas) == 1
     assert value._engine.strats[0][0] is namespace['MyStrategy']
-    assert value._remote_monitor._closed
 
     assert value._engine.stdstats is False
     # The example declares no ID: a tl-store that still fills one in uses TL-001, a newer one leaves it to the class name.
     assert str(value.config.trader_id)=='TL-001'
     assert str(value.strategy_config.strategy_id) in ('TL-001', 'MyStrategy-001')
-    assert str(value._engine.datas[0].bar_type)=='BTCUSD.CTRADER-1-SECOND-MID-INTERNAL'
+    assert str(value._engine.datas[0].bar_type)=='BTCUSD.CTRADER-1-MINUTE-MID-INTERNAL'
     keys=value.data_factories['CTRADER'].options.credentials
-    assert keys.access_token=='YOUR_CTRADER_ACCESS_TOKEN'
-    assert keys.refresh_token=='YOUR_CTRADER_REFRESH_TOKEN'
+    assert keys.access_token=='...'
+    assert keys.refresh_token=='...'

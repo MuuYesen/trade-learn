@@ -60,6 +60,7 @@ def status_of(action, is_trading=None, is_quoting=None):
 
 
 def status_name(status):
+    """Name of a market-status code, or ``UNKNOWN`` when the code is not recognised."""
     known = isinstance(status, int) and 0 <= status < len(STATUS_NAMES)
     return STATUS_NAMES[status] if known else 'UNKNOWN'
 

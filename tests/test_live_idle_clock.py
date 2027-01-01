@@ -20,13 +20,16 @@ def test_native_clock_closes_observed_replay_without_new_bar(tmp_path,monkeypatc
     from nautilus_trader.testkit.providers import TestInstrumentProvider
     from tests.unit.engine.test_nautilus_store import store
     stamps=[pd.Timestamp('2026-01-02T09:01:00Z'),pd.Timestamp('2026-01-02T09:09:00Z')]
-    check=pd.Timestamp('2026-01-02T09:06:00Z').value
+    boundary=pd.Timestamp('2026-01-02T09:06:00Z').value
+    wait_ns=1_000_000_000
+    check=boundary if kind=='replay' else boundary+wait_ns
     options=dict(adjbartime=True)
     if profile=='left':options['rightedge']=False
     elif profile=='rawtime':options['adjbartime']=False
     elif profile=='countonly':options['bar2edge']=False
     frame=pd.DataFrame({key:[1000.,1100.] for key in ('open','high','low','close')},index=pd.DatetimeIndex(stamps));frame['volume']=10.
     gold=[];actual=[];errors=[];sources=[];stopped=[];gold_orders=[];actual_orders=[]
+    closed_at_boundary=[];closed_after_wait=[]
     def business(api,rows):
         class Counter(api.Indicator):
             lines=('calls',)
@@ -58,7 +61,7 @@ def test_native_clock_closes_observed_replay_without_new_bar(tmp_path,monkeypatc
         def _load(self):
             self.turn+=1
             if self.turn==2:
-                clock['ns']=check
+                clock['ns']=boundary
                 return None
             loaded=super()._load()
             if loaded:clock['ns']=stamps[self._idx].value
@@ -72,9 +75,12 @@ def test_native_clock_closes_observed_replay_without_new_bar(tmp_path,monkeypatc
     ins=TestInstrumentProvider.btcusdt_perp_binance();typ=BarType.from_str(str(ins.id)+'-1-MINUTE-LAST-EXTERNAL')
     native=BacktestEngine(BacktestEngineConfig(bypass_logging=True,run_analysis=False))
     native.add_venue(ins.id.venue,OmsType.NETTING,AccountType.MARGIN,[Money(1000000,Currency.from_str('USDT'))],fee_model=FixedFeeModel(Money(0,Currency.from_str('USDT'))));native.add_instrument(ins)
-    events=[Bar(typ,*[ins.make_price(1000)]*4,ins.make_qty(10),stamps[0].value,stamps[0].value),
+    events=[Bar(typ,*[ins.make_price(1000)]*4,ins.make_qty(10),stamps[0].value,stamps[0].value)]
+    if kind=='resample':
+        events.append(QuoteTick(ins.id,ins.make_price(1000),ins.make_price(1001),ins.make_qty(1),ins.make_qty(1),boundary,boundary))
+    events.extend([
         QuoteTick(ins.id,ins.make_price(1000),ins.make_price(1001),ins.make_qty(1),ins.make_qty(1),check,check),
-        Bar(typ,*[ins.make_price(1100)]*4,ins.make_qty(10),stamps[1].value,stamps[1].value)]
+        Bar(typ,*[ins.make_price(1100)]*4,ins.make_qty(10),stamps[1].value,stamps[1].value)])
     value=store(tmp_path,buffer_capacity=3);engine=bt.Cerebro(stdstats=False);engine.setbroker(value.getbroker());raw=value.getdata(typ)
     if clone:engine.adddata(raw,name='raw')
     (engine.replaydata if kind=='replay' else engine.resampledata)(raw,timeframe=bt.TimeFrame.Minutes,compression=7,name='sample',**options)
@@ -89,6 +95,10 @@ def test_native_clock_closes_observed_replay_without_new_bar(tmp_path,monkeypatc
                 native.clear_data();native.add_data([event]);native.run(streaming=True)
                 while self.actor._tasks:await asyncio.gather(*tuple(self.actor._tasks))
                 sources.append(self.actor.frontend.context.ts_event_ns if self.actor.frontend.context is not None else None)
+                if kind=='resample' and profile!='countonly' and event.ts_init in (boundary,check):
+                    plan=next(iter(self.actor._live_bar_views.values()))
+                    closed=plan.builder._bar is None
+                    (closed_at_boundary if event.ts_init==boundary else closed_after_wait).append(closed)
             native.end()
             stopped.append([name for name in self.actor._callback_clock.timer_names() if name.startswith('__tl_bar_check_')])
         def dispose(self):
@@ -105,7 +115,16 @@ def test_native_clock_closes_observed_replay_without_new_bar(tmp_path,monkeypatc
     assert errors==[None]
     if sources[1] is not None:assert sources[1]==stamps[0].value  # Clock/quote arrival never replaces source bar time.
     assert stopped==[[]]
-    assert actual==gold
+    if kind=='resample':
+        if profile!='countonly':
+            assert closed_at_boundary==[False]
+            assert closed_after_wait==[True]
+        assert len(actual)==len(gold)
+        for observed,expected in zip(actual,gold):
+            assert observed[1:]==expected[1:]
+            assert expected[0]<=observed[0]<=expected[0]+wait_ns
+    else:
+        assert actual==gold
     if kind=='replay':
         assert actual_orders==gold_orders
     elif not clone and profile=='default':
@@ -123,4 +142,12 @@ def test_rightedge_false_idle_deadline_is_a_future_boundary_not_past_label(kind)
     stamp=pd.Timestamp('2026-01-02T09:01:00Z').value
     plan=make_live_view(dict(kind=kind,clone=False,source_period=dict(timeframe=bt.TimeFrame.Minutes,compression=1),options=dict(timeframe=bt.TimeFrame.Minutes,compression=7,bar2edge=True,adjbartime=True,rightedge=False,boundoff=0,takelate=True)))
     plan.push(stamp,dict(open=1000.,high=1000.,low=1000.,close=1000.,volume=1.))
-    assert plan.next_check_ns()==pd.Timestamp('2026-01-02T09:06:00Z').value
+    boundary=pd.Timestamp('2026-01-02T09:06:00Z').value
+    if kind=='replay':
+        assert plan.next_check_ns()==boundary
+    else:
+        assert plan.next_check_ns()==boundary+1_000_000_000
+        assert plan.check(boundary) is None
+        closed=plan.check(boundary+1_000_000_000)
+        assert closed is not None
+        assert plan.builder._bar is None

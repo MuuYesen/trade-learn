@@ -136,7 +136,7 @@ pip install "trade-learn[research]"
 
 ```python
 import tradelearn.lite as tl
-from tradelearn.data import market_data_provider
+from tradelearn.data import data_provider
 
 
 class LiteSmaCross(tl.Strategy):
@@ -155,7 +155,7 @@ class LiteSmaCross(tl.Strategy):
             self.position().close()
 
 
-provider = market_data_provider("tradingview", n_bars=5000)
+provider = data_provider("tradingview", n_bars=5000)
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 
 bt = tl.Backtest(bars, LiteSmaCross, cash=100_000, commission=0.0003, trade_on_close=True)
@@ -173,7 +173,7 @@ bt.report("report.html")
 
 ```python
 import tradelearn.engine as bt
-from tradelearn.data import market_data_provider
+from tradelearn.data import data_provider
 
 
 class SmaCross(bt.Strategy):
@@ -190,7 +190,7 @@ class SmaCross(bt.Strategy):
             self.close()
 
 
-provider = market_data_provider("tradingview", n_bars=5000)
+provider = data_provider("tradingview", n_bars=5000)
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 
 cerebro = bt.Cerebro()

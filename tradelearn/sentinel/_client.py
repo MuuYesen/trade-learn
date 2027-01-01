@@ -81,6 +81,7 @@ class QueryClient:
         self.issuer = f"https://{parts.netloc}/oidc" if parts.scheme == "https" else None
         self.connection_id = None
         self._answered_at = None  # the platform's clock from the last response
+        self._issuer_used = None  # issuer of the last successful connect(), reused for one expiry reconnect
 
     @classmethod
     def delegated(cls, connection_id, endpoint=DEFAULT_ENDPOINT, *, internal=False, timeout=10,
@@ -100,7 +101,7 @@ class QueryClient:
         kind = http.client.HTTPSConnection if self._parts.scheme == "https" else http.client.HTTPConnection
         return kind(self._parts.hostname, self._parts.port, timeout=self._timeout)
 
-    def _post(self, route, value, connection=None):
+    def _post(self, route, value, connection=None, *, _retried=False):
         conn = self._connection()
         body = json.dumps(value, separators=(",", ":")).encode()
         headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
@@ -121,8 +122,18 @@ class QueryClient:
             raise QueryError(response.status, "INVALID_RESPONSE") from None
         if response.status != 200:
             detail = result if isinstance(result, dict) else {}
-            raise QueryError(response.status, detail.get("error"), detail)
+            error = QueryError(response.status, detail.get("error"), detail)
+            if not _retried and self._should_reconnect(route, error):
+                self.connect(self._issuer_used)
+                return self._post(route, value, self.connection_id, _retried=True)
+            raise error
         return result
+
+    def _should_reconnect(self, route, error):
+        """Signed clients reconnect once on an expired/missing connection; delegated clients never do."""
+        if self._credentials is None or not self.connection_id or route in ("challenge", "connect"):
+            return False
+        return (error.status, error.code) in {(401, "CONNECTION_REQUIRED"), (403, "FORBIDDEN")}
 
     def connect(self, issuer=None):
         if self._credentials is None:
@@ -132,6 +143,7 @@ class QueryClient:
         issued = self._post("connect", {"proof": proof_for(self._credentials, envelope, issuer,
                                                              self._answered_at)})
         self.connection_id = issued["connection_id"]
+        self._issuer_used = issuer
         return issued
 
     def sql(self, statement, parameters=()):
@@ -147,7 +159,9 @@ class QueryClient:
         return self._post("logs", request, self.connection_id)
 
     def files(self, binding_id, day, **params):
-        return self._post("files", {"binding_id": binding_id, "day": day, **params}, self.connection_id)
+        from ._restricted import parse_day
+
+        return self._post("files", {"binding_id": binding_id, "day": parse_day(day), **params}, self.connection_id)
 
     def records(self, binding_id, file_key, *, offset=0, kinds=None, max_bytes=256 * 1024):
         """One page of complete log records (optionally only the given kinds); continue from `next_offset` until `complete`."""
@@ -165,7 +179,31 @@ class QueryClient:
             response = conn.getresponse()
             if response.status != 200:
                 raw = response.read(65536)
-                raise QueryError(response.status, (json.loads(raw) if raw else {}).get("error"))
+                detail = json.loads(raw) if raw else {}
+                error = QueryError(response.status, detail.get("error") if isinstance(detail, dict) else None,
+                                   detail if isinstance(detail, dict) else {})
+                if self._should_reconnect("download", error):
+                    self.connect(self._issuer_used)
+                    return self._download_once(binding_id, file_key)
+                raise error
             return response.read()  # http.client raises IncompleteRead on an aborted chunked body.
+        finally:
+            conn.close()
+
+    def _download_once(self, binding_id, file_key):
+        """Download after a reconnect; a second expiry is raised, not retried again."""
+        conn = self._connection()
+        body = json.dumps({"binding_id": binding_id, "file_key": file_key}).encode()
+        try:
+            conn.request("POST", "/api/query/v1/download", body=body, headers={
+                "Content-Type": "application/json", "Content-Length": str(len(body)),
+                "LeafQuant-Connection": self.connection_id or ""})
+            response = conn.getresponse()
+            if response.status != 200:
+                raw = response.read(65536)
+                detail = json.loads(raw) if raw else {}
+                raise QueryError(response.status, detail.get("error") if isinstance(detail, dict) else None,
+                                 detail if isinstance(detail, dict) else {})
+            return response.read()
         finally:
             conn.close()

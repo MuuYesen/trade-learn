@@ -380,7 +380,8 @@ def test_documented_official_adapter_configuration_constructs_offline(tmp_path, 
     monkeypatch.setenv('BINANCE_TESTNET_API_KEY', 'synthetic-test-key')
     monkeypatch.setenv('BINANCE_TESTNET_API_SECRET', 'synthetic-test-secret')
     guide = Path(__file__).resolve().parents[3] / 'docs/guides/live.md'
-    code = guide.read_text().split('```python\n', 1)[1].split('```', 1)[0]
+    section = guide.read_text().split('### 进阶：整段官方配置', 1)[1]
+    code = section.split('```python\n', 1)[1].split('```', 1)[0]
     assert code.rstrip().endswith('engine.run()')
     namespace = {}
     exec(code.rsplit('engine.run()', 1)[0], namespace)

@@ -118,6 +118,7 @@ def execute_trial(records, params, config, execute, evaluate=None, *, publish=Tr
 
 
 def cancel_remaining(records, plans):
+    """Append cancelled trial records for search plans that never started."""
     from copy import deepcopy
 
     for item, config in plans:
@@ -138,4 +139,5 @@ _ACTIVE_TRIAL = ContextVar("tradelearn_search_trial", default=None)
 
 
 def current_trial_record():
+    """The trial record bound to this context, or ``None`` outside a trial."""
     return _ACTIVE_TRIAL.get()
