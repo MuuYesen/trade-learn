@@ -92,6 +92,7 @@ class NautilusStore:
 
     _tradelearn_store_adapter_api = 2
     _tradelearn_store_interface = 1
+    _tradelearn_default_strategy_id = True  # an adapter may pass a StrategyConfig without strategy_id
 
     @classmethod
     def register_adapter(cls, name, factory):
