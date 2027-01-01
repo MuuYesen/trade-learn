@@ -59,7 +59,7 @@ class TimingTests(unittest.TestCase):
     def runtime(self, body=None, notify=None):
         config=self.config
         class S(TradeLogStrategy):
-            monitor_config=config
+            _tl_monitor_config=config
             def next(self):
                 if body: body(self)
                 else: self.buy(size=.01,tif='ioc')
@@ -78,7 +78,7 @@ class TimingTests(unittest.TestCase):
         ):
             with self.subTest(default=default, parameters=parameters):
                 class Probe(TradeLogStrategy):
-                    monitor_config = config
+                    _tl_monitor_config = config
                     params = (("benchmark", default),)
 
                 starts = []

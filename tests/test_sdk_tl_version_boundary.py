@@ -29,7 +29,7 @@ def test_qualified_versions_assemble_real_local_logger(version, monkeypatch, tmp
         ),
         logger=logger,
     )
-    strategy = SimpleNamespace(monitor_config=config)
+    strategy = SimpleNamespace(_tl_monitor_config=config)
     try:
         spec = sdk._assemble(strategy)
         assert spec.context["source"] == "LOCAL"
