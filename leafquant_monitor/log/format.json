@@ -415,7 +415,7 @@
         "open_orders": "obj"
       },
       "extra": "deny",
-      "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial,accrued_interest,cash_balance}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}；open_orders={complete:bool,reports:[OrderStatusReport.to_dict 去空值]}，取自 Nautilus cache.orders_open()（与 positions 同模式）；complete=false 表示未取得，读方不得发布挂单序列，空列表=无挂单；必填；适配器共用同一实现（无适配器私有字段）：gross_exposure 与 positions 估值取节点缓存持仓 数量×avg_px_open×乘数（method=open_price，历史口径），持仓数量与单项估值分开保留，任一持仓缺开仓价/品种或估值币种不一致则总敞口缺省；ext.account 基于显式基准币种余额或唯一余额行，margin_used/available_margin 保留原报 locked/free。适配器声明 total 已含未实现盈亏时直接使用该权益，原有 balance=equity−unrealized_pnl。钱包模式下 balance=total，equity=balance+账户级合约未实现盈亏（Nautilus 原生估值，优先用缓存标记价），现金账户和无合约持仓时未实现盈亏为零；缺价格、跨币种盈亏或存在其他币种的非零余额时不写权益。未声明 total 语义时不写权益和派生余额；原始 state.balances 保留。accrued_interest=已计未入账利息（账户币种），仅当适配器描述 account_info.accrued_interest 指明的 AccountState.info 键有有限数值时写，缺则不写。"
+      "doc": "账户快照单条原子记录：state=AccountState.to_dict（去空值，须含 account_id、account_type、balances、reported、ts_event、ts_init）；positions={complete:bool,reports:[PositionStatusReport.to_dict 去空值]}，complete=false 时读方不得发布曝险，空列表=空仓。变化才写加 60 秒心跳；信封 mono=观测单调时钟。ext 封闭键：account{equity,balance,available_margin,margin_used,unrealized_pnl,margin_position_initial,accrued_interest,cash_balance}、gross_exposure{value,method,ccy,ts}、positions{instrument_id:{market_value,valuation{method,ccy,ts},mark_price,avg_price,qty_unit,unrealized_pnl,position_id}}；open_orders={complete:bool,reports:[OrderStatusReport.to_dict 去空值]}，取自 Nautilus cache.orders_open()（与 positions 同模式）；complete=false 表示未取得，读方不得发布挂单序列，空列表=无挂单；必填；适配器共用同一实现（无适配器私有字段）：gross_exposure 与 positions 估值取节点缓存持仓 数量×avg_px_open×乘数（method=open_price，历史口径），持仓数量与单项估值分开保留，任一持仓缺开仓价/品种或估值币种不一致则总敞口缺省；ext.account 基于选定币种，margin_used/available_margin 保留原报 locked/free。适配器声明 total 已含未实现盈亏时直接使用该权益，原有 balance=equity−unrealized_pnl。钱包模式逐币种写 ext.account_by_currency，每组 balance=total，equity=balance+账户级合约在该币种的未实现盈亏（优先用缓存标记价），缺价只省略受影响币种的权益。没有该币种钱包行时不合成钱包。ext.account 是主币种组并带 currency，优先用有效基准币种，然后唯一合约结算币，无唯一结算币时优先 USDT，空仓且只有一种余额时用该币种。未声明 total 语义时不写权益和派生余额；原始 state.balances 保留。accrued_interest=已计未入账利息（账户币种），仅当适配器描述 account_info.accrued_interest 指明的 AccountState.info 键有有限数值时写，缺则不写。"
     },
     "order_pending_update": {
       "nautilus": "OrderPendingUpdate",
@@ -578,6 +578,7 @@
   "ext_keys": {
     "account_snapshot": [
       "account",
+      "account_by_currency",
       "gross_exposure",
       "positions",
       "margin_interval"

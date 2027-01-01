@@ -153,25 +153,12 @@ def open_price_valuation(cache, positions, *, observed_ns, prefer_last=False):
     return without_nulls(out) or None
 
 
-def unrealized_from_marks(cache, positions, currency, prefer_last=False, *, wallet=False):
-    """Sum native unrealized PnL in ``currency``. Wallet valuation prefers the venue mark and skips spot inventory.
-
-    Return None for a missing price or a different PnL currency, and zero for an empty derivatives book.
-    """
-    from nautilus_trader.model import CurrencyPair, PriceType
+def unrealized_from_marks(cache, positions, currency, prefer_last=False):
+    """Legacy same-currency position PnL, or None when a mark or currency is unavailable."""
     total = Decimal(0)
     for position in positions:
-        price = None
-        if wallet:
-            instrument = cache.instrument(position.instrument_id)
-            if instrument is None:
-                return None
-            # Spot inventory is already in the per-coin wallet balances.
-            if isinstance(instrument, CurrencyPair):
-                continue
-            price = cache.price(position.instrument_id, PriceType.MARK)
-        price = price or _mark(cache, position.instrument_id, prefer_last)
-        if price is None or (wallet and price.as_decimal() <= 0):
+        price = _mark(cache, position.instrument_id, prefer_last)
+        if price is None:
             return None
         pnl = position.unrealized_pnl(price)
         if pnl.currency.code != currency:
@@ -180,23 +167,85 @@ def unrealized_from_marks(cache, positions, currency, prefer_last=False, *, wall
     return total
 
 
+def account_mode_for_type(mode, account_type):
+    if mode == 'margin_equity':
+        return 'wallet' if str(account_type) == 'CASH' else 'equity'
+    return mode
+
+
 def account_amounts(total, mode, unrealized):
     """Return equity and balance in the selected balance currency, with missing values as None."""
     if mode == 'wallet':
         return (None if unrealized is None else Decimal(total) + unrealized), total
-    if mode in ('equity', 'legacy_cash'):
+    if mode in ('equity', 'legacy_cash', 'legacy_mixed'):
         return total, (None if unrealized is None else Decimal(total) - unrealized)
     return None, None
 
 
-def wallet_unrealized(cache, account_id, account_type, currency, balances, prefer_last=False):
-    """Single-currency wallet valuation from the whole account, including external positions."""
-    if any(code != currency and Decimal(total) != 0 for code, total in balances):
-        return None
-    if str(account_type) == 'CASH':
-        return Decimal(0)
-    return unrealized_from_marks(cache, cache.positions_open(account_id=account_id),
-                                 currency, prefer_last, wallet=True)
+def wallet_account_groups(state, cache, account_id, prefer_last=False, *, previous_marks=None):
+    """Return the primary currency and separate wallet valuations for all reported currencies."""
+    from nautilus_trader.model import CurrencyPair, PriceType
+
+    balances = {}
+    for row in state['balances']:
+        currency = row['currency']
+        if currency in balances and balances[currency] != row:
+            return None, {}
+        balances[currency] = row
+    totals = dict.fromkeys(balances, Decimal(0))
+    settlements = set()
+    stale = set()
+    retained_marks = {}
+    unclassified = False
+    if state['account_type'] != 'CASH':
+        for position in cache.positions_open(account_id=account_id):
+            instrument = cache.instrument(position.instrument_id)
+            if isinstance(instrument, CurrencyPair):
+                continue
+            settlement = getattr(position, 'settlement_currency', None)
+            currency = getattr(settlement, 'code', None)
+            if currency is None:
+                unclassified = True
+                continue
+            settlements.add(currency)
+            if currency not in totals:
+                continue
+            instrument_id = position.instrument_id
+            mark = cache.price(instrument_id, PriceType.MARK) or _mark(cache, instrument_id, prefer_last)
+            if mark is not None and mark.as_decimal() > 0:
+                retained_marks[instrument_id] = mark
+            elif previous_marks is not None and instrument_id in previous_marks:
+                mark = retained_marks[instrument_id] = previous_marks[instrument_id]
+                stale.add(currency)
+            else:
+                mark = None
+            if instrument is None or mark is None:
+                totals[currency] = None
+                continue
+            if totals[currency] is None:
+                continue
+            pnl = position.unrealized_pnl(mark)
+            totals[currency] = totals[currency] + pnl.as_decimal() if pnl.currency.code == currency else None
+
+    groups = {code: account_scalars(balance, None if unclassified else totals[code], mode='wallet')
+              for code, balance in balances.items()}
+    if previous_marks is not None:
+        previous_marks.clear()
+        previous_marks.update(retained_marks)
+        for code in stale:
+            if 'equity' in groups[code]:
+                groups[code]['equity_price_stale'] = True
+    primary = state.get('base_currency')
+    if primary in groups:
+        return primary, groups
+    if len(settlements) == 1:
+        primary = next(iter(settlements))
+        return (primary if primary in groups else None), groups
+    if 'USDT' in groups:
+        return 'USDT', groups
+    if not settlements and not unclassified and len(groups) == 1:
+        return next(iter(groups)), groups
+    return None, groups
 
 
 def account_scalars(balance, unrealized=None, *, mode):

@@ -216,4 +216,8 @@ def account_total_mode(source, account_id, descriptor=None):
         return modes[issuer]
     if descriptor is not None and "account_total" in descriptor:
         return descriptor["account_total"]
-    return modes.get(issuer) or modes.get(source)
+    mode = modes.get(issuer) or modes.get(source)
+    if mode is None:
+        from .._diagnostics import PROCESS
+        PROCESS.report('account_total_undeclared')
+    return mode

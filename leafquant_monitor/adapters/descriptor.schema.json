@@ -77,8 +77,8 @@
       }
     },
     "account_total": {
-      "enum": ["equity", "wallet", "legacy_cash"],
-      "description": "Meaning of AccountBalance.total for account reporting: equity includes unrealized PnL; wallet excludes it; legacy_cash preserves an existing cash-based output."
+      "enum": ["equity", "wallet", "margin_equity", "legacy_cash", "legacy_mixed"],
+      "description": "Meaning of AccountBalance.total for account reporting: equity includes unrealized PnL; wallet excludes it; margin_equity uses equity for margin accounts and wallet for cash accounts; legacy_cash preserves an existing cash-based output; legacy_mixed preserves historical projection of a mixed-source balance."
     },
     "account_identity": {
       "type": "object",

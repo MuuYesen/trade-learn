@@ -11,11 +11,13 @@
   "adapters": [
     {
       "package": "architect_ax",
+      "account_total": "wallet",
       "data_factory": true,
       "execution_factory": true
     },
     {
       "package": "betfair",
+      "account_total": "legacy_cash",
       "data_factory": true,
       "execution_factory": true
     },
@@ -42,6 +44,7 @@
     },
     {
       "package": "coinbase",
+      "account_total": "margin_equity",
       "data_factory": true,
       "execution_factory": true
     },
@@ -52,21 +55,25 @@
     },
     {
       "package": "deribit",
+      "account_total": "equity",
       "data_factory": true,
       "execution_factory": true
     },
     {
       "package": "derive",
+      "account_total": "wallet",
       "data_factory": true,
       "execution_factory": true
     },
     {
       "package": "dydx",
+      "account_total": "equity",
       "data_factory": true,
       "execution_factory": true
     },
     {
       "package": "hyperliquid",
+      "account_total": "margin_equity",
       "data_factory": true,
       "execution_factory": true
     },
@@ -77,11 +84,13 @@
     },
     {
       "package": "kraken",
+      "account_total": "legacy_mixed",
       "data_factory": true,
       "execution_factory": true
     },
     {
       "package": "lighter",
+      "account_total": "wallet",
       "data_factory": true,
       "execution_factory": true
     },
@@ -93,11 +102,13 @@
     },
     {
       "package": "polymarket",
+      "account_total": "legacy_cash",
       "data_factory": true,
       "execution_factory": true
     },
     {
       "package": "sandbox",
+      "account_total": "wallet",
       "data_factory": false,
       "execution_factory": true
     },

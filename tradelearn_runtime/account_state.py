@@ -36,6 +36,7 @@ class NativeAccountProvider:
         self.account_id = str(account_id)
         self.mode = account_total_mode(source, account_id, account_descriptor(source, account_id))
         self.last_valid = None
+        self.previous_wallet_marks = {}
 
     def __call__(self, cache, portfolio=None):
         from nautilus_trader.model import AccountId
@@ -44,7 +45,8 @@ class NativeAccountProvider:
         try:
             if account is None:
                 raise AccountUnavailable('no native account in the cache yet; wait for the adapter AccountState')
-            snapshot = project_account_state(account, mode=self.mode, cache=cache, account_id=account_id)
+            snapshot = project_account_state(account, mode=self.mode or 'equity', cache=cache, account_id=account_id,
+                                             previous_marks=self.previous_wallet_marks)
         except AccountUnavailable:
             if self.last_valid is not None:
                 return dict(self.last_valid, stale=True)
@@ -53,21 +55,27 @@ class NativeAccountProvider:
         return snapshot
 
 
-def project_account_state(account, *, mode='equity', cache=None, account_id=None):
-    from leafquant_monitor.log.reports import account_amounts, wallet_unrealized
+def project_account_state(account, *, mode='equity', cache=None, account_id=None, previous_marks=None):
+    from leafquant_monitor.log.reports import account_amounts, account_mode_for_type, account_state_dict, wallet_account_groups
     state = getattr(account, 'last_event', None)
     if state is None:
         raise AccountUnavailable('native account has no AccountState yet')
     balances = list(state.balances)
     if not balances:
         raise AccountUnavailable('AccountState carries no balances (failed or empty account query)')
-    base = getattr(account, 'base_currency', None)
-    if base is not None:
+    if mode == 'margin_equity':
+        mode = account_mode_for_type(mode, state.account_type)
+    wallet_groups = None
+    if mode == 'wallet':
+        currency_code, wallet_groups = wallet_account_groups(account_state_dict(state), cache, account_id,
+                                                             previous_marks=previous_marks)
+        if currency_code is None:
+            return dict(cash=None, equity=None, unavailable=True, account_by_currency=wallet_groups)
+        chosen = [b for b in balances if b.total.currency.code == currency_code]
+    elif (base := getattr(account, 'base_currency', None)) is not None:
         chosen = [b for b in balances if b.total.currency == base]
     elif len(balances) == 1:
         chosen = balances
-    elif mode == 'wallet':
-        return dict(cash=None, equity=None, unavailable=True)
     else:
         raise ValueError('account has several balances and no base currency; an explicit provider is required')
     if len(chosen) != 1:
@@ -75,14 +83,15 @@ def project_account_state(account, *, mode='equity', cache=None, account_id=None
     balance = chosen[0]
     currency = balance.total.currency
     margins = [m for m in getattr(state, 'margins', ()) or () if getattr(m, 'currency', currency) == currency]
-    unrealized = None
-    if mode == 'wallet':
-        amounts = ((b.total.currency.code, b.total.as_decimal()) for b in balances)
-        unrealized = wallet_unrealized(cache, account_id, state.account_type, currency.code, amounts)
-    equity, _ = account_amounts(balance.total.as_decimal(), mode, unrealized)
-    snapshot = dict(cash=_number(balance.free), equity=None if equity is None else _number(equity), currency=currency.code,
+    equity = (wallet_groups[currency.code].get('equity') if wallet_groups is not None
+              else account_amounts(balance.total.as_decimal(), mode, None)[0])
+    snapshot = dict(cash=_number(balance.free), equity=None if equity is None else float(equity), currency=currency.code,
                     account_ts_event=int(state.ts_event), account_ts_init=int(state.ts_init),
                     source_observed_utc_ns=int(state.ts_init) or None)
+    if wallet_groups is not None:
+        snapshot['account_by_currency'] = wallet_groups
+        if wallet_groups[currency.code].get('equity_price_stale'):
+            snapshot['equity_price_stale'] = True
     if margins:
         snapshot['margin_init'] = float(sum((Decimal(str(_number(m.initial))) for m in margins), Decimal(0)))
         snapshot['margin_maint'] = float(sum((Decimal(str(_number(m.maintenance))) for m in margins), Decimal(0)))
