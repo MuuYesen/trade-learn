@@ -41,6 +41,32 @@ def _server_time(response):
         return None
 
 
+def _clock_reject(seconds):
+    n = abs(int(round(seconds)))
+    from .bootstrap import MonitorBindingRejected
+    raise MonitorBindingRejected(
+        f'本机时间与平台相差 {n} 秒，请校准系统时间；日志保留在本地，远程发送关闭 / '
+        f'local clock differs from the platform by {n} s; calibrate the system clock')
+
+
+def _missing_date_reject():
+    from .bootstrap import MonitorBindingRejected
+    raise MonitorBindingRejected(
+        '平台响应没有时间，无法核对本机时间；日志保留在本地，远程发送关闭 / '
+        'platform response has no time; cannot check the local clock')
+
+
+def _corrected_now(server_time):
+    """Local time shifted by the platform Date offset. Missing Date or >5 min skew is a hard reject."""
+    local = time.time()
+    if server_time is None:
+        _missing_date_reject()
+    skew = server_time - local
+    if abs(skew) > 300:
+        _clock_reject(skew)
+    return local + skew
+
+
 def _refuse():
     from .bootstrap import MonitorBindingRefused
     raise MonitorBindingRefused(
@@ -142,16 +168,13 @@ def resolve(credentials, strategy_id):
         deadline=time.monotonic()+5
         scope={'audience':'leafquant-monitor','strategy_id':strategy_id}
         challenge,challenged_at=_post('/api/monitor/challenge',scope,deadline)
-        proof=_sign(credentials,challenge,at=challenged_at)
+        proof=_sign(credentials,challenge,at=_corrected_now(challenged_at))
         result,answered_at=_post('/api/monitor/binding',{'scope':scope,'proof':proof},deadline)
-        # Validity is judged on the platform's own clock: this machine's may be off (a drifting VM) without consequence.
-        now=time.time()
-        skew=0 if answered_at is None else answered_at-now
-        if abs(skew)>5:
-            logging.getLogger(__name__).warning('本机时钟比平台%s %.0f 秒（不影响登记，请校时） / local clock is %.0f s %s the platform',
-                                                '慢' if skew>0 else '快',abs(skew),abs(skew),'behind' if skew>0 else 'ahead of')
-        if answered_at is not None:
-            now=answered_at
+        now=_corrected_now(answered_at)
+        if abs(now-time.time())>5:
+            logging.getLogger(__name__).warning('本机时钟比平台%s %.0f 秒（请校时） / local clock is %.0f s %s the platform',
+                                                '慢' if now>time.time() else '快',abs(now-time.time()),
+                                                abs(now-time.time()),'behind' if now>time.time() else 'ahead of')
         if (set(result)!={'protocol','queue_url','receipt_origin','archive_binding_id','expires_at'}
                 or result['protocol']!='leafquant.monitor-binding.v1'):
             _reject('unexpected registration fields or protocol')
@@ -160,9 +183,7 @@ def resolve(credentials, strategy_id):
             _reject('queue address')
         # The Date header drops the fraction of a second, so the 60 s window gets one more.
         if type(result['expires_at']) is not int or not now<result['expires_at']<=now+61:
-            _reject('registration expired or valid too long'+
-                    (f': clock skew {result["expires_at"]-now-60:.0f} s' if answered_at is None
-                     and type(result['expires_at']) is int else ''))
+            _reject('registration expired or valid too long')
         if (not isinstance(result['archive_binding_id'],str)
                 or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',result['archive_binding_id'])):
             _reject('archive binding')

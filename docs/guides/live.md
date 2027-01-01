@@ -217,7 +217,7 @@ cerebro.run(monitor={
 })
 ```
 
-用户不手填 receipt_origin/archive_binding_id，不传 session_token 或平台 token；内部已有 STS 兼容并未全局删除。归档绑定必须沿本人 IAM 和精确队列对应的受信服务注册核验，不能猜 URL 或相信未认证响应。**当前源码已接受信发现客户端**：固定 Sentinel TLS 服务的 monitor audience/精确队列挑战及签名证明，校验服务注册返回后启 Sender。同最终目标 wheel 的 Sender/归档原件证明 roundtrip 仍待。未取得可信绑定会明确提示 `TRUSTED_MONITOR_BINDING_UNAVAILABLE`，同一宿主仅保留本地日志，远程发送关闭。不能将本地保护通过冒充二字段远程可用。
+用户不手填 receipt_origin/archive_binding_id，不传 session_token 或平台 token；内部已有 STS 兼容并未全局删除。归档绑定必须沿本人 IAM 和精确队列对应的受信服务注册核验，不能猜 URL 或相信未认证响应。**当前源码已接受信发现客户端**：固定 Sentinel TLS 服务的 monitor audience/精确队列挑战及签名证明，校验服务注册返回后启 Sender。同最终目标 wheel 的 Sender/归档原件证明 roundtrip 仍待。未取得可信绑定会明确提示 `TRUSTED_MONITOR_BINDING_UNAVAILABLE`，同一宿主仅保留本地日志，远程发送关闭。本机时间与平台相差超过 5 分钟时，提示“本机时间与平台相差 N 秒，请校准系统时间”。平台响应没有 Date 时，提示“平台响应没有时间，无法核对本机时间”。不能将本地保护通过冒充二字段远程可用。
 
 内部既有源段/outbox、归档回执和完整原件校验继续保留。仅 SQS ACK 不允许删除原件；缺归档证明保留日志，不改变策略交易逻辑。凭据只留内存，停止时关闭记录器、等待发送器退出，再释放客户端；不记录凭据正文。当前定向验收覆盖普通策略、唯一 logger、真实官方 NA 离线回放、sender 退出和无可信绑定的本地保留；实际服务绑定/真实发送和统一最终 wheel 仍另验。
 
