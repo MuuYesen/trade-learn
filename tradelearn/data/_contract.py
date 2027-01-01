@@ -1,10 +1,15 @@
 """The one contract every data provider follows (0.7.0).
 
-* ``DataProvider`` is the base class of all sources. It declares every public method with the SAME signature; a source implements the ones it has and
-  inherits a Chinese ``UnsupportedCapabilityError`` for the rest (never ``AttributeError``/``TypeError``).
-* ``parse_date`` is the only place a date argument (``start``/``end``/``as_of``/``to``/``day``) is interpreted.
-* ``require_adjust`` is the only place an ``adjust`` value is checked (one vocabulary: none, split, dividend, pre, post).
-* Old names (0.6.x) are not kept as aliases: calling one fails with a message that names the new spelling.
+* ``DataProvider`` is the base class of all sources. It declares every public
+  method with the SAME signature; a source implements the ones it has and
+  inherits a Chinese ``UnsupportedCapabilityError`` for the rest
+  (never ``AttributeError``/``TypeError``).
+* ``parse_date`` is the only place a date argument
+  (``start``/``end``/``as_of``/``to``/``day``) is interpreted.
+* ``require_adjust`` is the only place an ``adjust`` value is checked
+  (one vocabulary: none, split, dividend, pre, post).
+* Old names (0.6.x) are not kept as aliases: calling one fails with a message
+  that names the new spelling.
 """
 
 from __future__ import annotations
@@ -31,7 +36,8 @@ CAPABILITIES = (
 _DATE = re.compile(r"\d{8}|\d{4}-\d{2}-\d{2}")
 _DATETIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?")
 
-# Names removed in 0.7.0 -> what to call now (methods, constructor/entry names, parameters and adjust values).
+# Names removed in 0.7.0 -> what to call now
+# (methods, constructor/entry names, parameters and adjust values).
 REMOVED_METHODS = {
     "security_daily": "history_ohlc(symbol, start=..., end=..., freq='1d', adjust=...)",
     "resolve_symbol": "resolve(symbol)",
@@ -39,8 +45,12 @@ REMOVED_METHODS = {
     "stocksearch": "search(query)",
 }
 REMOVED_ENTRIES = {
-    "market_data_provider": 'data_provider("tdx" | "tradingview" | "tushare" | "sharadar" | "ssga", ...)',
-    "reference_data_provider": 'data_provider("tushare" | "sharadar" | "ssga", ...)（按数据源名选，不再按国家）',
+    "market_data_provider": (
+        'data_provider("tdx" | "tradingview" | "tushare" | "sharadar" | "ssga", ...)'
+    ),
+    "reference_data_provider": (
+        'data_provider("tushare" | "sharadar" | "ssga", ...)（按数据源名选，不再按国家）'
+    ),
     "UnsupportedReferenceMarketError": "UnsupportedCapabilityError（某个数据源没有某项能力）",
     "ReferenceDataProvider": "DataProvider",
 }
@@ -57,9 +67,11 @@ class UnsupportedOptionError(ValueError):
 
 
 def parse_date(value: Any, name: str = "date") -> pd.Timestamp:
-    """One date parser for every method: ``'YYYY-MM-DD'``, ``'YYYYMMDD'``, an ISO date-time string, ``date``, ``datetime`` or ``Timestamp``.
+    """One date parser for every method: ``'YYYY-MM-DD'``, ``'YYYYMMDD'``,
+    an ISO date-time string, ``date``, ``datetime`` or ``Timestamp``.
 
-    Returns a ``pd.Timestamp`` exactly as ``pd.Timestamp(value)`` would (no time zone is added or removed here: each source applies its own market clock).
+    Returns a ``pd.Timestamp`` exactly as ``pd.Timestamp(value)`` would
+    (no time zone is added or removed here: each source applies its own market clock).
     """
     if isinstance(value, bool) or value is None:
         raise ValueError(_date_error(name, value))
@@ -89,27 +101,43 @@ def _date_error(name: str, value: Any) -> str:
     return f"{name} 日期格式不支持：{shown}；请用 'YYYY-MM-DD'、'YYYYMMDD'，或 date / datetime 对象"
 
 
-def require_adjust(label: str, adjust: Any, supported: tuple[str, ...], hints: dict[str, str] | None = None) -> str:
-    """Check an ``adjust`` value against what ``label`` offers; the error says what to write instead."""
+def require_adjust(
+    label: str, adjust: Any, supported: tuple[str, ...], hints: dict[str, str] | None = None
+) -> str:
+    """Check an ``adjust`` value against what ``label`` offers; the error says
+    what to write instead."""
     if not isinstance(adjust, str):
-        raise UnsupportedOptionError(f"{label} 的 adjust 必须是字符串，可选：{', '.join(supported)}")
+        raise UnsupportedOptionError(
+            f"{label} 的 adjust 必须是字符串，可选：{', '.join(supported)}"
+        )
     if adjust in supported:
         return adjust
     if hints and adjust in hints:
         raise UnsupportedOptionError(hints[adjust])
     if adjust in RENAMED_ADJUST:
-        raise UnsupportedOptionError(f"adjust={adjust!r} 已改名为 {RENAMED_ADJUST[adjust]!r}（{label} 可选：{', '.join(supported)}）")
+        raise UnsupportedOptionError(
+            f"adjust={adjust!r} 已改名为 {RENAMED_ADJUST[adjust]!r}"
+            f"（{label} 可选：{', '.join(supported)}）"
+        )
     known = "、".join(ADJUST_VALUES)
     if adjust in ADJUST_VALUES:
-        raise UnsupportedOptionError(f"{label} 不支持 adjust={adjust!r}；可选：{', '.join(supported)}")
-    raise UnsupportedOptionError(f"{label} 不认识 adjust={adjust!r}；全部取值：{known}，{label} 可选：{', '.join(supported)}")
+        raise UnsupportedOptionError(
+            f"{label} 不支持 adjust={adjust!r}；可选：{', '.join(supported)}"
+        )
+    raise UnsupportedOptionError(
+        f"{label} 不认识 adjust={adjust!r}；全部取值：{known}，"
+        f"{label} 可选：{', '.join(supported)}"
+    )
 
 
 def reject_legacy(label: str, legacy: dict) -> None:
-    """Fail on a 0.6.x keyword that was renamed, naming the new one; any other unknown keyword is a plain ``TypeError``."""
+    """Fail on a 0.6.x keyword that was renamed, naming the new one; any other
+    unknown keyword is a plain ``TypeError``."""
     for key in legacy:
         if key in RENAMED_PARAMETERS:
-            raise UnsupportedOptionError(f"{label} 的参数 {key!r} 已改名为 {RENAMED_PARAMETERS[key]!r}")
+            raise UnsupportedOptionError(
+                f"{label} 的参数 {key!r} 已改名为 {RENAMED_PARAMETERS[key]!r}"
+            )
     if legacy:
         raise TypeError(f"{label} 收到不认识的参数：{', '.join(sorted(legacy))}")
 
@@ -119,11 +147,18 @@ class DataProvider:
 
     label = "数据源"
 
-    # -- the shared signatures (keyword-only rule: the entity is positional, everything else is keyword-only) ---------------------------------------------
-    def history_ohlc(self, symbol, *, start=None, end=None, freq="1d", adjust="none", exchange=None, anchor=None, **legacy):
+    # -- the shared signatures (keyword-only rule: the entity is positional,
+    # everything else is keyword-only) ---------------------------------------------
+    def history_ohlc(
+        self, symbol, *, start=None, end=None, freq="1d", adjust="none",
+        exchange=None, anchor=None, **legacy
+    ):
         raise self._unsupported("history_ohlc")
 
-    def history_window(self, symbol, resolution, *, count=300, to=None, forward=False, adjust="none", **legacy):
+    def history_window(
+        self, symbol, resolution, *, count=300, to=None, forward=False,
+        adjust="none", **legacy
+    ):
         raise self._unsupported("history_window")
 
     def search(self, query):
@@ -147,18 +182,25 @@ class DataProvider:
     def members_on(self, as_of, **legacy):
         raise self._unsupported("members_on")
 
-    # -- helpers ------------------------------------------------------------------------------------------------------------------------------------
+    # -- helpers ----------------------------------------------------------------
     @classmethod
     def capabilities(cls) -> tuple[str, ...]:
         """The methods this source really implements."""
-        return tuple(name for name in CAPABILITIES if getattr(cls, name) is not getattr(DataProvider, name))
+        return tuple(
+            name for name in CAPABILITIES
+            if getattr(cls, name) is not getattr(DataProvider, name)
+        )
 
     def _unsupported(self, method: str) -> UnsupportedCapabilityError:
         have = "、".join(self.capabilities()) or "（无）"
         return UnsupportedCapabilityError(f"{self.label} 不提供 {method}（可用：{have}）")
 
-    def _reject_options(self, *, exchange=None, anchor=None, legacy: dict | None = None, allow: tuple[str, ...] = ()) -> None:
-        """``exchange`` (TradingView only) and ``anchor`` (Tushare only) passed to another source, or a renamed 0.6.x keyword, fail in Chinese."""
+    def _reject_options(
+        self, *, exchange=None, anchor=None, legacy: dict | None = None,
+        allow: tuple[str, ...] = ()
+    ) -> None:
+        """``exchange`` (TradingView only) and ``anchor`` (Tushare only) passed to
+        another source, or a renamed 0.6.x keyword, fail in Chinese."""
         if legacy:
             reject_legacy(self.label, legacy)
         for key, value in (("exchange", exchange), ("anchor", anchor)):
@@ -168,5 +210,7 @@ class DataProvider:
 
     def __getattr__(self, name: str):
         if name in REMOVED_METHODS:
-            raise AttributeError(f"{type(self).__name__}.{name} 在 0.7.0 已移除，请改用 {REMOVED_METHODS[name]}")
+            raise AttributeError(
+                f"{type(self).__name__}.{name} 在 0.7.0 已移除，请改用 {REMOVED_METHODS[name]}"
+            )
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")

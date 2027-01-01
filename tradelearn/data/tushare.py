@@ -294,7 +294,8 @@ class TushareProvider(DataProvider):
         return active.iloc[0].dropna().to_dict() or None
 
     def _daily_range(self, symbol, start, end, adjust):
-        """Daily normalized Bars of an EXPLICIT range, anchored at end: cached when a cache is configured; a range that hits the row cap is an error."""
+        """Daily normalized Bars of an EXPLICIT range, anchored at end: cached when
+        a cache is configured; a range that hits the row cap is an error."""
         start, end = self._reference_dates(start, end)
         symbol = self._symbol(symbol)
         if adjust not in ("none", "pre", "post"):
@@ -321,20 +322,31 @@ class TushareProvider(DataProvider):
             "close,turnover_rate,pe,pe_ttm,pb,dv_ttm,total_mv,circ_mv",
         )
 
-    def history_ohlc(self, symbol, *, start=None, end=None, freq="1d", adjust="none", exchange=None, anchor=None, **legacy):
-        """Fetch finite daily Bars and explicitly apply the requested anchored adjustment/aggregation (``adjust``: none, pre, post).
+    def history_ohlc(
+        self, symbol, *, start=None, end=None, freq="1d", adjust="none",
+        exchange=None, anchor=None, **legacy
+    ):
+        """Fetch finite daily Bars and explicitly apply the requested anchored
+        adjustment/aggregation (``adjust``: none, pre, post).
 
-        With both ``start`` and ``end`` given, freq ``1d`` and no ``anchor`` the range is a contract: it goes through the cache (when one is configured) and a
-        result that reached the row cap is an error. Otherwise the latest rows are kept and ``attrs["possibly_truncated"]`` says so.
+        With both ``start`` and ``end`` given, freq ``1d`` and no ``anchor`` the
+        range is a contract: it goes through the cache (when one is configured)
+        and a result that reached the row cap is an error. Otherwise the latest
+        rows are kept and ``attrs["possibly_truncated"]`` says so.
         """
         self._reject_options(exchange=exchange, legacy=legacy, allow=("anchor",))
         adjust = require_adjust(self.label, adjust, ("none", "pre", "post"), hints={
-            value: f"Tushare 是 A 股数据，复权用 pre（前复权）/post（后复权）；{value!r} 是海外数据源的写法（tradingview / sharadar）"
+            value: (
+                f"Tushare 是 A 股数据，复权用 pre（前复权）/post（后复权）；"
+                f"{value!r} 是海外数据源的写法（tradingview / sharadar）"
+            )
             for value in ("split", "dividend")
         })
         if start is not None and end is not None and freq == "1d" and anchor is None:
             return self._daily_range(symbol, start, end, adjust)
-        return self._history_ohlc(symbol, start=start, end=end, freq=freq, adjust=adjust, anchor=anchor)
+        return self._history_ohlc(
+            symbol, start=start, end=end, freq=freq, adjust=adjust, anchor=anchor
+        )
 
     def _history_ohlc(self, symbol, start=None, end=None, freq="1d", adjust="none", anchor=None):
         """The uncached fetch behind ``history_ohlc``."""

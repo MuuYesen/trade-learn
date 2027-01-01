@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -15,7 +15,6 @@ import pandas as pd
 from tradelearn.core.logging import get_logger
 from tradelearn.data._contract import (
     DataProvider,
-    UnsupportedCapabilityError,
     UnsupportedOptionError,
     parse_optional_date,
     require_adjust,
@@ -69,11 +68,16 @@ class TdxSymbol:
 
 
 def data_provider(source: str, **options) -> DataProvider:
-    """Create a data source by NAME (not by country): ``tdx``, ``tradingview``, ``tushare``, ``sharadar`` or ``ssga``.
+    """Create a data source by NAME (not by country): ``tdx``, ``tradingview``,
+    ``tushare``, ``sharadar`` or ``ssga``.
 
-    Every source exposes the same method names and signatures (``history_ohlc``, ``search``, ``resolve``, ``index_daily_close``, ``index_weights``,
-    ``security_industry``, ``daily_basic``, ``members_on``, ``history_window``); one that lacks a capability raises ``UnsupportedCapabilityError`` saying what
-    it does have. ``options`` are that source's constructor keywords (see ``docs/guides/data.md``). No network is contacted here.
+    Every source exposes the same method names and signatures
+    (``history_ohlc``, ``search``, ``resolve``, ``index_daily_close``,
+    ``index_weights``, ``security_industry``, ``daily_basic``, ``members_on``,
+    ``history_window``); one that lacks a capability raises
+    ``UnsupportedCapabilityError`` saying what it does have. ``options`` are
+    that source's constructor keywords (see ``docs/guides/data.md``).
+    No network is contacted here.
     """
     name = str(source).strip().lower()
     if name == "tdx":
@@ -127,10 +131,14 @@ class TdxProvider(DataProvider):
         anchor=None,
         **legacy,
     ) -> pd.DataFrame:
-        """Fetch A-share OHLCV data and return contract-valid Bars (TDX serves unadjusted prices only)."""
+        """Fetch A-share OHLCV data and return contract-valid Bars
+        (TDX serves unadjusted prices only)."""
         self._reject_options(exchange=exchange, anchor=anchor, legacy=legacy)
         require_adjust(self.label, adjust, ("none",), hints={
-            value: f"{self.label} 只提供不复权行情（adjust='none'）；需要复权请用 tushare（pre/post）"
+            value: (
+                f"{self.label} 只提供不复权行情（adjust='none'）；"
+                "需要复权请用 tushare（pre/post）"
+            )
             for value in ("split", "dividend", "pre", "post")
         })
         start, end = parse_optional_date(start, "start"), parse_optional_date(end, "end")
@@ -147,7 +155,9 @@ class TdxProvider(DataProvider):
             )
             results = []
             for item in tqdm(symbol, desc="TdxProvider.history_ohlc", leave=True, unit="symbol"):
-                results.append(self.history_ohlc(item, start=start, end=end, freq=freq, adjust=adjust))
+                results.append(
+                    self.history_ohlc(item, start=start, end=end, freq=freq, adjust=adjust)
+                )
             return _combine_bars(results)
 
         tdx_symbol = resolve_tdx_symbol(symbol)
@@ -193,10 +203,14 @@ class TdxProvider(DataProvider):
         return bars
 
     def resolve(self, symbol, *, adjust="none"):
-        """Resolve a symbol to TDX's canonical form: ``{symbol, name, exchange, type}`` (no network; ``name`` is empty, TDX has no directory)."""
+        """Resolve a symbol to TDX's canonical form: ``{symbol, name, exchange, type}``
+        (no network; ``name`` is empty, TDX has no directory)."""
         require_adjust(self.label, adjust, ("none",))
         resolved = resolve_tdx_symbol(symbol)
-        return {"symbol": resolved.canonical, "name": "", "exchange": resolved.exchange, "type": "stock"}
+        return {
+            "symbol": resolved.canonical, "name": "",
+            "exchange": resolved.exchange, "type": "stock",
+        }
 
     def _make_client(self) -> object:
         """Create the underlying TDX client."""
@@ -324,10 +338,14 @@ class TradingViewProvider(DataProvider):
         anchor=None,
         **legacy,
     ) -> pd.DataFrame:
-        """Fetch TradingView OHLCV data and return contract-valid Bars (``adjust``: none, split, dividend; default none = raw prices)."""
+        """Fetch TradingView OHLCV data and return contract-valid Bars
+        (``adjust``: none, split, dividend; default none = raw prices)."""
         self._reject_options(anchor=anchor, legacy=legacy, allow=("exchange",))
         adjust = require_adjust(self.label, adjust, ("none", "split", "dividend"), hints={
-            value: f"{self.label} 只有 none / split / dividend；{value!r} 是 A 股前后复权，请用 tushare"
+            value: (
+                f"{self.label} 只有 none / split / dividend；"
+                f"{value!r} 是 A 股前后复权，请用 tushare"
+            )
             for value in ("pre", "post")
         })
         start, end = parse_optional_date(start, "start"), parse_optional_date(end, "end")
@@ -373,7 +391,8 @@ class TradingViewProvider(DataProvider):
 
         if not isinstance(client, TradingViewTransport) and adjust != "none":
             raise UnsupportedOptionError(
-                f"{self.label} 注入的旧客户端不能做复权；请去掉 client_factory 使用默认 TradingViewTransport，"
+                f"{self.label} 注入的旧客户端不能做复权；"
+                "请去掉 client_factory 使用默认 TradingViewTransport，"
                 f'或显式 adjust="none"'
             )
         kwargs = dict(
@@ -387,7 +406,9 @@ class TradingViewProvider(DataProvider):
             n_bars=self.n_bars,
         )
         if isinstance(client, TradingViewTransport):
-            kwargs["adjustment"] = {"none": "none", "split": "splits", "dividend": "dividends"}[adjust]
+            kwargs["adjustment"] = {
+                "none": "none", "split": "splits", "dividend": "dividends"
+            }[adjust]
         if isinstance(client, TradingViewTransport) and end is not None:
             cutoff = pd.Timestamp(end)
             cutoff = (
@@ -434,14 +455,17 @@ class TradingViewProvider(DataProvider):
     ):
         """Fetch chart bars with a server-side cutoff or forward replay anchor.
 
-        ``resolution`` is TradingView's own bar-size code (``"1"``, ``"60"``, ``"1D"``, ``"1W"``, ``"1M"``...), **not** ``freq``. ``to`` is a date
+        ``resolution`` is TradingView's own bar-size code
+        (``"1"``, ``"60"``, ``"1D"``, ``"1W"``, ``"1M"``...), **not** ``freq``.
+        ``to`` is a date
         (``'YYYY-MM-DD'`` / ``'YYYYMMDD'`` / ``date`` / ``datetime``) or epoch seconds.
         """
         self._reject_options(legacy=legacy)
         adjust = require_adjust(self.label, adjust, ("none", "split", "dividend"))
         wire = {"none": "none", "split": "splits", "dividend": "dividends"}[adjust]
         if to is not None and (isinstance(to, bool) or not isinstance(to, (int, float))):
-            to = int(_utc_timestamp(parse_optional_date(to, "to")).timestamp())      # a date -> epoch seconds (UTC); numbers are epoch seconds already
+            # a date -> epoch seconds (UTC); numbers are epoch seconds already
+            to = int(_utc_timestamp(parse_optional_date(to, "to")).timestamp())
         return self._make_client().history_window(
             symbol,
             resolution,
@@ -637,5 +661,7 @@ def __getattr__(name):
     from tradelearn.data._contract import REMOVED_ENTRIES
 
     if name in REMOVED_ENTRIES:
-        raise ImportError(f"tradelearn.data.providers.{name} 在 0.7.0 已移除，请改用 {REMOVED_ENTRIES[name]}")
+        raise ImportError(
+            f"tradelearn.data.providers.{name} 在 0.7.0 已移除，请改用 {REMOVED_ENTRIES[name]}"
+        )
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

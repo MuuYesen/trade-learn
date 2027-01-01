@@ -249,17 +249,30 @@ class SharadarProvider(DataProvider):
         numbers, _ = self._prices("funds", index, start, end)
         return numbers["closeadj"]
 
-    def history_ohlc(self, symbol, *, start=None, end=None, freq="1d", adjust="none", exchange=None, anchor=None, **legacy):
-        """Daily US stock Bars. ``adjust`` is REQUIRED in effect: Sharadar has no raw prices, so the default ``none`` is refused.
+    def history_ohlc(
+        self, symbol, *, start=None, end=None, freq="1d", adjust="none",
+        exchange=None, anchor=None, **legacy
+    ):
+        """Daily US stock Bars. ``adjust`` is REQUIRED in effect: Sharadar has no
+        raw prices, so the default ``none`` is refused.
 
-        ``split``: split-adjusted prices (what 0.6.x called ``none``); ``dividend``: ``closeadj * (price/close)`` (splits and dividends, what 0.6.x called ``post``).
-        Scaling every field from closeadj keeps ``close`` equal to the vendor's and the OHLC order exact; scaling high by closeadj/close instead can
+        ``split``: split-adjusted prices (what 0.6.x called ``none``);
+        ``dividend``: ``closeadj * (price/close)`` (splits and dividends,
+        what 0.6.x called ``post``).
+        Scaling every field from closeadj keeps ``close`` equal to the vendor's
+        and the OHLC order exact; scaling high by closeadj/close instead can
         round it one ulp below the close.
         """
         self._reject_options(exchange=exchange, anchor=anchor, legacy=legacy)
         adjust = require_adjust(self.label, adjust, ("split", "dividend"), hints={
-            "none": "Sharadar 没有未复权价：它的价格是拆股已复权价。请显式写 adjust=\"split\"（拆股复权）或 adjust=\"dividend\"（拆股+分红复权）",
-            "post": "Sharadar 的 adjust=\"post\" 已改名为 \"dividend\"（拆股+分红复权）；\"split\" 是只拆股复权",
+            "none": (
+                "Sharadar 没有未复权价：它的价格是拆股已复权价。"
+                "请显式写 adjust=\"split\"（拆股复权）或 adjust=\"dividend\"（拆股+分红复权）"
+            ),
+            "post": (
+                "Sharadar 的 adjust=\"post\" 已改名为 \"dividend\"（拆股+分红复权）；"
+                "\"split\" 是只拆股复权"
+            ),
             "pre": "Sharadar 没有 A 股式前复权；可用 adjust=\"split\" 或 \"dividend\"",
         })
         if freq != "1d":
@@ -272,7 +285,8 @@ class SharadarProvider(DataProvider):
         prices = {column: numbers[column] for column in ("open", "high", "low")}
         if total:
             prices = {
-                column: anchor_prices * (value / numbers["close"]) for column, value in prices.items()
+                column: anchor_prices * (value / numbers["close"])
+                for column, value in prices.items()
             }
         raw = pd.DataFrame(
             {
@@ -293,7 +307,8 @@ class SharadarProvider(DataProvider):
     def security_industry(self, symbol, *, as_of, **legacy):
         """Sharadar sector (current reference snapshot, not point-in-time), or None when absent."""
         self._reject_options(legacy=legacy)
-        parse_date(as_of, "as_of")  # same date types as every other method; the snapshot itself is current, not point-in-time
+        parse_date(as_of, "as_of")  # same date types as every other method;
+        # the snapshot itself is current, not point-in-time
         ticker = str(symbol).strip().upper()
         frame = (
             self._sectors
