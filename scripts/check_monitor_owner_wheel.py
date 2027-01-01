@@ -43,7 +43,7 @@ def verify():
 
 
 verify()
-assert len(sdk) == 19
+assert len(sdk) == 44  # every leafquant_monitor module of the wheel (package, log/, adapters/); update with the module list
 with tempfile.TemporaryDirectory() as temporary:
     subprocess.run(
         [sys.executable, str(ROOT / "scripts/native_recorder_smoke.py"), tradelearn._rust.__file__],
