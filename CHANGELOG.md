@@ -10,6 +10,7 @@
 #### 接入参数精简(**接口变更**)
 - 监控设置只有 `cerebro.run(monitor={...})` 一处(直连 Nautilus 用 `MonitorSettings(declarations=...)`)。删除:策略类 `monitor_*` 属性(写了定义类时报错)、`monitor={calendar|strategy_id|market|trading_calendar}`、`LEAFQUANT_MONITOR_CONFIG`、`LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS`。
 - 日历取 `cerebro.addcalendar()`/数据源;时区、市场、交易日类型自动得出;来源按适配器识别;策略 ID 自动取类名。
+- 升级注意:只在 `StrategyConfig` 写了 `strategy_id`(没写 `monitor={"strategy_id": ...}`)的策略,框架 ID 与状态目录不变,但平台 ID 从该值变为类名,平台上按新策略处理。自建适配器请写 `monitor={"source": ...}`,否则来源取包名大写。
 
 #### 接入
 - 非 ASCII 类名(如中文)不再启动崩溃:默认策略 ID 自动取 `S-<类名短哈希>`,原类名作 `display_name`;英文类名的 ID 不变。
