@@ -40,6 +40,15 @@ cerebro.run()
 
 完整可运行文件见 [examples/live](../../examples/live/)。整段官方配置见下方进阶。
 
+同一品种要同时用两个周期时，用 `cerebro.resampledata` 从小周期合成大周期；不能对同一品种 `getdata` 两次（会报错：`one bar subscription per instrument supported by the current bridge`）。
+
+```python
+data = store.getdata(dataname=SYMBOL, timeframe=bt.TimeFrame.Minutes, compression=1, price="mid")
+cerebro.adddata(data)
+cerebro.resampledata(data, timeframe=bt.TimeFrame.Minutes, compression=5)
+```
+
+
 独立适配器由已安装的 `tradelearn.store_adapters` entrypoint按名称发现，或通过 `NautilusStore.register_adapter(name, factory)` 显式注册可信工厂。注册表只保存工厂，不保存账户实例；未安装、重名、未知/冲突配置明确拒绝。选择独立adapter不能同时另传官方factories、账户或策略组装参数；这些参数由adapter config唯一拥有。官方路径继续核对固定NA版本清单及实际官方factory类型身份，不接受未显式选择的第三方factory。
 
 当前装配契约为API2：工厂接收config，返回 `api_version=2` 的装配映射，而非另一个Store实例。通用NA装配字段为 `config`（官方LiveNodeConfig）、`data_factories`、`exec_factories`、`account_id`（从adapter配置派生）、可选 `strategy_config/state_dir/account_provider/validate_feed`。所有键、NA类型、单账户、factory与client路由键、冲突身份及feed语义在启动前校验。独立factory必须实现官方NA Python factory接口；官方内置Rust factory按其实际公开类型验证，不冒称它继承Python factory基类。API1和未知字段明确拒绝。

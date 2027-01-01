@@ -14,6 +14,7 @@
 - 实盘接入只保留一种写法：`NautilusStore(adapter=..., account=..., demo=..., credentials=...)`。`demo` 必填。旧名（如 `practice`、cTrader 平铺的 `client_id`）启动即报错并写出新写法，不留别名。整段官方 `LiveNodeConfig` / `MT5StoreConfig` 仍可用，见[执行接入](docs/guides/live.md)进阶。
 - 三个公开示例（MT5 / cTrader / IBKR）同一套代码，只换 `SYMBOL` 与 Store；IBKR 多一行 `cerebro.addcalendar("XNYS")`。示例不再带文件头说明。
 - 自建适配器工厂写在脚本里时，发送监控必须写 `monitor={"source": ...}`，不再把来源记成 `__MAIN__`。
+- [执行接入](docs/guides/live.md)写明：同一品种两个周期用 `resampledata` 从小周期合成，不能对同一品种 `getdata` 两次。
 - `[tl-store]` extra 待 `tl-store` 0.2.10 上 PyPI 后再钉；当前仍为已发行的 0.2.9。
 
 ### 文档
