@@ -115,6 +115,9 @@ _STRATEGY_OPTIONS = ('external_order_instrument_ids', 'log_commands', 'log_event
                      'market_exit_max_attempts', 'market_exit_reduce_only', 'market_exit_time_in_force', 'oms_type',
                      'order_id_tag', 'use_hyphens_in_client_order_ids', 'use_uuid_client_order_ids')
 
+_OFFICIAL_BUILTINS = ('ibkr', 'binance', 'bybit', 'okx')    # their factories are the official ones, checked as such
+
+
 class NautilusStore:
     """One native Store for official factories and explicitly selected installed adapters.
 
@@ -153,6 +156,7 @@ class NautilusStore:
         self._feed_compiler = None
         self._driver = None
         self._feed_validator = None
+        self._prepare_feeds = None
         account_id = None
         independent = adapter is not None
         if independent:
@@ -169,7 +173,7 @@ class NautilusStore:
                 return
             allowed = {'api_version', 'config', 'data_factories', 'exec_factories',
                        'account_id', 'strategy_config', 'state_dir', 'account_provider', 'status_fields',
-                       'validate_feed', 'compile_feed', 'close_adapter'}
+                       'validate_feed', 'compile_feed', 'close_adapter', 'prepare'}
             if set(binding) - allowed:
                 raise ValueError('unknown independent adapter assembly fields')
             config = binding.get('config')
@@ -179,6 +183,8 @@ class NautilusStore:
             state_dir = binding.get('state_dir')
             account_provider = binding.get('account_provider')
             self._status_fields = binding.get('status_fields')
+            # An adapter whose official configs need the subscribed instruments rebuilds them at start.
+            self._prepare_feeds = binding.get('prepare')
             self._close_adapter = binding.get('close_adapter')
             if self._close_adapter is not None and not callable(self._close_adapter):
                 raise TypeError('adapter cleanup must be callable')
@@ -191,7 +197,8 @@ class NautilusStore:
         self._configure_native(config, data_factories=data_factories,
             exec_factories=exec_factories, strategy_config=strategy_config,
             state_dir=state_dir or '.tradelearn/nautilus', account_provider=account_provider,
-            account_id=account_id, independent=independent, routed_execution=routed_execution)
+            account_id=account_id, independent=independent and adapter not in _OFFICIAL_BUILTINS,
+            routed_execution=routed_execution)
 
     def _configure_native(self, config, *, data_factories, exec_factories,
                           strategy_config, state_dir, account_provider,
@@ -928,6 +935,10 @@ class NautilusStore:
         node = None
         primary = None
         try:
+            prepare_feeds = getattr(self, '_prepare_feeds', None)
+            if prepare_feeds is not None:
+                for name, value in prepare_feeds([feed.bar_type.instrument_id for feed in self._feeds]).items():
+                    setattr(self, name, value)
             self._host = self._make_host(engine)
             node = self._build_node()
             self._handle = node.handle()  # rc7 moves the wrapper during run_async.
