@@ -707,11 +707,9 @@ class TradeLogStrategy(Strategy):
         # These are public instrument facts, not inferred trading units. The
         # server still validates its registered source/instrument profile.
         facts = dict(public_fields(instrument, ('id', 'base_currency', 'quote_currency', 'settlement_currency',
-            'price_precision', 'size_precision', 'price_increment', 'size_increment', 'lot_size',
+            'price_precision', 'size_precision', 'price_increment', 'size_increment',
             'multiplier', 'is_inverse', 'asset_class', 'instrument_class')),
             public_type=type(instrument).__name__)
-        if facts.get('lot_size') is None:
-            del facts['lot_size']
         from .log.declared import quantity_unit as unit_of
         unit = unit_of(facts['public_type'], facts.get('base_currency'), facts.get('quote_currency'))
         if unit is not None:
