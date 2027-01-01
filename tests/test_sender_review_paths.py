@@ -219,3 +219,127 @@ def test_stop_already_set_does_not_start_any_receipt_get(tmp_path):
     sender.send_once(stop=stop)
     sender.close()
     assert fetches == []
+
+
+def _sources(tmp_path, count):
+    first = source(tmp_path)
+    paths = [first]
+    for index in range(1, count):
+        path = first.with_name(chr(ord("a") + index) * 32 + f"-{index:020d}.log")
+        path.write_bytes(first.read_bytes())
+        path.with_suffix(".native-time.json").write_text(first.with_suffix(".native-time.json").read_text())
+        path.with_suffix(".native-time.json").chmod(0o600)
+        paths.append(path)
+    return paths
+
+
+def test_stop_deadline_is_not_reopened_after_the_inflight_regular_ack(monkeypatch, tmp_path):
+    clock = {"now": 0.0}
+    entered, release = threading.Event(), threading.Event()
+    drain_posts = []
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
+
+    class Regular:
+        def close(self):
+            pass
+
+        def send_message(self, **kwargs):
+            entered.set()
+            assert release.wait(2)
+            clock["now"] = 14.0
+            return {"MessageId": "ack"}
+
+    class Drain:
+        def close(self):
+            pass
+
+        def send_message(self, **kwargs):
+            drain_posts.append(clock["now"])
+            clock["now"] += 5.9
+            return {"MessageId": "ack"}
+
+    class Boto:
+        def client(self, name, **kwargs):
+            timeout = kwargs["config"]["connect_timeout"]
+            return Drain() if timeout == 3 else Regular()
+
+    remote, sender = _bound_sender(tmp_path, monkeypatch, Boto())
+    _sources(tmp_path, 4)
+    sender.interval = 60
+    sender.drain_seconds = 15
+    sender.start()
+    assert entered.wait(2)
+    clock["now"] = 0.0
+    sender.stop.set()
+    release.set()
+    sender.close(timeout=5)
+    remote.close()
+    assert drain_posts, "drain never posted after the regular ACK"
+    assert clock["now"] <= 30.0, (clock["now"], drain_posts, sender._stop_deadline)
+    assert sender._stop_deadline == 15.0
+
+
+def test_stop_during_receipt_request_does_not_start_the_get(monkeypatch, tmp_path):
+    from leafquant_monitor.sender import SegmentSender
+
+    make_private_test_directory(tmp_path)
+    _sources(tmp_path, 2)
+
+    class Queue:
+        def send_message(self, **kwargs):
+            return {"MessageId": "ack"}
+
+    fetches = []
+    stop = threading.Event()
+    block = {"on": False}
+
+    class Receipts:
+        def fetch(self, **kwargs):
+            if block["on"]:
+                fetches.append(kwargs["seal_event_id"])
+            return None
+
+    sender = SegmentSender(settings(tmp_path), Queue(), "queue", receipt_client=Receipts())
+    sender.send_once()
+    sender.outbox.db.execute("DELETE FROM receipt_retries")
+    original = sender.outbox.receipt_request
+
+    def receipt_request(file_id):
+        request = original(file_id)
+        if block["on"]:
+            stop.set()
+        return request
+
+    sender.outbox.receipt_request = receipt_request
+    block["on"] = True
+    sender.send_once(stop=stop)
+    sender.close()
+    assert fetches == []
+
+
+def test_stop_during_pending_prepare_does_not_start_the_post(monkeypatch, tmp_path):
+    from leafquant_monitor.sender import SegmentSender
+    from leafquant_monitor.sqs_transport import SourceEnvelope
+
+    make_private_test_directory(tmp_path)
+    source(tmp_path)
+    posts = []
+    stop = threading.Event()
+
+    class Queue:
+        def send_message(self, **kwargs):
+            posts.append(kwargs["MessageDeduplicationId"])
+            return {"MessageId": "ack"}
+
+    original = SourceEnvelope.from_json
+
+    def from_json(body):
+        stop.set()
+        return original(body)
+
+    monkeypatch.setattr(SourceEnvelope, "from_json", staticmethod(from_json))
+    sender = SegmentSender(settings(tmp_path), Queue(), "queue", receipt_client=type("R", (), {"fetch": lambda *a, **k: None})())
+    sender.send_once(stop=stop)
+    sender.close()
+    assert posts == []

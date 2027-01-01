@@ -49,18 +49,24 @@ def deadline_value(deadline):
     return deadline() if callable(deadline) else deadline
 
 
-def sqs_send(sqs, payload, deadline=None):
-    """Send one SQS message once. Call style is fixed: never retry a TypeError with another signature."""
+def request_blocked(deadline=None, stop=None):
+    """True when stop or the absolute deadline forbids starting a new network request."""
+    if stop is not None and stop.is_set():
+        return True
     current = deadline_value(deadline)
-    if current is not None and time.monotonic() >= current:
+    return current is not None and time.monotonic() >= current
+
+
+def sqs_send(sqs, payload, deadline=None, stop=None):
+    """Send one SQS message once. Call style is fixed: never retry a TypeError with another signature."""
+    if request_blocked(deadline, stop):
         raise TimeoutError('monitor sender stop budget exhausted')
     return sqs.send_message(**payload)
 
 
-def call_until(deadline, fn):
+def call_until(deadline, fn, stop=None):
     """Receipt polls still use the remaining budget; the HTTP client already has its own timeout."""
-    current = deadline_value(deadline)
-    if current is not None and time.monotonic() >= current:
+    if request_blocked(deadline, stop):
         raise TimeoutError('monitor sender stop budget exhausted')
     return fn()
 
@@ -266,6 +272,19 @@ def client_from_config(path, *, drain=False):
     return sqs, value['queue_url']
 
 
+class _StopEvent(threading.Event):
+    """Record the absolute drain deadline at the stop request, not after the in-flight send returns."""
+    def __init__(self, owner):
+        super().__init__()
+        self._owner = owner
+
+    def set(self):
+        owner = self._owner
+        if owner._stop_deadline is None:
+            owner._stop_deadline = time.monotonic() + owner.drain_seconds
+        super().set()
+
+
 class BackgroundSender:
     drain_seconds = 15    # stop drain budget; one in-flight request may still finish on its own timeout
 
@@ -283,7 +302,7 @@ class BackgroundSender:
         self.error_log_interval = float(error_log_interval)
         self._stop_deadline = None
         self._sqs = None
-        self.stop = threading.Event()
+        self.stop = _StopEvent(self)
         self.thread = None
         self._consecutive_errors = 0
         self._denied_streak = 0
@@ -446,7 +465,8 @@ class BackgroundSender:
                                if self._denied_streak else self.interval)
         finally:
             if self.stop.is_set() and not self._denied_streak:
-                self._stop_deadline = time.monotonic() + self.drain_seconds
+                if self._stop_deadline is None:
+                    self._stop_deadline = time.monotonic() + self.drain_seconds
                 try:
                     if sender is None:
                         sender = self._open_sender(drain=True)

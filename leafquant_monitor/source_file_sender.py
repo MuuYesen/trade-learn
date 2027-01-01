@@ -319,9 +319,11 @@ class SourceFileSender:
             envelope=SourceEnvelope.from_json(body)
             if envelope.event_id!=event_id:raise ValueError('pending source event identity differs')
             payload=dict(QueueUrl=self.queue_url,MessageBody=body,MessageGroupId=f'{self.identity[1]}:{self.identity[2]}',MessageDeduplicationId=event_id)
-            from .sender import sqs_send
+            from .sender import request_blocked, sqs_send
+            if request_blocked(deadline, stop):
+                break
             self.db.execute('INSERT OR REPLACE INTO source_uncertain(event_id,run) VALUES(?,?)',(event_id,_PROCESS_SEND_RUN))
-            sqs_send(self.sqs, payload, deadline)
+            sqs_send(self.sqs, payload, deadline, stop=stop)
             self.db.execute('DELETE FROM source_pending WHERE ordinal=? AND event_id=?',(ordinal,event_id))
             self.db.execute('DELETE FROM source_uncertain WHERE event_id=?',(event_id,)); sent+=1
         return sent
@@ -443,13 +445,17 @@ class SourceFileSender:
             attempts=previous[0]+1 if previous else 1
             self.db.execute('INSERT OR REPLACE INTO receipt_retries VALUES(?,?,?,?)',(self.producer_id,file_id,now+min(300,5*2**min(attempts-1,6)),attempts))
             request=self.receipt_request(file_id)
+            from .sender import request_blocked
+            if request_blocked(deadline, stop):
+                break
+            current=deadline_value(deadline)
             if current is None:
                 proof=client.fetch(**request)
             else:
                 remaining=current-time.monotonic()
                 if remaining<=0:
                     break
-                proof=call_until(current, lambda remaining=remaining: client.fetch(**request, timeout=min(5, remaining)))
+                proof=call_until(current, lambda remaining=remaining: client.fetch(**request, timeout=min(5, remaining)), stop=stop)
             if proof is None:continue
             validate_source_receipt(proof,json.loads(raw_manifest),expected_binding_id=self.archive_binding_id)
             if before_collect is not None:
