@@ -6,10 +6,11 @@ import logging
 
 import pytest
 
-from tradelearn.data.providers import TdxProvider, TradingViewProvider
 from tradelearn.data.providers import (
     DataProvider,
+    TdxProvider,
     TdxSymbol,
+    TradingViewProvider,
     infer_tdx_market,
     resolve_tdx_symbol,
 )

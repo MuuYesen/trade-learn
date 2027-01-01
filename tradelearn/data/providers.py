@@ -126,7 +126,7 @@ def reference_data_provider(
 
 
 def market_data_provider(source: str, **options):
-    """Create a market data source: ``ssga`` (SPY and sector-fund holdings), ``tdx`` or ``tradingview``.
+    """Create a market data source: ``ssga`` (SPY and sector funds), ``tdx`` or ``tradingview``.
 
     ``options`` are the keyword arguments of that source.
     """
