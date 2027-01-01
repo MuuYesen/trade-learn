@@ -28,7 +28,6 @@
 | `tradelearn.factor` | Alpha formulas and factor analysis tools. | `FactorAnalyzer`, `alphas` | [Factor](reference/factor.md) |
 | `tradelearn.report` | HTML, Excel, and research report export utilities. | `Reporter`, `ReportContext`, `ReportSection` | [Report](reference/report.md) |
 | `tradelearn.research` | Research workflow tracking, preprocessing, and portfolio construction tools. | `Pipeline`, `FeatureBuilder`, `FeatureSet`, `ModelScorer`, `ResearchResult`, `ResearchRun`, `ResearchStep`, `Transformer`, `current_run`, `derive`, ... (+13) | [Research](reference/research.md) |
-| `tradelearn.integrations.search` | Explicit parameter grid execution outside the Engine and core runtime. | `grid_search`, `GridSearchResult` | [Search](reference/search.md) |
 | `tradelearn.integrations.mlflow` | Explicit post-run recording of completed results; native Run ownership. | `log`, `LogResult` | [MLflow](reference/mlflow.md) |
 | `tradelearn.engine.stores` | Lazy public Store namespace; Cerebro owns the single official Nautilus driver. | `NautilusStore` | [Stores](reference/stores.md) |
 | `tradelearn.ml` | Machine learning, model registry, and feature selection utilities. | `CausalSelector`, `ModelLoader`, `ModelRegistry`, `model_uri`, `save_bundle`, `load_bundle` | [ML](reference/ml.md) |
@@ -66,10 +65,6 @@
 ### [`tradelearn.research`](reference/research.md)
 
 `Pipeline`, `FeatureBuilder`, `FeatureSet`, `ModelScorer`, `ResearchResult`, `ResearchRun`, `ResearchStep`, `Transformer`, `current_run`, `derive`, `explore`, `portfolio`, `preprocess`, `split`, `split_bars`, `time_split`, `tracked`, `Allocator`, `TopK`, `EqualWeight`, `Constraints`, `MinVarianceWeight`
-
-### [`tradelearn.integrations.search`](reference/search.md)
-
-`grid_search`, `GridSearchResult`
 
 ### [`tradelearn.integrations.mlflow`](reference/mlflow.md)
 

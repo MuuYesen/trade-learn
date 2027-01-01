@@ -3,8 +3,8 @@ import json
 import pytest
 
 from tradelearn import sentinel as sentinel_client
-from tradelearn.query import QueryClient, QueryError, QueryRejected, RestrictedQuery
-from tradelearn.query import _client as client
+from tradelearn.sentinel import QueryClient, QueryError, QueryRejected, RestrictedQuery
+from tradelearn.sentinel import _client as client
 from tradelearn.sentinel import (
     DEFAULT_ENDPOINT as SENTINEL_DEFAULT_ENDPOINT,
 )

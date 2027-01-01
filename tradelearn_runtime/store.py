@@ -610,7 +610,7 @@ class NautilusStore:
         parameters = dict(parameters)
         monitor = None
         sender_factory = None
-        from tradelearn.strategy_logging.tradelearn import TradeLogStrategy
+        from leafquant_monitor.tradelearn import TradeLogStrategy
         if getattr(self, '_monitor_disabled', False):
             if issubclass(strategy_cls, TradeLogStrategy):
                 raise ValueError('monitor=False conflicts with a TradeLogStrategy, which always logs')
@@ -735,6 +735,11 @@ class NautilusStore:
             if module == package or module.startswith(package + '.'):
                 return descriptor['source']
         parts = module.split('.')
+        # Several adapters in one distribution (dash in its name): module <distribution>.<descriptor name>.
+        for name, descriptor in adapters.registry().items():
+            prefix = f"{descriptor['distribution']['package'].replace('-', '_')}.{name}"
+            if module == prefix or module.startswith(prefix + '.'):
+                return descriptor['source']
         # No descriptor: the adapter's own name, e.g. nautilus_trader.adapters.binance -> BINANCE.
         name = parts[2] if parts[:2] == ['nautilus_trader', 'adapters'] and len(parts) > 2 else parts[0]
         return name.upper()

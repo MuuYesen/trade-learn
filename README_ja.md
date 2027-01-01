@@ -120,7 +120,7 @@ pip install "trade-learn[research]==0.5.2"
 
 ```python
 import tradelearn.lite as tl
-from tradelearn.data import TradingViewProvider
+from tradelearn.data import market_data_provider
 
 class LiteSmaCross(tl.Strategy):
     fast = 10
@@ -137,7 +137,7 @@ class LiteSmaCross(tl.Strategy):
         elif self.fast_ma[0] < self.slow_ma[0] and self.position():
             self.position().close()
 
-provider = TradingViewProvider(n_bars=5000)
+provider = market_data_provider("tradingview", n_bars=5000)
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 
 bt = tl.Backtest(bars, LiteSmaCross, cash=100_000, commission=0.0003, trade_on_close=True)
@@ -155,7 +155,7 @@ bt.report("report.html")
 
 ```python
 import tradelearn.engine as bt
-from tradelearn.data import TradingViewProvider
+from tradelearn.data import market_data_provider
 
 class SmaCross(bt.Strategy):
     params = (("fast", 10), ("slow", 20))
@@ -170,7 +170,7 @@ class SmaCross(bt.Strategy):
         elif self.position and self.fast[0] < self.slow[0]:
             self.close()
 
-provider = TradingViewProvider(n_bars=5000)
+provider = market_data_provider("tradingview", n_bars=5000)
 bars = provider.history_ohlc("NASDAQ:AAPL", start="2023-01-01", end="2024-01-01")
 
 cerebro = bt.Cerebro()
@@ -310,4 +310,4 @@ tradelearn doctor
 
 ### 0.3.5の研究統合
 
-Engine optstrategy、Lite optimize、grid_search、任意Optunaは既存の戻り値を維持し、独立した履歴trial、有効設定、成功/失敗/取消記録を共有します。ResearchRunと明示的MLflowが記録を利用します。信頼したローカルbundleはschema/現在時点を検証してtransform/predictだけを実行し、再学習や過去スコアへのfallbackは行いません。Provider/cache/Dataset/feedの責務は分離し、暗黙の取得/修復は追加しません。[最適化](docs/guides/optimization.md)、[研究](docs/guides/research.md)、[データ](docs/guides/data.md)を参照してください。SDK APIv1は035を明示的に追加しただけで、Storea8/公式NAの執行範囲と現役consumerは別です。Windows/ARMのwheel/native-smokeを完全な公開research環境検証へ外挿しません。
+Engine optstrategy、Lite optimize、任意Optunaは既存の戻り値を維持し、独立した履歴trial、有効設定、成功/失敗/取消記録を共有します。ResearchRunと明示的MLflowが記録を利用します。信頼したローカルbundleはschema/現在時点を検証してtransform/predictだけを実行し、再学習や過去スコアへのfallbackは行いません。Provider/cache/Dataset/feedの責務は分離し、暗黙の取得/修復は追加しません。[最適化](docs/guides/optimization.md)、[研究](docs/guides/research.md)、[データ](docs/guides/data.md)を参照してください。SDK APIv1は035を明示的に追加しただけで、Storea8/公式NAの執行範囲と現役consumerは別です。Windows/ARMのwheel/native-smokeを完全な公開research環境検証へ外挿しません。
