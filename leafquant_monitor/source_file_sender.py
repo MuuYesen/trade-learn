@@ -21,6 +21,10 @@ from .source_file_contract import MAX_CHUNK_BYTES, MAX_CHUNKS, MAX_FILE_BYTES, v
 from .sqs_transport import SourceEnvelope
 from .filesystem import database_identity, original_identity, file_stat, path_stat, open_read_fd
 
+# Drain of this process must not replay a POST whose ACK is still unknown, even if the
+# sender object is rebuilt after the timeout. The next process gets a new token and resumes.
+_PROCESS_SEND_RUN = secrets.token_hex(16)
+
 
 def canonical(value):
     return json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False)
@@ -107,6 +111,7 @@ class SourceFileSender:
           CREATE TABLE IF NOT EXISTS receipt_retries(producer TEXT NOT NULL,file_id TEXT NOT NULL,next_attempt REAL NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(producer,file_id));
           CREATE TABLE IF NOT EXISTS source_pending(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT UNIQUE NOT NULL,
             producer TEXT NOT NULL,file_id TEXT NOT NULL,body TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS source_uncertain(event_id TEXT PRIMARY KEY,run TEXT NOT NULL);
         ''')
         self.db.execute('BEGIN IMMEDIATE')
         try:
@@ -297,16 +302,38 @@ class SourceFileSender:
         if size+len(body.encode())>self.max_pending_bytes: raise BufferError('source durable outbox full')
         self.db.execute('INSERT INTO source_pending(event_id,producer,file_id,body) VALUES(?,?,?,?)',(envelope.event_id,self.producer_id,file_id,body))
 
-    def send_once(self,limit=256):
+    def send_once(self,limit=256,deadline=None,stop=None,skip_uncertain=False):
+        from .sender import deadline_value
         sent=0
         for _ in range(min(limit,256)):
+            if stop is not None and stop.is_set():
+                break
+            current=deadline_value(deadline)
+            if current is not None and time.monotonic()>=current:
+                break
             row=self.db.execute('SELECT ordinal,event_id,body FROM source_pending ORDER BY ordinal LIMIT 1').fetchone()
             if row is None: break
             ordinal,event_id,body=row
+            if skip_uncertain and self.db.execute('SELECT 1 FROM source_uncertain WHERE event_id=? AND run=?',(event_id,_PROCESS_SEND_RUN)).fetchone():
+                break
             envelope=SourceEnvelope.from_json(body)
             if envelope.event_id!=event_id:raise ValueError('pending source event identity differs')
-            self.sqs.send_message(QueueUrl=self.queue_url,MessageBody=body,MessageGroupId=f'{self.identity[1]}:{self.identity[2]}',MessageDeduplicationId=event_id)
-            self.db.execute('DELETE FROM source_pending WHERE ordinal=? AND event_id=?',(ordinal,event_id)); sent+=1
+            payload=dict(QueueUrl=self.queue_url,MessageBody=body,MessageGroupId=f'{self.identity[1]}:{self.identity[2]}',MessageDeduplicationId=event_id)
+            from .sender import request_blocked, sqs_send
+            if request_blocked(deadline, stop):
+                break
+            previous=self.db.execute('SELECT run FROM source_uncertain WHERE event_id=?',(event_id,)).fetchone()
+            self.db.execute('INSERT OR REPLACE INTO source_uncertain(event_id,run) VALUES(?,?)',(event_id,_PROCESS_SEND_RUN))
+            if request_blocked(deadline, stop):
+                # Marker is only for a call whose result is unknown. A cancelled pre-check never reached SQS.
+                if previous is None:
+                    self.db.execute('DELETE FROM source_uncertain WHERE event_id=?',(event_id,))
+                else:
+                    self.db.execute('INSERT OR REPLACE INTO source_uncertain(event_id,run) VALUES(?,?)',(event_id,previous[0]))
+                break
+            sqs_send(self.sqs, payload)
+            self.db.execute('DELETE FROM source_pending WHERE ordinal=? AND event_id=?',(ordinal,event_id))
+            self.db.execute('DELETE FROM source_uncertain WHERE event_id=?',(event_id,)); sent+=1
         return sent
 
     def _prune_retired_once(self):
@@ -390,7 +417,13 @@ class SourceFileSender:
             reclaim(self.db)
         return total
 
-    def poll_receipts(self,client,*,before_collect=None,limit=16,now=None,prefer_recent=False):
+    def poll_receipts(self,client,*,before_collect=None,limit=16,now=None,prefer_recent=False,deadline=None,stop=None):
+        from .sender import deadline_value
+        if stop is not None and stop.is_set():
+            return 0
+        current=deadline_value(deadline)
+        if current is not None and time.monotonic()>=current:
+            return 0
         self._retry_windows_gc()
         now=time.time() if now is None else now
         if type(prefer_recent) is not bool:raise ValueError('explicit receipt scheduling mode required')
@@ -409,11 +442,28 @@ class SourceFileSender:
         else:
             rows=self.db.execute('SELECT file_id,path,manifest,verified FROM source_files WHERE producer=? AND verified!=2 AND manifest IS NOT NULL AND file_id NOT IN (SELECT file_id FROM receipt_retries WHERE producer=? AND next_attempt>?) LIMIT ?',(self.producer_id,self.producer_id,now,min(limit,16))).fetchall()
         collected=0
+        from .sender import call_until, deadline_value
         for file_id,path,raw_manifest,verified in rows:
+            if stop is not None and stop.is_set():
+                break
+            current=deadline_value(deadline)
+            if current is not None and time.monotonic()>=current:
+                break
             previous=self.db.execute('SELECT attempts FROM receipt_retries WHERE producer=? AND file_id=?',(self.producer_id,file_id)).fetchone()
             attempts=previous[0]+1 if previous else 1
             self.db.execute('INSERT OR REPLACE INTO receipt_retries VALUES(?,?,?,?)',(self.producer_id,file_id,now+min(300,5*2**min(attempts-1,6)),attempts))
-            proof=client.fetch(**self.receipt_request(file_id))
+            request=self.receipt_request(file_id)
+            from .sender import request_blocked
+            if request_blocked(deadline, stop):
+                break
+            current=deadline_value(deadline)
+            if current is None:
+                proof=client.fetch(**request)
+            else:
+                remaining=current-time.monotonic()
+                if remaining<=0:
+                    break
+                proof=call_until(current, lambda remaining=remaining: client.fetch(**request, timeout=min(5, remaining)), stop=stop)
             if proof is None:continue
             validate_source_receipt(proof,json.loads(raw_manifest),expected_binding_id=self.archive_binding_id)
             if before_collect is not None:

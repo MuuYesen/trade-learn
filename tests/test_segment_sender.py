@@ -17,7 +17,7 @@ def _private_tmp_directory(tmp_path):
 
 class Queue:
     def __init__(self):self.messages=[];self.offline=False
-    def send_message(self,**kw):
+    def send_message(self, timeout=None, **kw):
         if self.offline:raise OSError('offline')
         self.messages.append(Envelope.from_json(kw['MessageBody']))
 

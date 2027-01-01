@@ -59,6 +59,7 @@ class MonitorConnection:
         self.receipt_origin, self.archive_binding_id = receipt_origin, archive_binding_id
         self._credentials = dict(credentials)
         self._client = None
+        self._drain_client = None
         self._closed = False
 
     def _set_queue(self, endpoint):
@@ -82,17 +83,25 @@ class MonitorConnection:
             raise ValueError('monitor credentials require access_key_id and secret_access_key')
         return cls(**options)
 
-    def client(self):
+    def client(self, drain=False):
         if self._closed:
             raise RuntimeError('monitor connection closed')
+        if drain:
+            if self._drain_client is None:
+                self._drain_client = self._make_client(connect_timeout=3, read_timeout=3)
+            return self._drain_client
         if self._client is None:
-            boto3, config = require_sqs_dependencies()
-            keys = self._credentials
-            self._client = boto3.client('sqs', region_name=self.region,
-                aws_access_key_id=keys['access_key_id'], aws_secret_access_key=keys['secret_access_key'],
-                aws_session_token=keys.get('session_token'),
-                config=config(connect_timeout=5, read_timeout=10, retries={'max_attempts': 1}))
+            self._client = self._make_client(connect_timeout=5, read_timeout=10)
         return self._client
+
+    def _make_client(self, *, connect_timeout, read_timeout):
+        boto3, config = require_sqs_dependencies()
+        keys = self._credentials
+        return boto3.client('sqs', region_name=self.region,
+            aws_access_key_id=keys['access_key_id'], aws_secret_access_key=keys['secret_access_key'],
+            aws_session_token=keys.get('session_token'),
+            config=config(connect_timeout=connect_timeout, read_timeout=read_timeout,
+                          retries={'total_max_attempts': 1}))
 
     def bind(self, settings):
         if self._closed:
@@ -116,11 +125,13 @@ class MonitorConnection:
     def close(self):
         self._closed = True
         self._credentials.clear()
-        if self._client is not None:
-            try:
-                self._client.close()
-            finally:
-                self._client = None
+        for attr in ('_client', '_drain_client'):
+            client = getattr(self, attr)
+            if client is not None:
+                try:
+                    client.close()
+                finally:
+                    setattr(self, attr, None)
 
 
 class BindingRetry:

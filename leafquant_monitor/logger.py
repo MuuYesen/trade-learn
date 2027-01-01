@@ -228,11 +228,14 @@ class TradeLogger:
         self.broker_fill_floor_ns = (self._watched_until_ns - 60 * 10**9 if self._watched_until_ns
                                      else self._first_record_ns or time.time_ns())
         self.sender = None
+        self._exit_delivery = None
+        self._closed = False
         if settings.sender_config is not None:
             from .sender import BackgroundSender
             self.sender = (sender_factory(settings, flush=self.flush) if sender_factory is not None
                            else BackgroundSender(settings, flush=self.flush))
             self.sender.start()
+            self._arm_exit_delivery()
 
     def attach_sender(self, settings, sender_factory):
         """Start the sender of a binding verified after this logger was created (the registration handshake failed
@@ -246,6 +249,24 @@ class TradeLogger:
         self.settings = settings
         self.sender = sender
         self._sender_pending = False
+        self._arm_exit_delivery()
+
+    def _arm_exit_delivery(self):
+        """Direct Nautilus use never calls finish_delivery; process exit must still join the sender."""
+        if self.sender is None or self._exit_delivery is not None:
+            return
+        import atexit
+
+        def ship():
+            try:
+                self.finish_delivery()
+            except Exception as exc:
+                logging.getLogger(__name__).error(
+                    'final log delivery on process exit failed (%s); sealed segments stay local',
+                    type(exc).__name__)
+
+        self._exit_delivery = ship
+        atexit.register(ship)
 
     @staticmethod
     def _execution_key(fields):
@@ -1219,6 +1240,8 @@ class TradeLogger:
         return result
 
     def close(self):
+        if self._closed:
+            return getattr(self, '_close_result', {'closed': True})
         self._flush_console()
         # Seal local raw data. Network sending stops asynchronously; no network
         # wait is added to the framework lifecycle callback.
@@ -1232,13 +1255,20 @@ class TradeLogger:
         result = json.loads(self.recorder.close())
         if self.sender is not None:
             self.sender.stop.set()
+        self._closed = True
+        self._close_result = result
         return result
 
-    def finish_delivery(self, timeout=30):
+    def finish_delivery(self, timeout=40):
         """Application shutdown may join sender outside strategy callbacks.
 
         This is not an archive receipt and never permits deleting raw segments.
         """
+        hook = self._exit_delivery
+        if hook is not None:
+            import atexit
+            atexit.unregister(hook)
+            self._exit_delivery = None
         result = self.close()
         if self.sender is not None:
             self.sender.close(timeout)

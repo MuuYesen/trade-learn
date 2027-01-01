@@ -8,6 +8,7 @@ import os
 import sqlite3
 import stat
 from pathlib import Path
+import inspect
 import re
 import threading
 import time
@@ -34,6 +35,40 @@ def _is_access_denied(exc):
     """SQS SendMessage refused by IAM (a credential/policy verdict, not an outage)."""
     response = getattr(exc, 'response', None)
     return isinstance(response, dict) and (response.get('Error') or {}).get('Code') == 'AccessDenied'
+
+
+REGULAR_CONNECT_TIMEOUT = 5
+REGULAR_READ_TIMEOUT = 10
+DRAIN_CONNECT_TIMEOUT = 3
+DRAIN_READ_TIMEOUT = 3
+DRAIN_REQUEST_TIMEOUT = DRAIN_CONNECT_TIMEOUT + DRAIN_READ_TIMEOUT
+
+
+def deadline_value(deadline):
+    """Resolve a fixed monotonic deadline or a live getter."""
+    return deadline() if callable(deadline) else deadline
+
+
+def request_blocked(deadline=None, stop=None):
+    """True when stop or the absolute deadline forbids starting a new network request."""
+    if stop is not None and stop.is_set():
+        return True
+    current = deadline_value(deadline)
+    return current is not None and time.monotonic() >= current
+
+
+def sqs_send(sqs, payload, deadline=None, stop=None):
+    """Send one SQS message once. Call style is fixed: never retry a TypeError with another signature."""
+    if request_blocked(deadline, stop):
+        raise TimeoutError('monitor sender stop budget exhausted')
+    return sqs.send_message(**payload)
+
+
+def call_until(deadline, fn, stop=None):
+    """Receipt polls still use the remaining budget; the HTTP client already has its own timeout."""
+    if request_blocked(deadline, stop):
+        raise TimeoutError('monitor sender stop budget exhausted')
+    return fn()
 
 from ._diagnostics import LogDiagnostics
 from .recovery import RecoveryIndex
@@ -127,18 +162,29 @@ class SegmentSender:
                             business_start=self._migration_start(path),native_time_anchor=anchor,
                             publication=publication)
 
-    def send_once(self):
+    def send_once(self, deadline=None, stop=None):
         # Existing proven segments can be retired before admitting new ones.
         # A receipt outage must not stop already durable messages being sent.
         receipt_error = None
+        current = deadline_value(deadline)
         try:
-            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve)
+            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline,stop=stop)
         except Exception as exc:
             receipt_error = exc
+        current = deadline_value(deadline)
+        if current is not None and time.monotonic() >= current:
+            if receipt_error is not None:
+                raise receipt_error
+            return 0
         self._retire_source_metadata()
-        sent=self.outbox.send_once()
+        sent=self.outbox.send_once(deadline=deadline, stop=stop)
         bad={}
         for path in sorted((self.root/'segments').glob('*.log')):
+            if stop is not None and stop.is_set():
+                break
+            current = deadline_value(deadline)
+            if current is not None and time.monotonic() >= current:
+                break
             try:
                 if path.is_symlink() or not re.fullmatch(r'[a-f0-9]{32}-[0-9]{20}\.log',path.name):
                     raise ValueError('unexpected sealed segment identity')
@@ -152,11 +198,34 @@ class SegmentSender:
                         'sealed segment %s cannot be captured and stays in place (%s); later segments continue',
                         path.name,type(exc).__name__)
         self._bad_segments=bad
-        sent+=self.outbox.send_once()
-        self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve)
+        sent+=self.outbox.send_once(deadline=deadline, stop=stop)
+        current = deadline_value(deadline)
+        if (stop is None or not stop.is_set()) and (current is None or time.monotonic() < current):
+            self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline,stop=stop)
         if receipt_error is not None:
             raise receipt_error
         return sent
+
+    def drain(self, deadline=None):
+        """Ship sealed unconfirmed segments in order. A failed send stays local; this pass does not retry it."""
+        self._retire_source_metadata()
+        bad={}
+        for path in sorted((self.root/'segments').glob('*.log')):
+            current = deadline_value(deadline)
+            if current is not None and time.monotonic() >= current:
+                break
+            try:
+                if path.is_symlink() or not re.fullmatch(r'[a-f0-9]{32}-[0-9]{20}\.log',path.name):
+                    raise ValueError('unexpected sealed segment identity')
+                self._capture_path(path)
+            except Exception as exc:
+                bad[path.name]=type(exc).__name__
+                if path.name not in self._bad_segments:
+                    logging.getLogger(__name__).error(
+                        'sealed segment %s cannot be captured and stays in place (%s); later segments continue',
+                        path.name,type(exc).__name__)
+        self._bad_segments=bad
+        return self.outbox.send_once(deadline=deadline, skip_uncertain=True)
 
     def close(self):self.outbox.close()
 
@@ -173,7 +242,7 @@ def require_sqs_dependencies():
     return boto3, Config
 
 
-def client_from_config(path):
+def client_from_config(path, *, drain=False):
     """Explicit send-only credentials; no default AWS chain or S3 client."""
     document = Path(path)
     if os.name=='nt':
@@ -194,18 +263,46 @@ def client_from_config(path):
             or any(not isinstance(v, str) or not v for v in keys.values())):
         raise ValueError('invalid send-only credential object')
     boto3, Config = require_sqs_dependencies()
+    timeout = ((DRAIN_CONNECT_TIMEOUT, DRAIN_READ_TIMEOUT) if drain
+               else (REGULAR_CONNECT_TIMEOUT, REGULAR_READ_TIMEOUT))
     sqs = boto3.client('sqs', region_name=value['region'], aws_access_key_id=keys['access_key_id'],
                        aws_secret_access_key=keys['secret_access_key'], aws_session_token=keys.get('session_token'),
-                       config=Config(connect_timeout=5, read_timeout=10, retries={'max_attempts': 1}))
+                       config=Config(connect_timeout=timeout[0], read_timeout=timeout[1],
+                                     retries={'total_max_attempts': 1}))
     return sqs, value['queue_url']
 
 
+class _StopEvent(threading.Event):
+    """Record the absolute drain deadline at the stop request, not after the in-flight send returns."""
+    def __init__(self, owner):
+        super().__init__()
+        self._owner = owner
+
+    def set(self):
+        owner = self._owner
+        if owner._stop_deadline is None:
+            owner._stop_deadline = time.monotonic() + owner.drain_seconds
+        super().set()
+
+
 class BackgroundSender:
+    drain_seconds = 15    # stop drain budget; one in-flight request may still finish on its own timeout
+
     def __init__(self, settings, client_factory=None, queue_url=None, *, interval=1, flush=None, error_log_interval=60.0):
         self.settings, self.factory, self.queue_url = settings, client_factory, queue_url
+        self._factory_drain = False
+        if client_factory is not None:
+            try:
+                parameters = inspect.signature(client_factory).parameters
+            except (TypeError, ValueError):
+                parameters = {}
+            self._factory_drain = 'drain' in parameters or any(
+                item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values())
         self.interval, self.flush = interval, flush
         self.error_log_interval = float(error_log_interval)
-        self.stop = threading.Event()
+        self._stop_deadline = None
+        self._sqs = None
+        self.stop = _StopEvent(self)
         self.thread = None
         self._consecutive_errors = 0
         self._denied_streak = 0
@@ -267,20 +364,35 @@ class BackgroundSender:
         self.thread = threading.Thread(target=self._run, name='leafquant-sqs-sender', daemon=True)
         self.thread.start()
 
+    def _open_sender(self, *, drain=False):
+        """The one SQS client + outbox construction path, including a stop that arrives during startup."""
+        if self.factory is None:
+            sqs, url = client_from_config(self.settings.sender_config, drain=drain)
+        else:
+            sqs = self.factory(drain=drain) if self._factory_drain else self.factory()
+            url = self.queue_url
+        self._sqs = sqs
+        return SegmentSender(self.settings, sqs, url)
+
+    def _use_drain_client(self, sender):
+        if self.factory is None:
+            sqs, _url = client_from_config(self.settings.sender_config, drain=True)
+        elif self._factory_drain:
+            sqs = self.factory(drain=True)
+        else:
+            return sender
+        sender.outbox.sqs = sqs
+        self._sqs = sqs
+        return sender
+
     def _run(self):
         sender = None
         try:
             while not self.stop.is_set():
                 try:
                     if sender is None:
-                        if self.factory is None:
-                            sqs, url = client_from_config(self.settings.sender_config)
-                        else:
-                            sqs, url = self.factory(), self.queue_url
-                            if self.stop.is_set():
-                                break
-                        sender = SegmentSender(self.settings, sqs, url)
-                    if self.factory is not None and self.stop.is_set():
+                        sender = self._open_sender()
+                    if self.stop.is_set():
                         break
                     flush_error = None
                     if self.flush is not None:
@@ -290,9 +402,9 @@ class BackgroundSender:
                             # Sealed files remain independently eligible for proof-gated GC.
                             # Preserve the recorder failure in health even if delivery succeeds.
                             flush_error = type(exc).__name__
-                    if self.factory is not None and self.stop.is_set():
+                    if self.stop.is_set():
                         break
-                    count = sender.send_once()
+                    count = sender.send_once(stop=self.stop)
                     now = time.time()
                     err = flush_error or sender.maintenance_error()
                     if err:
@@ -352,15 +464,48 @@ class BackgroundSender:
                 self.stop.wait(DENIED_RETRY_SECONDS[min(self._denied_streak, len(DENIED_RETRY_SECONDS)) - 1]
                                if self._denied_streak else self.interval)
         finally:
+            if self.stop.is_set() and not self._denied_streak:
+                if self._stop_deadline is None:
+                    self._stop_deadline = time.monotonic() + self.drain_seconds
+                try:
+                    if sender is None:
+                        sender = self._open_sender(drain=True)
+                    else:
+                        sender = self._use_drain_client(sender)
+                    self._drain(sender, self._stop_deadline)
+                except Exception as exc:
+                    self._state.update(error=type(exc).__name__, error_reason=_safe_error_reason(exc), stalled=True,
+                                       checked_at=time.time())
+                    self._record_error_log(type(exc).__name__, self._state['error_reason'])
             if sender is not None:
                 sender.close()
             self._state['running'] = False
             self._write_health_file()
 
+    def _drain(self, sender, deadline):
+        """The logger seals its last segment before it asks the sender to stop: ship what is left, for a bounded time.
+        Anything not sent (offline, too slow) stays in the local log and outbox and goes out on the next start."""
+        try:
+            drain = getattr(sender, 'drain', None)
+            if callable(drain):
+                count = drain(deadline=deadline)
+            else:
+                count = 0
+                while time.monotonic() < deadline:
+                    n = sender.send_once(deadline=deadline)
+                    if not n:
+                        break
+                    count += n
+            self._state['sent'] += count
+        except Exception as exc:
+            self._state.update(error=type(exc).__name__, error_reason=_safe_error_reason(exc), stalled=True,
+                               checked_at=time.time())
+            self._record_error_log(type(exc).__name__, self._state['error_reason'])
+
     def health(self):
         return dict(self._state, degraded=self._diagnostics.counts())
 
-    def close(self, timeout=30):
+    def close(self, timeout=40):
         self.stop.set()
         if self.thread is not None:
             self.thread.join(timeout)
