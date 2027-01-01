@@ -26,40 +26,25 @@ def test_undeclared_id_is_the_class_name(tmp_path, monkeypatch):
     assert start["framework_strategy_id"] == "SampleMomentum-001"
 
 
-def test_declared_id_wins_and_declares_intervals(tmp_path, monkeypatch):
-    start = _run_start(_run(tmp_path, monkeypatch, monitor={
-        "strategy_id": "MT5ICSECOND-001", "decision_interval_ns": 1_000_000_000, "expected_order_interval_seconds": 3600}))
-    assert start["strategy_id"] == "MT5ICSECOND-001"
-    assert start["decision_interval_ns"] == 1_000_000_000
-    assert start["expected_order_interval_seconds"] == 3600
-
-
 def test_a_second_live_run_of_one_class_without_an_id_is_refused(tmp_path, monkeypatch):
     import fcntl
     import os
     from pathlib import Path
-    directory = Path(os.environ["TRADELEARN_STRATEGY_ID_LOCK_DIR"])  # the suite's per-test lock directory
+    from tradelearn_runtime.store import NautilusStore
+    directory = Path(NautilusStore._strategy_id_lock_dir)  # the suite's per-test lock directory
     directory.mkdir(exist_ok=True)
     with open(directory / _lock_name("Twin"), "w") as held:  # another process running class Twin on the same account
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with pytest.raises(ValueError, match="改一个不同的类名"):
             _run(tmp_path, monkeypatch, strategy_name="Twin")
         (tmp_path / "b").mkdir()
-        _run(tmp_path / "b", monkeypatch, strategy_name="Twin", monitor={"strategy_id": "Twin-B"})  # an explicit ID is fine
+        _run(tmp_path / "b", monkeypatch, strategy_name="TwinB")  # another class name is free
     _run(tmp_path, monkeypatch, strategy_name="Twin")  # the first run ended: the name is free again
 
 
 def _lock_name(sid, account="BINANCE-001"):
     from hashlib import sha256
     return f"{sid}.{sha256(account.encode()).hexdigest()[:8]}.lock"
-
-
-def test_explicit_strategy_config_is_untouched(tmp_path, monkeypatch):
-    from nautilus_trader.config import StrategyConfig
-    from nautilus_trader.model import StrategyId
-    start = _run_start(_run(tmp_path, monkeypatch, strategy_name="Anything",
-                            store_kwargs={"strategy_config": StrategyConfig(strategy_id=StrategyId("MT5ICSECOND-001"))}))
-    assert start["strategy_id"] == start["framework_strategy_id"] == "MT5ICSECOND-001"
 
 
 def _claimant(name, account="BINANCE-001"):
@@ -75,7 +60,8 @@ def test_the_lock_is_machine_wide_by_default_and_same_name_still_refuses(tmp_pat
     semantic: a second claim of one name refuses, a different name does not, and release frees the name."""
     import tempfile
 
-    monkeypatch.delenv("TRADELEARN_STRATEGY_ID_LOCK_DIR")
+    from tradelearn_runtime.store import NautilusStore
+    monkeypatch.setattr(NautilusStore, "_strategy_id_lock_dir", None)
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
     first, second, other = _claimant("Dup"), _claimant("Dup"), _claimant("Other")
     first._claim_default_strategy_id()
@@ -93,7 +79,8 @@ def test_the_lock_is_machine_wide_by_default_and_same_name_still_refuses(tmp_pat
 
 
 def test_the_lock_directory_can_be_moved_for_isolation(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRADELEARN_STRATEGY_ID_LOCK_DIR", str(tmp_path / "private"))
+    from tradelearn_runtime.store import NautilusStore
+    monkeypatch.setattr(NautilusStore, "_strategy_id_lock_dir", str(tmp_path / "private"))
     store = _claimant("Moved")
     store._claim_default_strategy_id()
     assert (tmp_path / "private" / _lock_name("Moved")).exists()
@@ -111,9 +98,6 @@ def test_a_class_named_in_another_script_gets_a_stable_ascii_id_and_keeps_its_na
     (tmp_path / "named").mkdir()
     start = _run_start(_run(tmp_path / "named", monkeypatch, strategy_name="双均线策略", monitor={"display_name": "我的均线"}))
     assert (start["strategy_id"], start["display_name"]) == (expected, "我的均线")
-    (tmp_path / "own").mkdir()
-    start = _run_start(_run(tmp_path / "own", monkeypatch, strategy_name="双均线策略", monitor={"strategy_id": "my-ma"}))
-    assert start["strategy_id"] == "my-ma"
 
 
 def test_an_ascii_class_name_keeps_exactly_its_id_and_gains_no_display_name(tmp_path, monkeypatch):
@@ -129,28 +113,13 @@ def test_two_live_runs_of_one_non_ascii_class_are_refused_like_any_other(tmp_pat
     import os
     from hashlib import sha256
     from pathlib import Path
-    directory = Path(os.environ["TRADELEARN_STRATEGY_ID_LOCK_DIR"])
+    from tradelearn_runtime.store import NautilusStore
+    directory = Path(NautilusStore._strategy_id_lock_dir)
     directory.mkdir(exist_ok=True)
     with open(directory / _lock_name("S-" + sha256("动量".encode()).hexdigest()[:8]), "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with pytest.raises(ValueError, match="改一个不同的类名"):
             _run(tmp_path, monkeypatch, strategy_name="动量")
-
-
-def test_sending_without_a_time_zone_is_refused_at_start_and_local_logging_is_not(tmp_path, monkeypatch):
-    credentials = {"access_key_id": "a", "secret_access_key": "b"}
-    with pytest.raises(ValueError, match="timezone"):
-        _run(tmp_path, monkeypatch, monitor={"credentials": credentials, "display_name": "我的策略"})
-    (tmp_path / "local").mkdir()
-    _run(tmp_path / "local", monkeypatch, monitor={"display_name": "我的策略"})   # nothing is sent: no time zone needed
-
-
-
-def test_sending_trading_days_without_a_calendar_is_refused_with_how_to_write_it(tmp_path, monkeypatch):
-    credentials = {"access_key_id": "a", "secret_access_key": "b"}
-    with pytest.raises(ValueError, match='"calendar": "XNYS"'):
-        _run(tmp_path, monkeypatch, monitor={"credentials": credentials, "timezone": "America/New_York",
-                                             "trading_calendar": "trading_days"})
 
 
 def test_a_strategy_config_without_an_id_keeps_its_settings_and_takes_the_class_name(tmp_path, monkeypatch):
@@ -161,3 +130,49 @@ def test_a_strategy_config_without_an_id_keeps_its_settings_and_takes_the_class_
                             store_kwargs={"strategy_config": StrategyConfig(oms_type=OmsType.NETTING)}))
     assert start["strategy_id"] == "Hedger" and start["framework_strategy_id"] == "Hedger-001"
     assert kept[0].strategy_config.oms_type == OmsType.NETTING
+
+
+@pytest.mark.parametrize("key,value", [("strategy_id", "X"), ("calendar", "XNYS"), ("market", "US"), ("trading_calendar", "24x7")])
+def test_removed_monitor_keys_are_refused_with_the_replacement(tmp_path, monkeypatch, key, value):
+    with pytest.raises(ValueError, match=f"unknown monitor key '{key}'"):
+        _run(tmp_path, monkeypatch, monitor={key: value})
+
+
+def test_a_strategy_config_id_stays_the_framework_id_and_the_platform_id_is_the_class_name(tmp_path, monkeypatch):
+    from nautilus_trader.config import StrategyConfig
+    from nautilus_trader.model import StrategyId
+    start = _run_start(_run(tmp_path, monkeypatch, strategy_name="Anything",
+                            store_kwargs={"strategy_config": StrategyConfig(strategy_id=StrategyId("MT5ICSECOND-001"))}))
+    assert (start["strategy_id"], start["framework_strategy_id"]) == ("Anything", "MT5ICSECOND-001")
+
+
+def test_without_a_calendar_the_time_zone_is_utc_and_an_explicit_one_wins(tmp_path, monkeypatch):
+    assert _run_start(_run(tmp_path, monkeypatch, strategy_name="Plain"))["timezone"] == "UTC"
+    (tmp_path / "t").mkdir()
+    assert _run_start(_run(tmp_path / "t", monkeypatch, strategy_name="Plain", monitor={"timezone": "Asia/Tokyo"}))["timezone"] == "Asia/Tokyo"
+
+
+def test_the_registered_id_of_a_deployed_strategy_keeps_framework_id_state_directory_and_intent_identity(tmp_path, monkeypatch):
+    from nautilus_trader.config import StrategyConfig
+    from nautilus_trader.model import StrategyId
+    config = lambda: dict(strategy_config=StrategyConfig(strategy_id=StrategyId("IBKRSP500-001")))
+    before, after = [], []
+    (tmp_path / "a").mkdir()
+    _run(tmp_path / "a", monkeypatch, strategy_name="Deployed", keep=before, store_kwargs=config())
+    from tradelearn_runtime.store import NautilusStore
+    declare = NautilusStore._declare_registered_identity
+    monkeypatch.setattr(NautilusStore, "_configure_native", _declaring(NautilusStore._configure_native, declare))
+    (tmp_path / "b").mkdir()
+    logs = _run(tmp_path / "b", monkeypatch, strategy_name="Deployed", keep=after, store_kwargs=config())
+    start = _run_start(logs)
+    assert (start["strategy_id"], start["framework_strategy_id"]) == ("ibkr-paper-sp500-index-enhance", "IBKRSP500-001")
+    assert after[0].intent_identity == before[0].intent_identity
+    assert after[0].state_path.name == before[0].state_path.name
+
+
+def _declaring(original, declare):
+    def configure(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        declare(self, "ibkr-paper-sp500-index-enhance")
+    return configure
+

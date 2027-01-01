@@ -110,7 +110,7 @@ def test_plain_strategy_warmup_position_partial_and_rejection_remain_native(
         assert any(status == bt.Order.Partial and 0 < size < 10 for status, size in notices)
     if logging:
         assert business.monitor_logger is value._host.logger
-        assert business.monitor_config.context['run_id'] == value._host.logger.run_id
+        assert business._tl_monitor_config.context['run_id'] == value._host.logger.run_id
     else:
         assert not hasattr(business, 'monitor_logger')
-    assert 'monitor_config' not in vars(Business)
+    assert '_tl_monitor_config' not in vars(Business)

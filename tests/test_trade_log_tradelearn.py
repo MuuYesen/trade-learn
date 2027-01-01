@@ -73,7 +73,7 @@ def runtime(config, cls=None):
             def next(self): self.calls.append('next')
             def notify_order(self, order): self.calls.append('notify')
             def stop(self): self.calls.append('stop')
-    cls.monitor_config = config
+    cls._tl_monitor_config = config
     return StrategyRuntime(cls, feeds={'A': 'bar'})
 
 
@@ -162,7 +162,7 @@ def test_sync_provider_failure_is_not_swallowed_as_ready(tmp_path):
 def test_tick_callbacks_emit_no_success_logs(tmp_path):
     config, _, recorder, _ = configured(tmp_path)
     class User(TradeLogStrategy):
-        monitor_config = config
+        _tl_monitor_config = config
         def __init__(self): self.count = 0
         def next(self): self.count += 1
     r = StrategyRuntime(User, feeds={'A': 'tick'})

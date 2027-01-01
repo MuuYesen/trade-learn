@@ -25,6 +25,7 @@ class PandasData(DataFeed):
             if params[key]:
                 raise NotImplementedError(f"PandasData {key} is not implemented")
         from ._calendar import resolve_calendar
+        self._calendar_name = params['calendar'] if isinstance(params['calendar'], str) else None
         params['calendar']=resolve_calendar(params['calendar'])
         from ._timezone import resolve_timezone,localize
         output_zone=resolve_timezone(params['tz'])

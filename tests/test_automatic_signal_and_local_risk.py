@@ -421,7 +421,7 @@ def test_nautilus_live_replay_parity_risk_check_order_denied_and_reducing(tmp_pa
             native = None
 
     a._build_node = ReplayNode
-    engine.run(monitor={"strategy_id": "LiveParityStrategy-1"})
+    engine.run()
 
     records = _read_backtest_records(a.state_path / "logs")
     risk_checks = [r for r in records if r.kind == "risk_check"]
@@ -527,7 +527,7 @@ def test_backtest_and_nautilus_daily_loss_reducing_and_tokyo_reset_parity(tmp_pa
             native = None
 
     s._build_node = ReplayNode
-    na_engine.run(monitor={"strategy_id": "DailyLossParity-1"})
+    na_engine.run()
     na_records = _read_backtest_records(s.state_path / "logs")
 
     sim_dir = tmp_path / "sim"

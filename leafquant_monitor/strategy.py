@@ -26,6 +26,16 @@ _CONCRETE_EVENTS = frozenset(name for name in _CALLBACKS
                             if name.startswith(('on_order_', 'on_position_'))
                             and name not in ('on_order_event', 'on_position_event'))
 _FILL_DETAIL_EVENTS = frozenset({'on_order_filled', 'on_position_opened', 'on_position_changed', 'on_position_closed'})
+# Former class settings: a strategy declares itself in exactly one place, and an old spelling is refused, not ignored.
+_REMOVED_CLASS_SETTINGS = {
+    'monitor_calendar': 'cerebro.addcalendar("XNYS")',
+    **{f'monitor_{key}': f'cerebro.run(monitor={{"{key}": ...}}) (Nautilus: MonitorSettings(declarations=...))'
+       for key in ('display_name', 'timezone', 'log_lead_seconds', 'log_tail_seconds', 'expected_order_interval_seconds')},
+    'monitor_benchmark_instrument': 'cerebro.run(monitor={"benchmark": ...}) (Nautilus: MonitorSettings(declarations=...))',
+    'monitor_market': 'derived from the exchange calendar or the instruments',
+    'monitor_trading_calendar': 'derived from the exchange calendar or the instruments',
+    'monitor_decision_interval_ns': 'cerebro.run(monitor={"decision_interval_ns": ...})',
+}
 # Legacy grid callbacks are absent from official v2. Silently accepting them
 # would look migrated while dropping every quote/book delivery.
 _RESERVED = _CALLBACKS | {'on_order_cancelled', 'on_quote_tick', 'on_order_book_deltas',
@@ -48,24 +58,6 @@ def _close_scalars_of(event):
 
 class TradeLogStrategy(Strategy):
     monitor_clock_domain = CLOCK_DOMAIN
-    # Optional close observation of a resident node: the exchange calendar of the traded session (e.g. 'XNYS') and,
-    # if the benchmark's daily close is wanted, its instrument id; both None = no session_close is written.
-    monitor_calendar = None
-    monitor_benchmark_instrument = None
-    # Optional registry declarations written into run_start (display name, IANA time zone, market code such as US or JP,
-    # trading calendar trading_days|24x7); None = not declared, nothing is
-    # written or guessed.
-    monitor_display_name = None
-    monitor_timezone = None
-    monitor_market = None
-    monitor_trading_calendar = None
-    # The decision clock the strategy declares (positive ns); only the granularity, no strategy parameters.
-    monitor_decision_interval_ns = None
-    # Expected longest gap between orders in seconds (order-stall alert); None = not declared.
-    monitor_expected_order_interval_seconds = None
-    # With a monitor_calendar: logs are due from this long before the open until this long after the close (seconds).
-    monitor_log_lead_seconds = None
-    monitor_log_tail_seconds = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -73,18 +65,17 @@ class TradeLogStrategy(Strategy):
             if name in cls.__dict__ or (hasattr(cls, name) and
                     getattr(cls, name) is not getattr(TradeLogStrategy, name, None)):
                 raise TypeError(f'{name} is owned by monitoring; use on_strategy_* hooks')
+        for name, instead in _REMOVED_CLASS_SETTINGS.items():
+            if any(name in base.__dict__ for base in cls.__mro__ if base is not TradeLogStrategy):
+                raise TypeError(f'{name} is not a class setting any more: {instead} / '
+                                f'{name} 不再写在类里：{instead}')
 
     def __new__(cls, config, *, monitor=None, recorder=None, sender_factory=None):
         # PyO3's constructor accepts only config; Python-only keywords must not
         # reach the native allocation step.
         return super().__new__(cls, config)
 
-    def __init__(self, config, *, monitor: MonitorSettings | None = None, recorder=None, sender_factory=None):
-        if monitor is None:
-            path = os.environ.get('LEAFQUANT_MONITOR_CONFIG')
-            if not path:
-                raise ValueError('explicit monitor settings or LEAFQUANT_MONITOR_CONFIG required')
-            monitor = MonitorSettings.from_file(path)
+    def __init__(self, config, *, monitor: MonitorSettings, recorder=None, sender_factory=None):
         self._monitor_market_context = ContextVar("leafquant_market_context", default=None)
         self._monitor_market_sequence = 0
         self._monitor_callback_observation = None
@@ -178,6 +169,9 @@ class TradeLogStrategy(Strategy):
         self._monitor_clock = self.clock
         self._monitor_cache = self.cache
 
+    def _declared(self, key):
+        return self.logger.settings.declarations.get(key)
+
     def _wall_ns(self):
         return self._monitor_clock.timestamp_ns() if self._monitor_clock is not None else time.time_ns()
 
@@ -195,15 +189,28 @@ class TradeLogStrategy(Strategy):
         self._monitor_tick(None)
 
     def _declare_registry_fields(self):
-        from .log.declared import declared_registry_fields
-        fields = declared_registry_fields(
-            display_name=self.monitor_display_name, timezone=self.monitor_timezone, market=self.monitor_market,
-            trading_calendar=self.monitor_trading_calendar,
-            decision_interval_ns=self.monitor_decision_interval_ns,
-            expected_order_interval_seconds=self.monitor_expected_order_interval_seconds,
-            log_lead_seconds=self.monitor_log_lead_seconds, log_tail_seconds=self.monitor_log_tail_seconds)
+        from .log.declared import FIELDS, declared_registry_fields
+        from .log.derived import derived_registry_fields
+        declarations = self.logger.settings.declarations
+        instruments = self._monitor_instruments()
+        sending = self.logger.settings.sender_config is not None or getattr(self.logger, '_sender_pending', False)
+        if sending and not declarations.get('calendar'):
+            exchange_traded = sorted({type(i).__name__ for i in instruments} & {'Equity', 'FuturesContract', 'OptionContract'})
+            if exchange_traded:
+                raise ValueError(f'{", ".join(exchange_traded)} trade on an exchange calendar: add '
+                                 'cerebro.addcalendar("XNYS") (or the data feed\'s calendar) / '
+                                 '股票、期货要写交易所日历：cerebro.addcalendar("XNYS")')
+        fields = derived_registry_fields(declarations.get('calendar'), instruments)
+        fields.update({k: v for k, v in declarations.items() if k in FIELDS})
+        fields = declared_registry_fields(**fields)
         if fields:
             self.logger.writer.update_identity(**fields)
+        if declarations.get('calendar'):
+            self.logger.writer.update_identity(calendar=declarations['calendar'])
+
+    def _monitor_instruments(self):
+        cache = self._monitor_cache
+        return [] if cache is None else list(cache.instruments())
 
     def _set_monitor_timer(self):
         if self._monitor_clock is None:
@@ -287,7 +294,7 @@ class TradeLogStrategy(Strategy):
         from datetime import datetime, timezone
         from nautilus_trader.model import BarType
         from .log.session_close_observer import benchmark_window
-        bar_type = BarType.from_str(f'{self.monitor_benchmark_instrument}-1-DAY-LAST-EXTERNAL')
+        bar_type = BarType.from_str(f'{self._declared("benchmark")}-1-DAY-LAST-EXTERNAL')
         now = datetime.fromtimestamp(self._wall_ns() // 1_000 / 1_000_000, timezone.utc)
         start, end = benchmark_window(day, now)
         self.request_bars(bar_type, start=start, end=end)
@@ -304,27 +311,27 @@ class TradeLogStrategy(Strategy):
     def _capture_benchmark(self, data):
         from datetime import datetime
         from zoneinfo import ZoneInfo
-        if self.monitor_benchmark_instrument is None or self._monitor_close_observer is None:
+        if self._declared("benchmark") is None or self._monitor_close_observer is None:
             return
         bar_type = getattr(data, 'bar_type', None)
-        if bar_type is None or str(getattr(bar_type, 'instrument_id', '')) != str(self.monitor_benchmark_instrument):
+        if bar_type is None or str(getattr(bar_type, 'instrument_id', '')) != str(self._declared("benchmark")):
             return
         zone = ZoneInfo(str(self._monitor_close_observer.timezone))
         day = datetime.fromtimestamp((data.ts_event - 1) / 1e9, zone).date().isoformat()
-        self._monitor_benchmark_closes[day] = dict(instrument_id=str(self.monitor_benchmark_instrument),
+        self._monitor_benchmark_closes[day] = dict(instrument_id=str(self._declared("benchmark")),
                                                    close=str(data.close), source='request_bars',
                                                    observed_ts_ns=self._wall_ns())
 
     def _poll_session_close(self, observed):
-        if self.monitor_calendar is None:
+        if self._declared("calendar") is None:
             return
         if self._monitor_close_observer is None:
             from .log.session_close_observer import SessionCloseObserver
             self._monitor_benchmark_closes, self._monitor_benchmark_requested = {}, set()
-            self.logger.writer.update_identity(calendar=self.monitor_calendar)
-            wants_benchmark = self.monitor_benchmark_instrument is not None
+            self.logger.writer.update_identity(calendar=self._declared("calendar"))
+            wants_benchmark = self._declared("benchmark") is not None
             self._monitor_close_observer = SessionCloseObserver(
-                self.monitor_calendar, Path(self.logger.settings.state_dir) / 'session-close',
+                self._declared("calendar"), Path(self.logger.settings.state_dir) / 'session-close',
                 emit=lambda kind, payload, ts=None: self.logger._emit(kind, payload, source_ts_ns=ts),
                 account_scalars=self._close_account_scalars,
                 benchmark_close=self._benchmark_close if wants_benchmark else None,
@@ -386,12 +393,12 @@ class TradeLogStrategy(Strategy):
     def _session_is_open(self, observed_ns):
         """Whether the declared exchange calendar is trading now (a lunch break is not: the same rule as the Monitor read side); without a calendar (or if it cannot say) the session counts as
         open, which keeps the mid-price marks of continuous markets."""
-        if self.monitor_calendar is None:
+        if self._declared("calendar") is None:
             return True
         try:
             import exchange_calendars
             import pandas as pd
-            calendar = self.__dict__.get('_session_calendar') or exchange_calendars.get_calendar(self.monitor_calendar)
+            calendar = self.__dict__.get('_session_calendar') or exchange_calendars.get_calendar(self._declared("calendar"))
             self._session_calendar = calendar
             return bool(calendar.is_open_on_minute(pd.Timestamp(observed_ns, unit='ns', tz='UTC')))
         except Exception:

@@ -79,28 +79,44 @@ tradelearn logs path/to/dir_or.log   # 指定文件或目录（默认 ./.tradele
 
 `examples/live/` 下有 cTrader、MT5（tl-store）、IBKR（官方 IB 适配器）三个示例。示例不写死版本号：安装用 `pip install "trade-learn[nautilus,tl-store]"`，实际版本以 `pip show trade-learn tl-store` 为准。
 
-## 通过 Store 声明身份、收盘日历与基准
+## 通过 Store 声明身份与登记信息
 
-`Cerebro.run(monitor={...})` 除连接参数外接受登记声明，不需要子类属性：
+股票、期货策略只需写交易所日历和发送凭据，其余自动得出：
+
+```python
+cerebro.addcalendar("XNYS")                       # 股票、期货；7×24 与外汇品种不写
+cerebro.run(monitor={
+    # "display_name": "我的策略",                  # 页面上显示的名称，可选，可用中文
+    "credentials": {"access_key_id": "...", "secret_access_key": "..."},
+})
+```
+
+| 事实 | 怎么得出 |
+|---|---|
+| 策略 ID | 策略类名（改类名即新策略）；类名含中文等非 ASCII 字符时自动生成固定的 `S-<8 位>`，原类名作 `display_name`。同一台机器、同一账户的同名类启动第二份会报错，请改类名；不同账户不受限 |
+| 账户、来源 `source` | Store 账户与所用适配器 |
+| 交易所日历 | `cerebro.addcalendar()` 或数据源的 `calendar`（两处不一致启动即报错）。股票、期货、期权发送监控时缺日历会启动报错 |
+| 时区 | 日历自带时区；没有日历为 `UTC`；`monitor={"timezone": ...}` 可覆盖 |
+| 市场、交易日类型 | 有日历：时区所属国家、`trading_days`；加密资产且无日历：`CRYPTO`、`24x7`；得不出就不写 |
+
+可选声明（写在 `cerebro.run(monitor={...})`，不进入门示例）：
 
 | 键 | 含义 |
 |---|---|
-| `source` / `account_id` | 登记身份（以 Sentinel 登记为准）；策略 ID 自动生成，不用填：策略 ID 取**策略类名**（确定性、可读；改类名即新策略）；类名含中文等非 ASCII 字符时自动生成固定的 `S-<8 位>`（由类名算出，每次启动、每台机器相同），原类名作为 `display_name` 发出，账户取 Store 账户。同一台机器上同一账户的同一个类名同时启动第二份会在启动时报错，请给第二个策略改一个不同的类名；不同账户跑同一个类不受限，平台按客户和账户区分。`run_start.source` 用它，不再取 venue/client 键 |
-| `calendar` | 交易所日历（如 `XNYS`），用于收盘观察与 `session_close`。股票、期货必填：缺了不发收盘记录，收盘估值和基准超额出不来；7×24 品种不写 |
-| `benchmark` | 基准品种 ID，收盘时经标准日线请求取得 |
-| `display_name` / `timezone` / `market` / `trading_calendar` | 登记声明，写入 `run_start`，Sentinel 据此自动登记：显示名、IANA 时区（如 `America/New_York`；发送到监控时必填，缺了启动即报错）、市场短代码（如 `US`、`JP`、`CN`）、交易日历类型（`trading_days`/`24x7`；与 `calendar` 的交易所日历 ID 不同；`trading_days` 必须同时写 `calendar`，否则启动即报错）。写错即在 `run()` 时报错，不写不猜 |
-| `log_lead_seconds` / `log_tail_seconds` | 有 `calendar` 时日志应到的时间：开盘前多少秒起（负数=开盘后宽限）、收盘后多少秒止；不声明就没有应日志义务 |
-| `decision_interval_ns` | 决策时钟粒度（正整数 ns），写入 `run_start`，供复盘与回测 K 线粒度比较；不声明不写 |
-| `expected_order_interval_seconds` | 订单最长预期间隔（正整数秒），写入 `run_start`，订单停滞告警用；不声明不写 |
+| `display_name` / `timezone` | 显示名；IANA 时区（覆盖自动值） |
+| `benchmark` | 基准品种 ID，收盘时经标准日线请求取得（需要日历） |
+| `log_lead_seconds` / `log_tail_seconds` | 有日历时日志应到的时间：开盘前多少秒起（负数=开盘后宽限）、收盘后多少秒止；不声明就没有应日志义务 |
+| `decision_interval_ns` | 决策时钟粒度（正整数 ns）；不声明不写 |
+| `expected_order_interval_seconds` | 订单最长预期间隔（正整数秒），订单停滞告警用；不声明不写 |
 
-只写声明、不写 `credentials` 时仅在本地记录。
+直接组装 Nautilus `TradeLogStrategy`（不经 Store）时，同一套键写在 `MonitorSettings(declarations={...})`。策略类里不再有 `monitor_*` 设置，写了会在定义类时报错并提示新写法。不带 `credentials` 时仅在本地记录。
+
+维护者注：两个早于自动 ID 的现役策略（IBKR 标普 500、IC MT5）由各自的受信绑定文件给出原平台 ID（内部接口，不对外），以保持平台 ID、框架 ID、状态目录与订单去重键不变；这两个策略退役时删除该接口。
 
 ## 环境变量
 
 | 变量 | 含义 |
 |---|---|
-| `LEAFQUANT_MONITOR_CONFIG` | 不经 Store 直接实例化 `TradeLogStrategy` 时，指向 `MonitorSettings` 文件的路径；经 `cerebro.run(...)` 运行时不需要 |
-| `LEAFQUANT_MONITOR_SEND_INTERVAL_SECONDS` | 发送间隔（秒，0.1–60）：调大只把更多完整日志行合并进同一批，不改变分块上限、顺序与送达保证；越界直接报错 |
 
 ## 账户读取与报价（任何适配器通用）
 

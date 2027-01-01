@@ -76,6 +76,11 @@ class _ClosedHost:
     logger: object = None
 
 
+def _platform_id(class_name):
+    """The platform strategy ID of a class: its name; ``S-<8 hex of the name>`` when it is not ASCII."""
+    return class_name if class_name.isascii() else 'S-' + sha256(class_name.encode()).hexdigest()[:8]
+
+
 # The StrategyConfig settings kept when the ID is filled in from the class name.
 _STRATEGY_OPTIONS = ('external_order_instrument_ids', 'log_commands', 'log_events', 'log_rejected_due_post_only_as_warning',
                      'manage_contingent_orders', 'manage_gtd_expiry', 'manage_stop', 'market_exit_interval_ms',
@@ -92,6 +97,7 @@ class NautilusStore:
 
     _tradelearn_store_adapter_api = 2
     _tradelearn_store_interface = 1
+    _strategy_id_lock_dir = None
     _tradelearn_default_strategy_id = True  # an adapter may pass a StrategyConfig without strategy_id
 
     @classmethod
@@ -241,44 +247,42 @@ class NautilusStore:
         """No StrategyConfig given: the strategy ID is the strategy class name (deterministic, readable). Nautilus and
         the platform take ASCII IDs only, so a class named in another script gets ``S-<8 hex of the name>`` (the same on
         every start and machine) and keeps its name as the display name unless one is declared."""
+        from .components import strategy_spec
         if not getattr(self, '_default_identity', False):
+            # A StrategyConfig with its own framework ID (e.g. NAME-001): the platform ID is still the class name.
+            self._default_strategy_id = _platform_id(strategy_spec(engine)[0].__name__)
             return
         from nautilus_trader.config import StrategyConfig
         from nautilus_trader.model import StrategyId
-        from .components import strategy_spec
         strategy_cls = strategy_spec(engine)[0]
         name = strategy_cls.__name__
         if not name.isascii():
-            declared = self.__dict__.setdefault('_monitor_declaration', {})
-            if not declared.get('display_name') and not getattr(strategy_cls, 'monitor_display_name', None):
-                declared['display_name'] = name
-            name = 'S-' + sha256(name.encode()).hexdigest()[:8]
+            self.__dict__.setdefault('_monitor_declaration', {}).setdefault('display_name', name)
+        name = _platform_id(name)
         # The framework ID needs an order tag; the platform strategy ID (declared or default) is the bare class name.
         self._set_identity(StrategyConfig(strategy_id=StrategyId(f'{name}-001'), **self._identity_options))
         self._default_strategy_id = name
 
-    def _require_declarations_to_send(self, engine, remote):
-        """Refuse at start, not after the logs have arrived, what the platform cannot work with: no time zone (it cannot
-        register the strategy), or weekday trading without the exchange calendar (no session close, so no daily figures
-        by instrument). Local-only logging (no connection options) needs neither."""
-        if not isinstance(remote, dict):
-            return
-        from .components import strategy_spec
-        strategy_cls = strategy_spec(engine)[0]
-        declared = self.__dict__.get('_monitor_declaration', {})
+    def _declared_calendar_id(self, engine):
+        """The exchange calendar of the run, as Backtrader declares it: ``cerebro.addcalendar()`` or the data feeds'
+        ``calendar``. Two different ones are an error, never a silent choice."""
+        names = {name for name in (getattr(engine, '_calendar_name', None),
+                                   *(getattr(getattr(data, '_view_context', data), '_calendar_name', None)
+                                     for data in engine.datas)) if name}
+        if not names:
+            return None
+        if len(names) > 1:
+            raise ValueError(f'one exchange calendar per run, got {sorted(names)}: make cerebro.addcalendar() and the '
+                             'data feeds agree / cerebro.addcalendar() 与数据源的交易所日历要一致')
+        import exchange_calendars
+        name, = names
+        exchange_calendars.get_calendar(name)   # unknown ID: fail at start
+        return name
 
-        def value(key, attribute):
-            return declared.get(key) or getattr(strategy_cls, attribute, None)
-        if not value('timezone', 'monitor_timezone'):
-            raise ValueError(
-                "sending to monitoring needs the time zone your trading day is cut by: add it to cerebro.run, e.g. "
-                'cerebro.run(monitor={"timezone": "Asia/Tokyo", "display_name": "...", "credentials": {...}}) / '
-                '发送到监控需要写明按哪个时区切日：在 cerebro.run(monitor={...}) 里加 "timezone"，如 "Asia/Tokyo"')
-        if value('trading_calendar', 'monitor_trading_calendar') == 'trading_days' and not value('calendar', 'monitor_calendar'):
-            raise ValueError(
-                'trading_calendar "trading_days" needs the exchange calendar that ends each day: add it to '
-                'cerebro.run(monitor={"calendar": "XNYS", ...}) (24x7 instruments declare neither) / '
-                '股票、期货要写交易所日历，如 cerebro.run(monitor={"calendar": "XNYS", ...})；7×24 品种两项都不写')
+    def _declare_registered_identity(self, strategy_id):
+        """Internal, for the two deployed strategies whose platform ID predates automatic IDs (see the strategy-log
+        guide, maintainers' note). Not part of the public interface."""
+        self._registered_strategy_id = strategy_id
 
     def _claim_default_strategy_id(self):
         """Two live runs of one class on one account would write one strategy's log twice: refuse the second at start.
@@ -289,10 +293,8 @@ class NautilusStore:
             return
         import os
         import tempfile
-        # Per machine, outside every state dir. TRADELEARN_STRATEGY_ID_LOCK_DIR moves it (tests isolate it per test);
-        # leaving it unset keeps the one machine-wide directory, so same-name starts on a machine still refuse.
-        directory = Path(os.environ.get('TRADELEARN_STRATEGY_ID_LOCK_DIR')
-                         or Path(tempfile.gettempdir()) / 'tradelearn-strategy-ids')
+        # Per machine, outside every state dir (tests set the class attribute to isolate it).
+        directory = Path(self._strategy_id_lock_dir or Path(tempfile.gettempdir()) / 'tradelearn-strategy-ids')
         directory.mkdir(parents=True, exist_ok=True)
         account = sha256(self.account_id.encode()).hexdigest()[:8]
         handle = open(directory / f'{self._default_strategy_id}.{account}.lock', 'w')
@@ -613,7 +615,7 @@ class NautilusStore:
             if issubclass(strategy_cls, TradeLogStrategy):
                 raise ValueError('monitor=False conflicts with a TradeLogStrategy, which always logs')
         elif self._local_monitor or self._remote_monitor is not None or issubclass(strategy_cls, TradeLogStrategy):
-            if 'monitor_config' in parameters or getattr(strategy_cls, 'monitor_config', None) is not None:
+            if 'monitor_config' in parameters or any('monitor_config' in base.__dict__ for base in strategy_cls.__mro__):
                 raise ValueError('Store owns monitoring context; custom monitor_config is unsupported')
             from leafquant_monitor.tradelearn import TradeLogConfig
             monitor = self._monitor_settings()
@@ -647,7 +649,7 @@ class NautilusStore:
             # Bind a per-run class attribute, not a synthetic user __init__ kwarg.
             # This keeps no-super callbacks and the existing TL params mechanism.
             strategy_cls = type(strategy_cls.__name__, (strategy_cls,),
-                                {'monitor_config': log_config,
+                                {'_tl_monitor_config': log_config,
                                  'strategy_observer_factories': TradeLogStrategy.strategy_observer_factories,
                                  '__module__': strategy_cls.__module__})
         # Public names may repeat (a normal BT raw/derived clone). Durable
@@ -686,17 +688,6 @@ class NautilusStore:
             for symbol,data in bindings}
         host._feed_names = {symbol:data._name for symbol,data in bindings}
         host._quote_instruments = tuple(getattr(self, '_quote_instruments', ()))
-        declared = getattr(self, '_monitor_declaration', None) or {}
-        if monitor is not None:
-            # Exchange calendar / benchmark are declared once on run(monitor=...), not by strategy class attributes.
-            if declared.get('calendar'):
-                host.monitor_calendar = declared['calendar']
-            if declared.get('benchmark'):
-                host.monitor_benchmark_instrument = declared['benchmark']
-            # Registry declarations written into run_start (same keys, same validation as the strategy class attributes).
-            for key in REGISTRY_KEYS:
-                if key in declared:
-                    setattr(host, 'monitor_' + key, declared[key])
         host._source_bar_types = {symbol:data.bar_type for symbol,data in bindings}
         # Static factory capability is assembly metadata, never Store event forwarding.
         factory = next(iter(self.exec_factories.values()))
@@ -725,9 +716,11 @@ class NautilusStore:
         """The one definition of this Store's trading-log identity and local directory."""
         from leafquant_monitor import MonitorSettings
         declared = getattr(self, '_monitor_declaration', None) or {}
+        from leafquant_monitor.log.declared import DECLARATION_KEYS
         return MonitorSettings(
+            declarations={key: value for key, value in declared.items() if key in DECLARATION_KEYS},
             source=declared.get('source') or self._descriptor_source(),
-            strategy_id=(declared.get('strategy_id') or getattr(self, '_default_strategy_id', None)
+            strategy_id=(getattr(self, '_registered_strategy_id', None) or getattr(self, '_default_strategy_id', None)
                          or str(self.strategy_config.strategy_id)),
             account_id=declared.get('account_id') or self.account_id, state_dir=str(self.state_path / 'logs'),
             framework_strategy_id=str(self.strategy_config.strategy_id), framework_account_id=self.account_id)
@@ -736,11 +729,20 @@ class NautilusStore:
         """The log ``source`` of this Store's account: the ``source`` of its adapter descriptor (never guessed from
         the account id text). An account without a descriptor must declare ``source`` in ``run(monitor={...})``."""
         from leafquant_monitor import adapters
-        try:
-            return adapters.find_by_account_id(self.account_id)['source']
-        except KeyError:
-            raise ValueError(f'no adapter descriptor for account {self.account_id}: declare its log source with '
-                             "cerebro.run(monitor={'source': ...})") from None
+        module = type(next(iter(self.exec_factories.values()))).__module__
+        for descriptor in adapters.registry().values():
+            package = descriptor['distribution']['package']
+            if module == package or module.startswith(package + '.'):
+                return descriptor['source']
+        parts = module.split('.')
+        # Several adapters in one distribution (dash in its name): module <distribution>.<descriptor name>.
+        for name, descriptor in adapters.registry().items():
+            prefix = f"{descriptor['distribution']['package'].replace('-', '_')}.{name}"
+            if module == prefix or module.startswith(prefix + '.'):
+                return descriptor['source']
+        # No descriptor: the adapter's own name, e.g. nautilus_trader.adapters.binance -> BINANCE.
+        name = parts[2] if parts[:2] == ['nautilus_trader', 'adapters'] and len(parts) > 2 else parts[0]
+        return name.upper()
 
     @staticmethod
     def _announce_local_log(directory):
@@ -770,13 +772,21 @@ class NautilusStore:
             # Declarations ride beside the connection options: registered identity (as Sentinel registered it),
             # the session-close calendar/benchmark and the registry facts (display name, time zone, market, trading
             # calendar type). Only the remaining keys are connection options.
-            names = ('source', 'strategy_id', 'account_id', 'calendar', 'benchmark', *REGISTRY_KEYS)
+            for name, instead in (('strategy_id', 'the strategy class name is its ID / 策略 ID 就是类名'),
+                                  ('calendar', 'cerebro.addcalendar("XNYS")'),
+                                  ('market', 'derived from the calendar or the instruments'),
+                                  ('trading_calendar', 'derived from the calendar or the instruments')):
+                if name in remote:
+                    raise ValueError(f'unknown monitor key {name!r}: {instead}')
+            names = ('source', 'account_id', 'benchmark', *REGISTRY_KEYS)
             self._monitor_declaration = {k: remote[k] for k in names if k in remote}
             from leafquant_monitor.log.declared import check_registry_fields
             check_registry_fields({k: v for k, v in self._monitor_declaration.items() if k in REGISTRY_KEYS})
             remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
-        self._require_declarations_to_send(engine, remote)
+        calendar = self._declared_calendar_id(engine)
+        if calendar is not None:
+            self.__dict__.setdefault('_monitor_declaration', {})['calendar'] = calendar
         self._resolve_default_identity(engine)
         self._broker._load_risk_limits(Path.cwd())
         self._broker._monitoring = remote is not False
@@ -809,7 +819,7 @@ class NautilusStore:
             from leafquant_monitor.bootstrap import MonitorConnection
             self._remote_monitor = MonitorConnection.from_options(remote)
         if remote is not False and getattr(self, '_default_strategy_id', None) \
-                and 'strategy_id' not in getattr(self, '_monitor_declaration', {}):
+                and not getattr(self, '_registered_strategy_id', None):
             self._claim_default_strategy_id()
         self._used = True
         self._engine = engine

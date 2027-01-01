@@ -97,8 +97,12 @@ class MonitorSettings:
     archive_binding_id: str | None = None
     framework_strategy_id: str | None = None
     framework_account_id: str | None = None
+    # What the strategy declares about itself (calendar, benchmark, display_name, timezone, ...): the one place.
+    declarations: dict | None = None
 
     def __post_init__(self):
+        from .log.declared import check_declarations
+        object.__setattr__(self, 'declarations', check_declarations(self.declarations))
         identities = [self.source, self.strategy_id, self.account_id]
         identities.extend(v for v in (self.framework_strategy_id, self.framework_account_id) if v is not None)
         for value in identities:

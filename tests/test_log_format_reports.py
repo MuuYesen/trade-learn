@@ -157,12 +157,11 @@ def test_session_is_open_follows_the_declared_exchange_calendar():
     from leafquant_monitor.strategy import TradeLogStrategy
 
     def open_at(moment):
-        host = NS(monitor_calendar="XNYS")
-        host.__dict__["__dict__"] = None if False else None
+        host = NS(_declared=lambda key: "XNYS")
         return TradeLogStrategy._session_is_open(host, int(moment.timestamp() * 1e9))
     assert open_at(datetime(2026, 12, 30, 15, 0, tzinfo=timezone.utc)) is True        # 10:00 ET, a trading Wednesday
     assert open_at(datetime(2026, 12, 30, 22, 0, tzinfo=timezone.utc)) is False       # 17:00 ET: closed
-    assert TradeLogStrategy._session_is_open(NS(monitor_calendar=None), 0) is True    # no calendar: mids stay
+    assert TradeLogStrategy._session_is_open(NS(_declared=lambda key: None), 0) is True    # no calendar: mids stay
 
 
 @pytest.mark.parametrize("calendar,morning,lunch,afternoon", [
@@ -176,7 +175,7 @@ def test_the_lunch_break_is_not_an_open_session(calendar, morning, lunch, aftern
 
     def open_at(hour, minute):
         moment = datetime(2026, 12, 10, hour, minute, tzinfo=timezone.utc)
-        return TradeLogStrategy._session_is_open(NS(monitor_calendar=calendar), int(moment.timestamp() * 1e9))
+        return TradeLogStrategy._session_is_open(NS(_declared=lambda key: calendar), int(moment.timestamp() * 1e9))
     assert open_at(*morning) is True and open_at(*afternoon) is True
     assert open_at(*lunch) is False  # no continuous matching: the last trade marks, as after the close
 

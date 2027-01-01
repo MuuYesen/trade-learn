@@ -40,10 +40,9 @@ if __name__ == "__main__":
     cerebro.adddata(store.getdata("AAPL.NASDAQ-1-MINUTE-LAST-EXTERNAL"))
     cerebro.addstrategy(MyStrategy)
     # 默认只写本机日志。发送到监控服务改成下面这样，关闭用 monitor=False：
+    # cerebro.addcalendar("XNYS")        # 股票、期货要写交易所日历
     # cerebro.run(monitor={
-    #     "display_name": "我的策略",      # 页面上显示的名称，可用中文
-    #     "timezone": "America/New_York",  # 必填：按哪个时区切日
-    #     "calendar": "XNYS",              # 股票、期货必填：缺了不发收盘记录，收盘估值和基准超额出不来
+    #     # "display_name": "我的策略",    # 页面上显示的名称，可选
     #     "credentials": {"access_key_id": "...", "secret_access_key": "..."},
     # })
     cerebro.run()

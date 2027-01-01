@@ -124,17 +124,10 @@ def backtest_engine():
 
 
 
-def test_configuration_file_and_missing_configuration(tmp_path, monkeypatch):
-    from dataclasses import asdict
-    path = tmp_path / 'monitor.json'
-    path.write_text(json.dumps(asdict(settings(tmp_path))))
-    monkeypatch.setenv('LEAFQUANT_MONITOR_CONFIG', str(path))
-    strategy = TradeLogStrategy(StrategyConfig(strategy_id=StrategyId('strategy-001')), recorder=Recorder())
-    assert str(strategy.id) == 'strategy-001'
-    monkeypatch.delenv('LEAFQUANT_MONITOR_CONFIG')
-    with pytest.raises(ValueError, match='explicit monitor'):
-        TradeLogStrategy(StrategyConfig(strategy_id=StrategyId('strategy-001')), recorder=Recorder())
-
+@pytest.mark.parametrize("name", ["monitor_calendar", "monitor_display_name", "monitor_timezone", "monitor_market"])
+def test_former_class_settings_are_refused_with_the_replacement(name):
+    with pytest.raises(TypeError, match=name):
+        type("User", (TradeLogStrategy,), {name: "x"})
 
 def test_monitor_clock_failure_cannot_block_business_callback(tmp_path):
     called = []

@@ -176,7 +176,7 @@ def test_spy_probe_bars_map_to_their_session_days_and_12_30_is_729_61():
     pytest.importorskip("nautilus_trader")     # the strategy module imports it; the CI matrix runs without the native stack
     from leafquant_monitor.strategy import TradeLogStrategy
     me = SimpleNamespace(
-        monitor_benchmark_instrument="SPY=STK.SMART",
+        _declared=lambda key: "SPY=STK.SMART",
         _monitor_close_observer=SimpleNamespace(timezone="America/New_York"),
         _monitor_benchmark_closes={}, _wall_ns=lambda: 1)
     for ts, close in ((1798502399999999999, "738.58"), (1798588799999999999, "736.27"), (1798675199999999999, "729.61")):

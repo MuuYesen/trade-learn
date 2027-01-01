@@ -208,7 +208,7 @@ def test_backtest_drawdown_breaker_blocks_openings_allows_reduction_and_resets(
 
 
 def _run_nautilus_drawdown_replay(
-    tmp_path, prices, strategy_cls, *, strategy_id, max_drawdown=0.05,
+    tmp_path, prices, strategy_cls, *, max_drawdown=0.05,
 ):
     import asyncio
     from types import SimpleNamespace as NS
@@ -281,7 +281,7 @@ def _run_nautilus_drawdown_replay(
             native = None
 
     s._build_node = ReplayNode
-    na_engine.run(monitor={"strategy_id": strategy_id})
+    na_engine.run()
     return s, _read_backtest_records(s.state_path / "logs")
 
 
@@ -318,7 +318,7 @@ def test_backtest_and_nautilus_drawdown_breaker_parity(tmp_path):
                 self.buy(size=1.0)
 
     _, na_records = _run_nautilus_drawdown_replay(
-        tmp_path / "na", prices, DrawdownParityStrategy, strategy_id="DrawdownParity-1",
+        tmp_path / "na", prices, DrawdownParityStrategy,
     )
 
     sim_dir = tmp_path / "sim"
@@ -385,7 +385,7 @@ def test_nautilus_drawdown_reset_and_persisted_restart(tmp_path):
                 self.buy(size=1.0)
 
     s, records = _run_nautilus_drawdown_replay(
-        tmp_path / "reset", prices, ResetStrategy, strategy_id="DrawdownReset-1",
+        tmp_path / "reset", prices, ResetStrategy,
     )
     checks = [r for r in records if r.kind == "risk_check"]
     assert [c.payload["passed"] for c in checks] == [True, True, False, True]
@@ -410,7 +410,7 @@ def test_nautilus_drawdown_reset_and_persisted_restart(tmp_path):
                 self.buy(size=1.0)
 
     s_persisted, _ = _run_nautilus_drawdown_replay(
-        tmp_path / "persisted", prices, EngagedOnlyStrategy, strategy_id="DrawdownPersist-1",
+        tmp_path / "persisted", prices, EngagedOnlyStrategy,
     )
     from tradelearn.core.local_risk import OrderRisk, RiskLimits
     from tradelearn_runtime.intents import IntentJournal
