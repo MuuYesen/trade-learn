@@ -34,7 +34,9 @@ class NativeAccountProvider:
     def __init__(self, account_id, *, source=None):
         from leafquant_monitor.adapters import account_descriptor, account_total_mode
         self.account_id = str(account_id)
-        self.mode = account_total_mode(source, account_id, account_descriptor(source, account_id))
+        descriptor = account_descriptor(source, account_id)
+        self.mode = account_total_mode(source, account_id, descriptor)
+        self.equity_total_key = descriptor.get('account_info', {}).get('equity_total')
         self.last_valid = None
         self.previous_wallet_marks = {}
 
@@ -46,17 +48,25 @@ class NativeAccountProvider:
             if account is None:
                 raise AccountUnavailable('no native account in the cache yet; wait for the adapter AccountState')
             snapshot = project_account_state(account, mode=self.mode or 'equity', cache=cache, account_id=account_id,
-                                             previous_marks=self.previous_wallet_marks)
+                                             previous_marks=self.previous_wallet_marks,
+                                             equity_total_key=self.equity_total_key)
         except AccountUnavailable:
             if self.last_valid is not None:
-                return dict(self.last_valid, stale=True)
+                stale = dict(self.last_valid, stale=True)
+                if self.equity_total_key is not None:
+                    # Previously verified equity can be displayed without qualifying a fresh execution observation.
+                    for key in ('account_ts_event', 'account_ts_init', 'source_observed_utc_ns'):
+                        stale.pop(key, None)
+                return stale
             return dict(cash=None, equity=None, unavailable=True)
         self.last_valid = snapshot
         return snapshot
 
 
-def project_account_state(account, *, mode='equity', cache=None, account_id=None, previous_marks=None):
-    from leafquant_monitor.log.reports import account_amounts, account_mode_for_type, account_state_dict, wallet_account_groups
+def project_account_state(account, *, mode='equity', cache=None, account_id=None, previous_marks=None,
+                          equity_total_key=None):
+    from leafquant_monitor.log.reports import (account_amounts, account_mode_for_type, account_state_dict,
+                                               equity_total_verified, wallet_account_groups)
     state = getattr(account, 'last_event', None)
     if state is None:
         raise AccountUnavailable('native account has no AccountState yet')
@@ -76,11 +86,15 @@ def project_account_state(account, *, mode='equity', cache=None, account_id=None
         chosen = [b for b in balances if b.total.currency == base]
     elif len(balances) == 1:
         chosen = balances
+    elif equity_total_key is not None:
+        raise AccountUnavailable('native account equity currency could not be verified')
     else:
         raise ValueError('account has several balances and no base currency; an explicit provider is required')
     if len(chosen) != 1:
         raise AccountUnavailable('account has no single balance in its account currency')
     balance = chosen[0]
+    if not equity_total_verified(state, equity_total_key, balance.total.as_decimal()):
+        raise AccountUnavailable('native account equity source could not be verified')
     currency = balance.total.currency
     margins = [m for m in getattr(state, 'margins', ()) or () if getattr(m, 'currency', currency) == currency]
     equity = (wallet_groups[currency.code].get('equity') if wallet_groups is not None

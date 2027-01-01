@@ -1062,7 +1062,8 @@ class TradeLogger:
                             for p in positions]
         positions_block = dict(complete=True, reports=position_reports)
         ext = reports.open_price_valuation(cache, positions, observed_ns=observed_ts_ns, prefer_last=prefer_last)
-        scalars, groups = self.account_scalars(state, cache, native_account, positions, prefer_last=prefer_last)
+        scalars, groups = self.account_scalars(account.last_event, state, cache, native_account, positions,
+                                                prefer_last=prefer_last)
         if scalars is not None:
             scalars.update(self.account_info(account.last_event, state, positions))
             ext = dict(ext or {}, account=scalars)
@@ -1080,7 +1081,7 @@ class TradeLogger:
         self._last_snapshot = (fingerprint, observed_ts_ns)
         return record_id
 
-    def account_scalars(self, state, cache, account_id, positions, *, prefer_last=False, closing=False):
+    def account_scalars(self, event, state, cache, account_id, positions, *, prefer_last=False, closing=False):
         from .log import reports
         mode = reports.account_mode_for_type(self._account_total_mode, state['account_type'])
         if mode == 'wallet':
@@ -1092,7 +1093,12 @@ class TradeLogger:
         unrealized = None
         if mode is not None and not closing:
             unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
-        scalars = reports.account_scalars(balance, unrealized, mode=mode)
+        verified = reports.equity_total_verified(event, self._account_info_keys.get('equity_total'), balance['total'])
+        if not verified:
+            self._diagnostics.report('account_equity_unverified')
+            if closing:
+                return None, {}
+        scalars = reports.account_scalars(balance, unrealized, mode=mode if verified else None)
         return (dict(scalars, ccy=balance['currency']) if closing else scalars), {}
 
     def account_info(self, account_state, state, positions):

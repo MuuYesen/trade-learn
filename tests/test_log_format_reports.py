@@ -55,7 +55,7 @@ def _close_scalars_of(event, tmp_path):
     from leafquant_monitor.strategy import TradeLogStrategy
     from tests.test_log_format_logger import _cache, _logger
 
-    logger, _ = _logger(tmp_path, source="IBKR", account_id=str(ACCOUNT))
+    logger, _ = _logger(tmp_path, source="MT5", account_id=str(ACCOUNT))
     try:
         return TradeLogStrategy._close_account_scalars(NS(logger=logger, _monitor_cache=_cache(event)))
     finally:

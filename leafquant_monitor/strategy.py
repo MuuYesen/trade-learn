@@ -269,7 +269,7 @@ class TradeLogStrategy(Strategy):
         if event is None:
             return None
         state = reports.account_state_dict(event)
-        scalars, _ = self.logger.account_scalars(state, self._monitor_cache, account_id, (), closing=True)
+        scalars, _ = self.logger.account_scalars(event, state, self._monitor_cache, account_id, (), closing=True)
         if scalars is None:
             return None
         if 'currency' in scalars:
