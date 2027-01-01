@@ -3,6 +3,8 @@
 There is no source polling, execution state or synthetic EOF here. Closing a
 node leaves an incomplete aggregate incomplete.
 """
+import logging
+
 from tradelearn.engine.base import TimeFrame
 
 
@@ -240,11 +242,12 @@ class LiveResample:
         if timeframe in units:
             self.builder = (_ConfiguredSubdayResampler(source,timeframe,compression,values)
                 if configured or timeframe == TimeFrame.MicroSeconds else
-                _ClosedBarResampler(units[timeframe]*compression))
+                _ClosedBarResampler(units[timeframe]*compression, takelate=values['takelate']))
         else:
             self.builder = (_ConfiguredCalendarResampler(source,timeframe,compression,values)
                 if configured else _CalendarBarResampler(timeframe,compression,
                     source.p.timeframe,source.p.compression))
+        self.late_source_bars = 0
         self.pending = None
         source_units = {TimeFrame.MicroSeconds:1000, TimeFrame.Seconds:1_000_000_000,
                         TimeFrame.Minutes:60_000_000_000}
@@ -263,13 +266,9 @@ class LiveResample:
             deadline=self.builder._label(True,boundary=True)
             if self.builder._eos is not None:deadline=min(deadline,self.builder._eos)
         if deadline<=self.builder._last:return None
-        # The source bar stamped at the bucket end belongs to this aggregate.
-        # If the previous source bar is exactly one source period earlier, that
-        # boundary bar may still be in flight; wait one source period before
-        # treating it as missing. A gap already larger than one source period
-        # still closes on the original deadline.
-        if (self._source_period_ns and
-                self.builder._last == deadline - self._source_period_ns):
+        # Live clock close: wait one source period past the boundary so the
+        # boundary source bar can still arrive. Historical resample is unchanged.
+        if self._source_period_ns:
             return deadline + self._source_period_ns
         return deadline
 
@@ -296,6 +295,12 @@ class LiveResample:
                 self.pending = None
             else:
                 return output
+        delivered = getattr(self.builder, '_delivered', None)
+        if delivered is not None and stamp <= delivered:
+            self.late_source_bars += 1
+            logging.getLogger(__name__).warning(
+                'late resample source bar stamp=%s delivered=%s count=%s',
+                stamp, delivered, self.late_source_bars)
         for label, values, ready in self.builder.push(stamp,row,stamp):
             if label > stamp:
                 if self.pending is not None:
