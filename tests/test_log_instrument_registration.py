@@ -76,18 +76,3 @@ def test_quantity_unit_comes_from_the_standard_instrument_facts_or_is_absent(pub
 def test_a_base_currency_equal_to_the_quote_currency_names_no_unit(base, quote, expected):
     from leafquant_monitor.log.declared import quantity_unit
     assert quantity_unit("Cfd", base, quote) == expected
-
-
-def test_instrument_facts_carry_the_price_step_and_the_lot(monkeypatch):
-    nautilus = pytest.importorskip("nautilus_trader")  # noqa: F841
-    from types import SimpleNamespace as NS
-    from nautilus_trader import model as m
-    from tradelearn_runtime import execution
-
-    iid = m.InstrumentId.from_str("7203=STK.SMART")
-    equity = m.Equity(iid, iid.symbol, m.Currency.from_str("JPY"), 0, m.Price.from_str("1"), 0, 0,
-                      lot_size=m.Quantity.from_int(100))
-    monkeypatch.setattr(execution._RuntimeBridge, "_read_cache", lambda host: NS(instrument=lambda _id: equity))
-    owner = next(c for c in vars(execution).values() if isinstance(c, type) and "instrument_facts" in vars(c))
-    facts = owner.instrument_facts(NS(_instrument_ids={"7203": iid}), "7203")
-    assert (str(facts["price_increment"]), str(facts["lot_size"])) == ("1", "100")

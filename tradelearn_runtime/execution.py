@@ -469,8 +469,6 @@ class _RuntimeBridge(RiskGateway):
         maximum = instrument.max_quantity
         return MappingProxyType({
             "size_increment": instrument.size_increment.as_decimal(),
-            "price_increment": instrument.price_increment.as_decimal(),
-            "lot_size": lot.as_decimal() if (lot := instrument.lot_size) is not None else None,
             "min_quantity": minimum.as_decimal() if minimum is not None else None,
             "max_quantity": maximum.as_decimal() if maximum is not None else None,
             "settlement_currency": str(settlement) if settlement is not None else None,
