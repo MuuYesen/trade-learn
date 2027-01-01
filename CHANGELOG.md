@@ -9,40 +9,19 @@
 
 ## [0.7.0] - 待发布
 
-### 升级必读（数据层破坏性变更）
+### 数据层（破坏性）
 
-旧名直接报错并写出新名，不留别名。
-
-| 旧写法 | 新写法 |
-|---|---|
-| `market_data_provider("tdx"\|"tradingview"\|"tushare"\|"ssga")` | `data_provider("tdx"\|"tradingview"\|"tushare"\|"ssga", ...)` |
-| `reference_data_provider("CN"\|"US")` | `data_provider("tushare"\|"sharadar", ...)`（按数据源名，不再按国家） |
-| `security_daily(symbol, start, end, adjust=...)` | `history_ohlc(symbol, start=..., end=..., freq="1d", adjust=...)` |
-| TradingView `resolve_symbol` / `search_symbols` | `resolve` / `search` |
-| Tushare `stocksearch` | `search` |
-| `history_window(..., adjustment=)` | `history_window(..., adjust=)` |
-| TradingView `adjust="splits"` / `"dividends"` | `"split"` / `"dividend"` |
-| Sharadar `adjust="none"`（拆股已复权） | `adjust="split"`（数值不变；不传或传 `none` 报错） |
-| Sharadar `adjust="post"` | `adjust="dividend"`（数值不变） |
-| `members_on(day)` 的关键字 `day=` | `members_on(as_of)` |
-| `UnsupportedReferenceMarketError` | `UnsupportedCapabilityError` |
-
-升级清单：
-
-1. 所有取数入口改成 `from tradelearn.data import data_provider`。
-2. 日线改 `history_ohlc(..., start=, end=, adjust=)`；Sharadar **必须显式**写 `adjust="split"` 或 `"dividend"`。
-3. `start`/`end` 改为关键字。
-4. 缺能力的方法现在抛中文 `UnsupportedCapabilityError`，不再是 `AttributeError`。
-
-`normalize_bars` 是底层函数，默认仍为 `adjust="pre"`，与各 Provider 默认 `"none"` 不同。
-
-Sentinel：`QueryClient.files` 的 `day` 与 `RestrictedQuery` 一样接受 `YYYYMMDD`、`YYYY-MM-DD` 和 `date`；签名客户端在连接过期（401 `CONNECTION_REQUIRED` / 403 `FORBIDDEN`）时自动 `connect()` 一次再重试，委托连接不重连。
+- 入口改为 `data_provider("<数据源名>")`；`market_data_provider` / `reference_data_provider` / `security_daily` / `resolve_symbol` / `search_symbols` / `stocksearch` 删除，调用即报错并写出新名。
+- 各源 `history_ohlc` 等同签名；`adjust` 取值 `none/split/dividend/pre/post`，默认 `none`。Sharadar 必须显式 `adjust="split"` 或 `"dividend"`（分别等于 0.6.x 的 `none`/`post`，数值不变）。
+- `normalize_bars` 是底层函数，默认仍为 `adjust="pre"`，与各 Provider 默认 `"none"` 不同。
+- Sentinel：`files(day)` 与 `RestrictedQuery` 接受 `YYYYMMDD`、`YYYY-MM-DD`、`date`；签名客户端连接过期自动重连一次，委托连接不重连。
+- `docs/guides/data.md`：改为 `data_provider`、支持矩阵、构造参数表与新 `adjust` 词表；Sharadar 示例必须显式写 `adjust`。
 
 ### 文档
 
 - README（中/英/日/zh）与 quickstart 不再写死版本号与 `tl-store` 版本（徽章改为 PyPI 动态徽章，安装命令不加 `==`）；新增测试 `tests/test_docs_versions.py` 防再过期。
-- `docs/guides/query-api.md`：单次上限 3 秒、超时 HTTP 504 `QUERY_TIMEOUT`；`describe()["metrics"]["bindings"]` 的新形状（`name`/`strategy_id`/`metric_strategy`）与 `metrics()` 完整示例（`strategy` 标签 = `metric_strategy`，原生 ID 在 `business_strategy_id`）；`logs()` 行；SQL 示例补 `generation`；`records` 的关键字参数；`views()` 返回键；导航标签。`files(day)` 两种日期格式；签名客户端过期自动重连一次。
-- `docs/guides/data.md`：统一入口 `data_provider`、支持矩阵、构造参数表、复权词表（Sharadar 必须显式 `adjust`）、`history_window` 的 `resolution` 与 `freq` 不是同一套；更正 Sharadar 并无 `index_weights` / `daily_basic`。
+- `docs/guides/query-api.md`：单次上限 3 秒、超时 HTTP 504 `QUERY_TIMEOUT`；`describe()["metrics"]["bindings"]` 的新形状（`name`/`strategy_id`/`metric_strategy`）与 `metrics()` 完整示例（`strategy` 标签 = `metric_strategy`，原生 ID 在 `business_strategy_id`）；`logs()` 行；SQL 示例补 `generation`；`records` 的关键字参数；`views()` 返回键；导航标签。
+- `docs/guides/data.md`：复权取值词表（各家 `none` 的实际含义）与频率写法说明。
 
 ## [0.6.1] - 2027-01-01
 
