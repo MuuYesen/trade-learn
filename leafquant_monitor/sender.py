@@ -201,6 +201,8 @@ def client_from_config(path):
 
 
 class BackgroundSender:
+    drain_seconds = 15    # how long a stopping run may keep sending; finish_delivery() waits longer than this
+
     def __init__(self, settings, client_factory=None, queue_url=None, *, interval=1, flush=None, error_log_interval=60.0):
         self.settings, self.factory, self.queue_url = settings, client_factory, queue_url
         self.interval, self.flush = interval, flush
@@ -353,9 +355,26 @@ class BackgroundSender:
                                if self._denied_streak else self.interval)
         finally:
             if sender is not None:
+                if self.stop.is_set() and not self._denied_streak:
+                    self._drain(sender)
                 sender.close()
             self._state['running'] = False
             self._write_health_file()
+
+    def _drain(self, sender):
+        """The logger seals its last segment before it asks the sender to stop: ship what is left, for a bounded time.
+        Anything not sent (offline, too slow) stays in the local log and outbox and goes out on the next start."""
+        deadline = time.monotonic() + self.drain_seconds
+        try:
+            while time.monotonic() < deadline:
+                count = sender.send_once()
+                if not count:
+                    return
+                self._state['sent'] += count
+        except Exception as exc:
+            self._state.update(error=type(exc).__name__, error_reason=_safe_error_reason(exc), stalled=True,
+                               checked_at=time.time())
+            self._record_error_log(type(exc).__name__, self._state['error_reason'])
 
     def health(self):
         return dict(self._state, degraded=self._diagnostics.counts())
