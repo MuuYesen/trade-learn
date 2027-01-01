@@ -10,7 +10,44 @@
 
 通过 TL 使用 cTrader/MT5 的命令为 `pip install "trade-learn[nautilus,tl-store]"`（MT5 另装 `tl-store[mt5]`）；`tl-store` extra 固定一个已发行版本（见 `pyproject.toml`），内置 cTrader/MT5，不要求用户另装 adapter。IBKR 等官方适配器只需 `trade-learn[nautilus]`。当前组合验证平台：CPython 3.13 的 Mac arm64、Linux x86_64/aarch64、Windows AMD64。
 
-公开入口是 `bt.stores.NautilusStore`（`from tradelearn import engine as bt`）。官方适配器使用下方的 `NautilusStore(config, data_factories=..., exec_factories=...)`；随后沿 Cerebro.setbroker/adddata/addstrategy/run，不增加转发 Store、第二 Runtime 或额外事件循环。构造/getdata/getbroker 不连接、不读取凭据、不创建持久状态。
+公开 Store 类是 `tradelearn.engine.stores.NautilusStore`（`bt.stores.NautilusStore` 同一入口）。客户写法只有 `NautilusStore(adapter=..., account=..., demo=..., credentials=...)`，随后 `getdata` / `addstrategy` / `run` 各家相同。`demo` 必填：`True` 模拟，`False` 实盘。股票、期货发送监控时另写 `cerebro.addcalendar("XNYS")`，日历不推断。构造/getdata/getbroker 不连接、不读取凭据、不创建持久状态。
+
+三个平台只换下面两处（IBKR 多一行日历）：
+
+```python
+from tradelearn import engine as bt
+
+class MyStrategy(bt.Strategy):
+    def next(self):
+        ...
+
+SYMBOL = "BTCUSD"
+store = bt.stores.NautilusStore(adapter="mt5", account="12345678", demo=True,
+    credentials={"data_token": "YOUR_READ_ONLY_TOKEN", "trade_token": "YOUR_EXECUTION_TOKEN"})
+# cTrader：SYMBOL = "BTCUSD"
+# store = bt.stores.NautilusStore(adapter="ctrader", account="12345678", demo=True,
+#     credentials={"client_id": "...", "client_secret": "...", "access_token": "...", "refresh_token": "..."})
+# IBKR：SYMBOL = "AAPL.NASDAQ"
+# store = bt.stores.NautilusStore(adapter="ibkr", account="DU1234567", demo=True)
+# IBKR 另在 cerebro.setbroker(...) 之后写：cerebro.addcalendar("XNYS")
+
+cerebro = bt.Cerebro(stdstats=False)
+cerebro.setbroker(store.getbroker())
+cerebro.adddata(store.getdata(dataname=SYMBOL, timeframe=bt.TimeFrame.Minutes, compression=1, price="mid"))
+cerebro.addstrategy(MyStrategy)
+cerebro.run()
+```
+
+完整可运行文件见 [examples/live](../../examples/live/)。整段官方配置见下方进阶。
+
+同一品种要同时用两个周期时，用 `cerebro.resampledata` 从小周期合成大周期；不能对同一品种 `getdata` 两次（会报错：`one bar subscription per instrument supported by the current bridge`）。
+
+```python
+data = store.getdata(dataname=SYMBOL, timeframe=bt.TimeFrame.Minutes, compression=1, price="mid")
+cerebro.adddata(data)
+cerebro.resampledata(data, timeframe=bt.TimeFrame.Minutes, compression=5)
+```
+
 
 独立适配器由已安装的 `tradelearn.store_adapters` entrypoint按名称发现，或通过 `NautilusStore.register_adapter(name, factory)` 显式注册可信工厂。注册表只保存工厂，不保存账户实例；未安装、重名、未知/冲突配置明确拒绝。选择独立adapter不能同时另传官方factories、账户或策略组装参数；这些参数由adapter config唯一拥有。官方路径继续核对固定NA版本清单及实际官方factory类型身份，不接受未显式选择的第三方factory。
 
@@ -20,7 +57,7 @@
 
 官方/独立路径共同禁止外部polling Runtime叠加、混合Store或外来feed。实例、broker、会话和持久身份隔离，失败保留主异常并完成退出。具体账户与订单能力按来源验收，工厂存在不等于实盘资格。
 
-### 官方适配器例子
+### 进阶：整段官方配置
 
 安装 `pip install "trade-learn[nautilus]"`（Python 3.13/3.14）；官方依赖固定 `nautilus_trader==2.0.0rc7`，平台须有相应 wheel。
 

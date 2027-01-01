@@ -19,8 +19,8 @@ def _fixture_venues_without_a_descriptor_name_their_own_source(monkeypatch, requ
     """The Store takes its log source from the adapter descriptor and refuses an account without one (7.2). The
     suite's Nautilus fixtures run on a venue that has no descriptor (BINANCE); in the tests only, such an account
     names its source after its venue so those tests need not declare one. Described accounts are never touched."""
-    if request.module.__name__.endswith('test_store_default_source'):
-        yield  # that module tests the real descriptor lookup
+    if request.module.__name__.endswith(('test_store_default_source', 'test_store_main_source')):
+        yield  # those modules test the real descriptor lookup
         return
     try:
         from tradelearn_runtime.store import NautilusStore
