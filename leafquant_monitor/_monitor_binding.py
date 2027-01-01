@@ -44,9 +44,9 @@ def _server_time(response):
 def _refuse():
     from .bootstrap import MonitorBindingRefused
     raise MonitorBindingRefused(
-        'the platform refused this strategy ID: it is already used by another strategy, not registered for these '
-        'credentials, or the credentials are not valid / 平台拒绝该策略 ID（重名、非本客户或凭据无效）；'
-        '同类多实例请设置策略 ID')
+        'the platform refused this strategy: its class name is already used by another strategy, not registered for these '
+        'credentials, or the credentials are not valid / 平台拒绝该策略（类名重名、非本客户或凭据无效）；'
+        '同类多实例请改类名')
 
 
 def _post(path, value, deadline):

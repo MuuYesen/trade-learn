@@ -815,7 +815,7 @@ class NautilusStore:
             # Declarations ride beside the connection options: registered identity (as Sentinel registered it),
             # the session-close calendar/benchmark and the registry facts (display name, time zone, market, trading
             # calendar type). Only the remaining keys are connection options.
-            for name, instead in (('strategy_id', 'the strategy class name is its ID / 策略 ID 就是类名'),
+            for name, instead in (('strategy_id', 'the strategy is told apart by its class name, nothing to set / 策略以类名区分，无需设置'),
                                   ('calendar', 'cerebro.addcalendar("XNYS")'),
                                   ('market', 'derived from the calendar or the instruments'),
                                   ('trading_calendar', 'derived from the calendar or the instruments')):
