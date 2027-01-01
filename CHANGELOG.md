@@ -31,6 +31,17 @@
 - [执行接入](docs/guides/live.md)写明：同一品种两个周期用 `resampledata` 从小周期合成，不能对同一品种 `getdata` 两次。
 - `[tl-store]` extra 待 `tl-store` 0.2.10 上 PyPI 后再钉；当前仍为已发行的 0.2.9。
 
+### 数据层（破坏性）
+
+- Sharadar `members_on` 先校验 `as_of` 再请求 SP500 表；非法日期不再先联网。
+- 入口改为 `data_provider("<数据源名>")`；`market_data_provider` / `reference_data_provider` / `security_daily` / `resolve_symbol` / `search_symbols` / `stocksearch` 删除，调用即报错并写出新名。
+- 各源 `history_ohlc` 等同签名；`adjust` 取值 `none/split/dividend/pre/post`，默认 `none`。Sharadar 必须显式 `adjust="split"` 或 `"dividend"`（分别等于 0.6.x 的 `none`/`post`，数值不变）。
+- TradingView `history_window` / `resolve` 的默认复权由 0.6.x 的 `splits` 改为 `none`：不传 `adjust` 得到未复权价，不再静默拆股复权。需要拆股复权时显式写 `adjust="split"`。
+- 经 `client_factory` 注入旧 tvDatafeed 客户端时，`history_ohlc(..., adjust="split"|"dividend")` 直接报错，不再丢掉复权请求并把结果标成 `none`。
+- `normalize_bars` 是底层函数，默认仍为 `adjust="pre"`，与各 Provider 默认 `"none"` 不同。
+- Sentinel：`files(day)` 与 `RestrictedQuery` 接受 `YYYYMMDD`、`YYYY-MM-DD`、`date`；签名客户端连接过期自动重连一次，委托连接不重连。
+- `docs/guides/data.md`：改为 `data_provider`、支持矩阵、构造参数表与新 `adjust` 词表；Sharadar 示例必须显式写 `adjust`。
+
 ### 文档
 
 - README（中/英/日/zh）与 quickstart 不再写死版本号与 `tl-store` 版本（徽章改为 PyPI 动态徽章，安装命令不加 `==`）；新增测试 `tests/test_docs_versions.py` 防再过期。
