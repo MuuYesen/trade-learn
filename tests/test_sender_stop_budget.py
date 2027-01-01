@@ -5,8 +5,6 @@ import os
 import threading
 import time
 
-import pytest
-
 import leafquant_monitor.sender as module
 from leafquant_monitor.sender import BackgroundSender, client_from_config, sqs_send
 from tests.test_segment_sender_factory import settings
@@ -16,7 +14,10 @@ from tests.windows_private_directory import make_private_test_directory
 def _private_config(tmp_path):
     make_private_test_directory(tmp_path)
     keys = tmp_path / "keys.json"
-    keys.write_text(json.dumps({"access_key_id": "AKIAABCDEFGHIJKLMNOP", "secret_access_key": "synthetic-secret"}))
+    keys.write_text(json.dumps({
+        "access_key_id": "AKIAABCDEFGHIJKLMNOP",
+        "secret_access_key": "synthetic-secret",
+    }))
     os.chmod(keys, 0o600)
     config = tmp_path / "sender.json"
     config.write_text(json.dumps({
@@ -36,7 +37,8 @@ def test_regular_client_caps_read_timeout_at_10_and_disables_retries(monkeypatch
             captured.append(config)
             return object()
 
-    monkeypatch.setattr(module, "require_sqs_dependencies", lambda: (FakeBoto(), __import__("botocore.config", fromlist=["Config"]).Config))
+    from botocore.config import Config
+    monkeypatch.setattr(module, "require_sqs_dependencies", lambda: (FakeBoto(), Config))
     client_from_config(_private_config(tmp_path))
     config = captured[0]
     assert config.read_timeout <= 10
@@ -53,7 +55,8 @@ def test_drain_client_uses_3s_timeouts_and_disables_retries(monkeypatch, tmp_pat
             captured.append(config)
             return object()
 
-    monkeypatch.setattr(module, "require_sqs_dependencies", lambda: (FakeBoto(), __import__("botocore.config", fromlist=["Config"]).Config))
+    from botocore.config import Config
+    monkeypatch.setattr(module, "require_sqs_dependencies", lambda: (FakeBoto(), Config))
     client_from_config(_private_config(tmp_path), drain=True)
     config = captured[0]
     assert config.connect_timeout <= 3
@@ -79,7 +82,8 @@ def test_one_request_calls_send_message_once_without_timeout_retry():
     assert "timeout" not in client.calls[0]
 
 
-def test_stop_waits_for_the_inflight_regular_send_and_starts_no_new_regular_request(monkeypatch, tmp_path):
+def test_stop_waits_for_the_inflight_regular_send_and_starts_no_new_regular_request(
+        monkeypatch, tmp_path):
     entered, release = threading.Event(), threading.Event()
     calls = []
 
@@ -113,7 +117,8 @@ def test_stop_waits_for_the_inflight_regular_send_and_starts_no_new_regular_requ
 
     segment = Segment()
     monkeypatch.setattr(module, "SegmentSender", lambda *a: segment)
-    sender = BackgroundSender(settings(tmp_path), client_factory=object, queue_url="fixed", interval=60)
+    sender = BackgroundSender(
+        settings(tmp_path), client_factory=object, queue_url="fixed", interval=60)
     sender.start()
     assert entered.wait(2)
     started = time.monotonic()
@@ -141,7 +146,7 @@ def test_drain_checks_remaining_budget_before_each_segment(monkeypatch, tmp_path
             return 0
 
         def drain(self, deadline=None):
-            for name in list(self.pending):
+            for _name in list(self.pending):
                 remaining = None if deadline is None else deadline - time.monotonic()
                 seen.append(remaining)
                 if remaining is not None and remaining <= 0:
@@ -158,7 +163,8 @@ def test_drain_checks_remaining_budget_before_each_segment(monkeypatch, tmp_path
 
     segment = Segment()
     monkeypatch.setattr(module, "SegmentSender", lambda *a: segment)
-    sender = BackgroundSender(settings(tmp_path), client_factory=object, queue_url="fixed", interval=60)
+    sender = BackgroundSender(
+        settings(tmp_path), client_factory=object, queue_url="fixed", interval=60)
     sender.drain_seconds = 0.1
     sender.stop.set()
     sender.start()
@@ -193,7 +199,8 @@ def test_unconfirmed_stop_send_is_not_retried_immediately(monkeypatch, tmp_path)
 
     segment = Segment()
     monkeypatch.setattr(module, "SegmentSender", lambda *a: segment)
-    sender = BackgroundSender(settings(tmp_path), client_factory=object, queue_url="fixed", interval=60)
+    sender = BackgroundSender(
+        settings(tmp_path), client_factory=object, queue_url="fixed", interval=60)
     sender.drain_seconds = 0.4
     sender.stop.set()
     sender.start()
@@ -222,7 +229,8 @@ def test_stuck_drain_send_exit_is_bounded_by_one_request_timeout(monkeypatch, tm
 
     segment = Segment()
     monkeypatch.setattr(module, "SegmentSender", lambda *a: segment)
-    sender = BackgroundSender(settings(tmp_path), client_factory=object, queue_url="fixed", interval=60)
+    sender = BackgroundSender(
+        settings(tmp_path), client_factory=object, queue_url="fixed", interval=60)
     sender.drain_seconds = 0.05
     sender.stop.set()
     sender.start()
