@@ -11,7 +11,7 @@
    - `capabilities()` 只看名字在不在，不调用；
    - `native_known_answers()` 用冻结输入核对已安装的 `sharpe_se`、`paired_sharpe_diff`、`probabilistic_sharpe`、`deflated_sharpe`、`minimum_track_record_length`，结果为 通过 / 不过 / 受阻。
 
-   "不过"说明已安装实现与约定不符（例如配对差方向反了），停下报告，不用它出数。下面标"新增"的接口（`metrics` 的推断函数与 `hac_mean_se`、`research.validation`、`research.parameter_surface`）不在 0.3.6 发行版中，只在更新的源码里；以能力核验为准。`sentinel` 对应 `tradelearn.sentinel`（与 `tradelearn.sentinel` 同一只读客户端）；当某个接口或 `sentinel` 显示"缺失"时，不要换一个"看起来差不多"的接口，也不要自己拼接口地址去请求服务。
+   "不过"说明已安装实现与约定不符（例如配对差方向反了），停下报告，不用它出数。下面标"新增"的接口（`metrics` 的推断函数与 `hac_mean_se`、`research.validation`、`research.parameter_surface`）不在 0.3.6 发行版中，只在更新的源码里；以能力核验为准。`sentinel` 对应 `tradelearn.sentinel`；当某个接口或 `sentinel` 显示"缺失"时，不要换一个"看起来差不多"的接口，也不要自己拼接口地址去请求服务。
 3. **年化期数**：`periods_per_year(市场, bar)` 按市场时钟取（A 股日线 252、加密货币日线 365、加密 30 分钟 17520）。框架结果里的年化指标先看 `metric_metadata[...]["periods"]` 与 `period_source`，用 `metric_periods_ok()` 核对；不一致时用 `tradelearn.metrics.sharpe(returns, periods=...)` 在收益序列上重算，并在口径表里写明。新版日内样本未覆盖一周时，`insufficient_intraday_coverage` 仅是兼容回退。须按市场时钟显式给 `periods` 后重新计算。0.3.6 的 `stats.summary["sharpe"]` 按每根 bar 当一天、取 252（`period_source = default_per_bar_profile`），日内数据会严重失真。
 4. **市场数据保全**：原始数据只读，不就地改写、不前值填平、不替换成样例数据；记内容 sha256、区间、根数（`trial_records` 的 `config.data` 已带这些）。
 
