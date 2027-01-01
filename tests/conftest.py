@@ -44,5 +44,9 @@ def _strategy_id_locks_are_private_to_each_test(monkeypatch, tmp_path_factory):
     """The class-name strategy-ID lock is one machine-wide directory in production (that is what makes a second
     same-name start refuse). Tests name their strategy classes alike, so under -n auto, or beside another session
     on the same machine, they would take each other's locks: give every test its own lock directory."""
-    from tradelearn_runtime.store import NautilusStore
+    try:
+        from tradelearn_runtime.store import NautilusStore
+    except (ImportError, RuntimeError):  # no nautilus extra or Python < 3.13: nothing can take a lock
+        yield
+        return
     monkeypatch.setattr(NautilusStore, "_strategy_id_lock_dir", str(tmp_path_factory.mktemp("strategy-id-locks")))
