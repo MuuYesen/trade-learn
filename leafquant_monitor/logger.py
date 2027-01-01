@@ -167,7 +167,8 @@ class TradeLogger:
         self.settings = settings
         self._diagnostics = LogDiagnostics()
         from .log import reports
-        self._account_info_keys = reports.account_info_keys(settings.source)
+        self._account_info_keys = reports.account_info_keys(
+            settings.source, account_id=settings.framework_account_id or settings.account_id)
         if recorder is None:
             from tradelearn._rust import Recorder
             recorder = Recorder(str(Path(settings.state_dir) / 'segments'), settings.capacity,
@@ -1039,7 +1040,8 @@ class TradeLogger:
         balance = reports.account_balance(state)
         if balance is not None:
             unrealized = reports.unrealized_from_marks(cache, positions, balance['currency'], prefer_last)
-            scalars = reports.account_scalars(balance, unrealized)
+            verified = self.account_equity_verified(account.last_event, balance['total'])
+            scalars = reports.account_scalars(balance, unrealized, equity_verified=verified)
             scalars.update(self.account_info(account.last_event, state, positions))
             ext = dict(ext or {}, account=scalars)
         payload = dict(state=state, positions=positions_block, open_orders=dict(complete=True, reports=order_reports))
@@ -1052,6 +1054,13 @@ class TradeLogger:
                                source_ts_ns=state.get('ts_event'), ext=ext)
         self._last_snapshot = (fingerprint, observed_ts_ns)
         return record_id
+
+    def account_equity_verified(self, event, total):
+        from .log.reports import equity_total_verified
+        verified = equity_total_verified(event, self._account_info_keys.get('equity_total'), total)
+        if not verified:
+            self._diagnostics.report('account_equity_unverified')
+        return verified
 
     def account_info(self, account_state, state, positions):
         """The venue's ``account_info`` facts of one ``AccountState``, the same for ``account_snapshot`` and
