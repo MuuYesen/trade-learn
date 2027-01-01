@@ -4,6 +4,7 @@ The Store model is inspired by Backtrader's public API. No Backtrader source,
 metaclasses or singleton implementation are used here.
 """
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -36,6 +37,33 @@ def with_cache_purge(config):
 class _Disconnected:
     def __getattr__(self, name):
         raise RuntimeError('NautilusStore is not started')
+
+
+@contextmanager
+def _signals_seen():
+    """The stop signals this process receives while the node runs (SIGTERM: docker stop, host restart; SIGINT: Ctrl-C).
+    Only existing Python handlers are observed, and still called: a signal left at its default keeps killing the process."""
+    import signal
+    import threading
+    seen, installed = [], []
+    if threading.current_thread() is threading.main_thread():
+        for name in ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'):
+            number = getattr(signal, name, None)
+            previous = None if number is None else signal.getsignal(number)
+            if not callable(previous):
+                continue
+
+            def observe(received, frame, previous=previous):
+                seen.append(received)
+                previous(received, frame)
+            signal.signal(number, observe)
+            installed.append((number, previous, observe))
+    try:
+        yield seen
+    finally:
+        for number, previous, observe in installed:
+            if signal.getsignal(number) is observe:
+                signal.signal(number, previous)
 
 
 @dataclass(eq=False)
@@ -453,6 +481,7 @@ class NautilusStore:
     def stop(self, reason=None):
         """Request native shutdown; run() owns the awaited drain and disposal. ``reason`` (e.g. the session window
         closed) is written to the trading log as the stop's lifecycle reason."""
+        self._stop_requested = True
         if reason is not None:
             logger = getattr(getattr(self, '_host', None), 'logger', None)
             if logger is not None:
@@ -462,6 +491,16 @@ class NautilusStore:
                     logging.getLogger(__name__).warning('stop reason could not be written to the trading log', exc_info=False)
         if self._handle is not None:
             self._handle.stop()
+
+    def _record_finished(self):
+        """``lifecycle`` stopped/finished: the program ended its own run. Never written for a signal or an error, so a
+        reader may treat the silence after it as intended; without it, silence stays unexplained."""
+        logger = getattr(getattr(self, '_host', None), 'logger', None)
+        if logger is not None:
+            try:
+                logger.log_lifecycle('stopped', reason='finished')
+            except Exception:
+                logging.getLogger(__name__).warning('stop reason could not be written to the trading log', exc_info=False)
 
     def _record_stop(self, error):
         """The abnormal end of the run as one standard ``exception`` record (why it stopped / did not trade)."""
@@ -891,9 +930,12 @@ class NautilusStore:
             prepare = getattr(self._host, 'prepare_monitor', None)
             if prepare is not None:
                 prepare()
-            await node.run_async()
+            with _signals_seen() as signals:
+                await node.run_async()
             if self._host.frontend is not None and self._host.frontend.failed:
                 raise RuntimeError('native business Runtime failed; reconciliation required')
+            if getattr(self, '_stop_requested', False) and not signals:
+                self._record_finished()
             return [self._host.frontend.strategy] if self._host.frontend is not None else []
         except BaseException as error:
             primary = error
