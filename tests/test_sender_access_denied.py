@@ -15,7 +15,7 @@ def _sender(monkeypatch, tmp_path):
     class Boom:
         def __init__(self, *a, **k):
             pass
-        def send_once(self, deadline=None):
+        def send_once(self, deadline=None, stop=None):
             raise Denied("denied")
         def maintenance_error(self):
             return None

@@ -91,7 +91,7 @@ class MonitorConnection:
             self._client = boto3.client('sqs', region_name=self.region,
                 aws_access_key_id=keys['access_key_id'], aws_secret_access_key=keys['secret_access_key'],
                 aws_session_token=keys.get('session_token'),
-                config=config(connect_timeout=5, read_timeout=10, retries={'max_attempts': 1}))
+                config=config(connect_timeout=5, read_timeout=10, retries={'total_max_attempts': 1}))
         return self._client
 
     def bind(self, settings):

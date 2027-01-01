@@ -1259,7 +1259,7 @@ class TradeLogger:
         self._close_result = result
         return result
 
-    def finish_delivery(self, timeout=30):
+    def finish_delivery(self, timeout=40):
         """Application shutdown may join sender outside strategy callbacks.
 
         This is not an archive receipt and never permits deleting raw segments.

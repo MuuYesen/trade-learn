@@ -297,10 +297,12 @@ class SourceFileSender:
         if size+len(body.encode())>self.max_pending_bytes: raise BufferError('source durable outbox full')
         self.db.execute('INSERT INTO source_pending(event_id,producer,file_id,body) VALUES(?,?,?,?)',(envelope.event_id,self.producer_id,file_id,body))
 
-    def send_once(self,limit=256,deadline=None):
+    def send_once(self,limit=256,deadline=None,stop=None):
         from .sender import deadline_value
         sent=0
         for _ in range(min(limit,256)):
+            if stop is not None and stop.is_set():
+                break
             current=deadline_value(deadline)
             if current is not None and time.monotonic()>=current:
                 break

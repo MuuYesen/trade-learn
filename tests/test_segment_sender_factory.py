@@ -82,7 +82,7 @@ def test_stop_while_provider_waits_still_constructs_and_drains(tmp_path,monkeypa
     def provider():entered.set();release.wait(2);return object()
     class Segment:
         def __init__(self,*a):constructed.append(a)
-        def send_once(self,deadline=None):return 0
+        def send_once(self,deadline=None,stop=None):return 0
         def maintenance_error(self):return None
         def close(self):pass
     monkeypatch.setattr(module,'SegmentSender',Segment)
@@ -97,7 +97,7 @@ def test_factory_error_reopens_same_outbox_and_retries_same_event(tmp_path,monke
     class Segment:
         def __init__(self,cfg,client,url):
             assert cfg.state_dir==str(tmp_path) and url=='fixed';self.client=client
-        def send_once(self,deadline=None):
+        def send_once(self,deadline=None,stop=None):
             attempts.append('immutable-event-1')
             if self.client==1:raise TimeoutError('unknown acknowledgement')
             complete.set();return 1

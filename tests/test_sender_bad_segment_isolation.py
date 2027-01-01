@@ -18,7 +18,7 @@ def _sender(tmp_path, fail_on=None):
             raise ValueError("source publication is corrupt")
         captured.append(path.name)
 
-    outbox = SimpleNamespace(send_once=lambda deadline=None: 1, poll_receipts=lambda *a, **k: None, retry_error=lambda: None)
+    outbox = SimpleNamespace(send_once=lambda deadline=None, stop=None: 1, poll_receipts=lambda *a, **k: None, retry_error=lambda: None)
     sender = object.__new__(SegmentSender)
     sender.root = tmp_path
     sender.outbox = outbox
