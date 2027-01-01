@@ -343,3 +343,39 @@ def test_stop_during_pending_prepare_does_not_start_the_post(monkeypatch, tmp_pa
     sender.send_once(stop=stop)
     sender.close()
     assert posts == []
+
+
+def test_stop_during_uncertain_insert_does_not_leave_a_fake_marker(tmp_path):
+    from leafquant_monitor.sender import SegmentSender
+
+    make_private_test_directory(tmp_path)
+    source(tmp_path)
+    posts = []
+    stop = threading.Event()
+
+    class Queue:
+        def send_message(self, **kwargs):
+            posts.append(kwargs["MessageDeduplicationId"])
+            return {"MessageId": "ack"}
+
+    sender = SegmentSender(settings(tmp_path), Queue(), "queue",
+                           receipt_client=type("R", (), {"fetch": lambda *a, **k: None})())
+
+    def trace(sql):
+        if "INSERT" in sql.upper() and "source_uncertain" in sql:
+            stop.set()
+
+    sender.outbox.db.set_trace_callback(trace)
+    try:
+        sender.send_once(stop=stop)
+    except TimeoutError:
+        pass
+    assert posts == []
+    pending = sender.outbox.db.execute("SELECT count(*) FROM source_pending").fetchone()[0]
+    uncertain = sender.outbox.db.execute("SELECT count(*) FROM source_uncertain").fetchone()[0]
+    assert pending >= 1
+    assert uncertain == 0, (pending, uncertain)
+    sender.outbox.db.set_trace_callback(None)
+    sender.drain(deadline=time.monotonic() + 15)
+    sender.close()
+    assert posts, (pending, uncertain, posts)

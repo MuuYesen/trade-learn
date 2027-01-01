@@ -322,8 +322,16 @@ class SourceFileSender:
             from .sender import request_blocked, sqs_send
             if request_blocked(deadline, stop):
                 break
+            previous=self.db.execute('SELECT run FROM source_uncertain WHERE event_id=?',(event_id,)).fetchone()
             self.db.execute('INSERT OR REPLACE INTO source_uncertain(event_id,run) VALUES(?,?)',(event_id,_PROCESS_SEND_RUN))
-            sqs_send(self.sqs, payload, deadline, stop=stop)
+            if request_blocked(deadline, stop):
+                # Marker is only for a call whose result is unknown. A cancelled pre-check never reached SQS.
+                if previous is None:
+                    self.db.execute('DELETE FROM source_uncertain WHERE event_id=?',(event_id,))
+                else:
+                    self.db.execute('INSERT OR REPLACE INTO source_uncertain(event_id,run) VALUES(?,?)',(event_id,previous[0]))
+                break
+            sqs_send(self.sqs, payload)
             self.db.execute('DELETE FROM source_pending WHERE ordinal=? AND event_id=?',(ordinal,event_id))
             self.db.execute('DELETE FROM source_uncertain WHERE event_id=?',(event_id,)); sent+=1
         return sent
