@@ -205,33 +205,6 @@ def test_explicit_complete_bundle_directory_upload_and_name_conflict(tracking, t
         log(stats(), attachments=[bundle / "manifest.json", other / "manifest.json"])
 
 
-def test_real_grid_reuses_one_external_native_run_after_all_combinations(tracking):
-    import pandas as pd
-
-    from tradelearn.engine import Strategy
-    from tradelearn.integrations.search import grid_search
-
-    class Parameterized(Strategy):
-        params = (("period", 1),)
-
-        def next(self):
-            pass
-
-    bars = pd.DataFrame(
-        {name: [10.0, 11.0, 12.0] for name in ("open", "high", "low", "close", "volume")},
-        index=pd.date_range("2026-01-01", periods=3),
-    )
-    with tracking.start_run(run_name="native-grid-owner") as active:
-        results = grid_search(Parameterized, bars, {"period": [2, 4]}, mlflow={})
-        assert tracking.active_run().info.run_id == active.info.run_id
-        assert all(result.strategy.mlflow_result.run_id == active.info.run_id for result in results)
-        assert all(result.strategy.mlflow_result.status == "RUNNING" for result in results)
-        run = tracking.get_run(active.info.run_id)
-        assert run.data.params["strategy.0.strategy.period"] == "2"
-        assert run.data.params["strategy.1.strategy.period"] == "4"
-        assert len(tracking.search_runs([active.info.experiment_id])) == 1
-
-
 def test_final_cli_default_local_tracking_needs_no_service_and_keeps_active_run(
     tmp_path, monkeypatch
 ):
@@ -264,34 +237,21 @@ def test_final_cli_default_local_tracking_needs_no_service_and_keeps_active_run(
             os.environ["MLFLOW_TRACKING_URI"] = previous_env
 
 
-def test_search_failure_logs_all_trial_states_and_redacts_secret_keys(tracking, tmp_path):
+def test_research_trials_are_logged_with_secret_keys_redacted(tracking, tmp_path):
     import json
     from pathlib import Path
 
-    import pandas as pd
+    from tradelearn.integrations.mlflow import log
 
-    from tradelearn.engine import Strategy
-    from tradelearn.integrations.search import grid_search
-
-    class SometimesFails(Strategy):
-        params = (("n", 1), ("api_key", "never-upload-this"))
-
-        def next(self):
-            if self.p.n == 2:
-                raise ValueError("deliberate trial failure")
-
-    data = pd.DataFrame(
-        {k: [10.0, 11.0, 12.0] for k in ("open", "high", "low", "close", "volume")},
-        index=pd.date_range("2026-01-01", periods=3),
-    )
+    trials = [
+        {"status": status, "config": {"params": {"n": n, "api_key": "never-upload-this"}}}
+        for n, status in enumerate(("completed", "failed", "cancelled"), start=1)
+    ]
     with tracking.start_run() as active:
-        with pytest.raises(ValueError):
-            grid_search(SometimesFails, data, {"n": [1, 2, 3]}, mlflow={})
+        log(stats(), research_result=SimpleNamespace(artifacts={"trials": trials}))
         path = tracking.artifacts.download_artifacts(
             run_id=active.info.run_id, artifact_path="search/trials.json", dst_path=str(tmp_path)
         )
         content = Path(path).read_text()
-        records = json.loads(content)
-        assert [r["status"] for r in records] == ["completed", "failed", "cancelled"]
-        assert "never-upload-this" not in content
-        assert records[0]["config"]["data"][0]["sha256"]
+    assert [r["status"] for r in json.loads(content)] == ["completed", "failed", "cancelled"]
+    assert "never-upload-this" not in content

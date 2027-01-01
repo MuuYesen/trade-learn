@@ -220,7 +220,6 @@ CAPABILITIES = (
     "research.validation.pbo",
     "research.validation.load_bundle",
     "research.validation.verify_inputs",
-    "integrations.search.grid_search",
     "report.artifacts.write_artifact_bundle",
     "data.open_dataset",
     "data.BarsCache.read",

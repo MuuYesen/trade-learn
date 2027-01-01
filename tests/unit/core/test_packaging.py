@@ -85,7 +85,7 @@ sys.meta_path.insert(0, BlockOptional())
 import tradelearn.engine
 import tradelearn.lite
 import tradelearn.cli
-from tradelearn.data import TushareProvider
+from tradelearn.data.tushare import TushareProvider
 import pandas as pd
 provider = TushareProvider(transport=lambda *args: pd.DataFrame({"value": [1]}))
 assert provider._call("fixture", {}, "value").value.tolist() == [1]
