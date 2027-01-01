@@ -46,6 +46,7 @@ jobs:
           CIBW_BUILD: ${{ inputs.consumer_linux_only && inputs.consumer_python == '3.11' && 'cp311-manylinux_x86_64' || inputs.cibw-build }}
           PIP_RETRIES: "5"
           PIP_DEFAULT_TIMEOUT: "60"
+          CIBW_ENVIRONMENT_PASS_LINUX: PIP_RETRIES PIP_DEFAULT_TIMEOUT
         shell: bash
         run: |
           attempt=1

@@ -294,12 +294,12 @@ jobs:
 
   publish-windows:
     # Windows wheels are added after the Linux publication; a Windows runner or PyPI download blip delays only this job.
+    # GitHub Release attachment is a separate job so a failed Release does not skip the PyPI upload.
     name: Add the Windows wheels to PyPI
     runs-on: ubuntu-latest
     needs:
       - release-metadata
       - publish
-      - github-release
       - wheels-windows
     if: needs.release-metadata.outputs.publish == 'true'
     environment: pypi
@@ -312,6 +312,20 @@ jobs:
         with:
           packages-dir: dist
           skip-existing: true
+
+  github-release-windows:
+    name: Attach the Windows wheels to the GitHub Release
+    runs-on: ubuntu-latest
+    needs:
+      - release-metadata
+      - github-release
+      - wheels-windows
+    if: needs.release-metadata.outputs.publish == 'true'
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wheels-windows-latest-AMD64
+          path: dist
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
@@ -319,12 +333,12 @@ jobs:
   publish-macos:
     # The macOS wheel is added to the already published version once it is built and qualified; a macOS runner queue
     # delays only this job. PyPI allows more files on an existing version; trusted publishing is bound to this file.
+    # GitHub Release attachment is a separate job so a failed Release does not skip the PyPI upload.
     name: Add the macOS wheel to PyPI
     runs-on: ubuntu-latest
     needs:
       - release-metadata
       - publish
-      - github-release
       - wheels-macos
       - native-indicators-macos
     if: needs.release-metadata.outputs.publish == 'true'
@@ -338,6 +352,21 @@ jobs:
         with:
           packages-dir: dist
           skip-existing: true
+
+  github-release-macos:
+    name: Attach the macOS wheel to the GitHub Release
+    runs-on: ubuntu-latest
+    needs:
+      - release-metadata
+      - github-release
+      - wheels-macos
+      - native-indicators-macos
+    if: needs.release-metadata.outputs.publish == 'true'
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wheels-macos-26-arm64
+          path: dist
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
