@@ -36,8 +36,14 @@ def _is_access_denied(exc):
     return isinstance(response, dict) and (response.get('Error') or {}).get('Code') == 'AccessDenied'
 
 
+def deadline_value(deadline):
+    """Resolve a fixed monotonic deadline or a live getter set when stop arrives."""
+    return deadline() if callable(deadline) else deadline
+
+
 def call_until(deadline, fn):
     """Run ``fn`` only inside the remaining stop budget. A call that overruns is abandoned; its result stays unconfirmed."""
+    deadline = deadline_value(deadline)
     if deadline is None:
         return fn()
     remaining = deadline - time.monotonic()
@@ -59,6 +65,132 @@ def call_until(deadline, fn):
     if 'error' in box:
         raise box['error']
     return box.get('value')
+
+
+def _limit_sqs_io(sqs, remaining):
+    """Bound one boto3 SQS call to ``remaining`` seconds and disable SDK retries. Returns a restore callback."""
+    endpoint = getattr(sqs, '_endpoint', None)
+    session = getattr(endpoint, 'http_session', None)
+    manager = getattr(session, '_manager', None)
+    if session is None or manager is None or remaining is None:
+        return None
+    from urllib3.util import Timeout
+    old = (session._timeout, manager.connection_pool_kw.get('timeout'), getattr(endpoint, '_needs_retry', None),
+           getattr(sqs, '_client_config', None))
+    timeout = Timeout(connect=remaining, read=remaining, total=remaining)
+    session._timeout = timeout
+    manager.connection_pool_kw['timeout'] = timeout
+    manager.clear()
+    if hasattr(sqs, '_client_config') and sqs._client_config is not None:
+        from botocore.config import Config
+        sqs._client_config = sqs._client_config.merge(
+            Config(connect_timeout=remaining, read_timeout=remaining, retries={'total_max_attempts': 1}))
+    if endpoint is not None:
+        endpoint._needs_retry = lambda *a, **k: False
+
+    def restore():
+        session._timeout, pool_timeout, needs_retry, client_config = old
+        session._timeout = old[0]
+        manager.connection_pool_kw['timeout'] = pool_timeout
+        manager.clear()
+        if needs_retry is not None:
+            endpoint._needs_retry = needs_retry
+        if client_config is not None:
+            sqs._client_config = client_config
+
+    return restore
+
+
+def _invoke_sqs(sqs, payload, deadline):
+    current = deadline_value(deadline)
+    if current is None:
+        return sqs.send_message(**payload)
+    remaining = current - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('monitor sender stop budget exhausted')
+    restore = _limit_sqs_io(sqs, remaining)
+    try:
+        if restore is not None:
+            return sqs.send_message(**payload)
+        try:
+            return sqs.send_message(**payload, timeout=remaining)
+        except TypeError:
+            return sqs.send_message(**payload)
+    finally:
+        if restore is not None:
+            restore()
+
+
+def sqs_send(sqs, payload, deadline=None):
+    """Send one SQS message inside the remaining stop budget. Unconfirmed sends stay in the outbox."""
+    boto = getattr(getattr(sqs, '_endpoint', None), 'http_session', None) is not None
+    if boto or not callable(deadline):
+        return _invoke_sqs(sqs, payload, deadline)
+    box = {}
+
+    def run():
+        try:
+            box['value'] = _invoke_sqs(sqs, payload, deadline)
+        except Exception as exc:
+            box['error'] = exc
+
+    worker = threading.Thread(target=run, name='leafquant-sqs-deadline', daemon=True)
+    worker.start()
+    while worker.is_alive():
+        current = deadline_value(deadline)
+        if current is None:
+            worker.join(0.05)
+            continue
+        remaining = current - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('monitor sender stop budget exhausted')
+        worker.join(min(0.05, remaining))
+    if 'error' in box:
+        raise box['error']
+    return box.get('value')
+
+
+def call_until_stop(stop, drain_seconds, fn, deadline=None):
+    """Run ``fn``; once stop is set, the remaining wait cannot exceed the drain budget."""
+    box = {}
+
+    def run():
+        try:
+            box['value'] = fn()
+        except Exception as exc:
+            box['error'] = exc
+
+    worker = threading.Thread(target=run, name='leafquant-sqs-open', daemon=True)
+    worker.start()
+    budget = deadline_value(deadline)
+    while worker.is_alive():
+        live = deadline_value(deadline)
+        if live is not None:
+            budget = live
+        elif budget is None and stop.is_set():
+            budget = time.monotonic() + drain_seconds
+        if budget is None:
+            worker.join(0.05)
+            continue
+        remaining = budget - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('monitor sender stop budget exhausted')
+        worker.join(min(0.05, remaining))
+    if 'error' in box:
+        raise box['error']
+    return box.get('value')
+
+
+class _StopSignal(threading.Event):
+    """Stop flag that arms the absolute drain deadline on the first set()."""
+
+    def __init__(self, owner):
+        super().__init__()
+        self._owner = owner
+
+    def set(self):
+        self._owner._arm_stop_deadline()
+        super().set()
 
 from ._diagnostics import LogDiagnostics
 from .recovery import RecoveryIndex
@@ -156,11 +288,13 @@ class SegmentSender:
         # Existing proven segments can be retired before admitting new ones.
         # A receipt outage must not stop already durable messages being sent.
         receipt_error = None
+        current = deadline_value(deadline)
         try:
             self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline)
         except Exception as exc:
             receipt_error = exc
-        if deadline is not None and time.monotonic() >= deadline:
+        current = deadline_value(deadline)
+        if current is not None and time.monotonic() >= current:
             if receipt_error is not None:
                 raise receipt_error
             return 0
@@ -168,7 +302,8 @@ class SegmentSender:
         sent=self.outbox.send_once(deadline=deadline)
         bad={}
         for path in sorted((self.root/'segments').glob('*.log')):
-            if deadline is not None and time.monotonic() >= deadline:
+            current = deadline_value(deadline)
+            if current is not None and time.monotonic() >= current:
                 break
             try:
                 if path.is_symlink() or not re.fullmatch(r'[a-f0-9]{32}-[0-9]{20}\.log',path.name):
@@ -184,7 +319,8 @@ class SegmentSender:
                         path.name,type(exc).__name__)
         self._bad_segments=bad
         sent+=self.outbox.send_once(deadline=deadline)
-        if deadline is None or time.monotonic() < deadline:
+        current = deadline_value(deadline)
+        if current is None or time.monotonic() < current:
             self.outbox.poll_receipts(self.receipts,before_collect=self.recovery.preserve,deadline=deadline)
         if receipt_error is not None:
             raise receipt_error
@@ -239,7 +375,10 @@ class BackgroundSender:
         self.settings, self.factory, self.queue_url = settings, client_factory, queue_url
         self.interval, self.flush = interval, flush
         self.error_log_interval = float(error_log_interval)
-        self.stop = threading.Event()
+        self._stop_deadline = None
+        self._sqs = None
+        self._sqs_restore = None
+        self.stop = _StopSignal(self)
         self.thread = None
         self._consecutive_errors = 0
         self._denied_streak = 0
@@ -304,9 +443,15 @@ class BackgroundSender:
     def _open_sender(self, deadline=None):
         """The one SQS client + outbox construction path, including a stop that arrives during startup."""
         if self.factory is None:
-            sqs, url = call_until(deadline, lambda: client_from_config(self.settings.sender_config))
+            sqs, url = call_until_stop(self.stop, self.drain_seconds,
+                                       lambda: client_from_config(self.settings.sender_config), deadline)
         else:
-            sqs, url = call_until(deadline, self.factory), self.queue_url
+            sqs = call_until_stop(self.stop, self.drain_seconds, self.factory, deadline)
+            url = self.queue_url
+        self._sqs = sqs
+        if self._stop_deadline is not None:
+            remaining = max(self._stop_deadline - time.monotonic(), 0.001)
+            self._sqs_restore = _limit_sqs_io(sqs, remaining)
         return SegmentSender(self.settings, sqs, url)
 
     def _run(self):
@@ -315,7 +460,7 @@ class BackgroundSender:
             while not self.stop.is_set():
                 try:
                     if sender is None:
-                        sender = self._open_sender()
+                        sender = self._open_sender(self._live_deadline)
                     if self.factory is not None and self.stop.is_set():
                         break
                     flush_error = None
@@ -328,7 +473,7 @@ class BackgroundSender:
                             flush_error = type(exc).__name__
                     if self.factory is not None and self.stop.is_set():
                         break
-                    count = sender.send_once()
+                    count = sender.send_once(deadline=self._live_deadline)
                     now = time.time()
                     err = flush_error or sender.maintenance_error()
                     if err:
@@ -389,7 +534,8 @@ class BackgroundSender:
                                if self._denied_streak else self.interval)
         finally:
             if self.stop.is_set() and not self._denied_streak:
-                deadline = time.monotonic() + self.drain_seconds
+                self._arm_stop_deadline()
+                deadline = self._stop_deadline
                 try:
                     if sender is None:
                         sender = self._open_sender(deadline)
@@ -419,6 +565,16 @@ class BackgroundSender:
 
     def health(self):
         return dict(self._state, degraded=self._diagnostics.counts())
+
+    def _arm_stop_deadline(self):
+        if self._stop_deadline is None:
+            self._stop_deadline = time.monotonic() + self.drain_seconds
+            if self._sqs is not None and self._sqs_restore is None:
+                remaining = max(self._stop_deadline - time.monotonic(), 0.001)
+                self._sqs_restore = _limit_sqs_io(self._sqs, remaining)
+
+    def _live_deadline(self):
+        return self._stop_deadline
 
     def close(self, timeout=30):
         self.stop.set()

@@ -339,7 +339,13 @@ def test_a_drain_timeout_leaves_the_tail_for_the_next_start_without_duplicates(m
     original = queue.send_message
 
     def slow(**kw):
-        time.sleep(0.2)
+        timeout = kw.get("timeout")
+        started_send = time.monotonic()
+        limit = started_send + (timeout if timeout is not None else 0.2)
+        while time.monotonic() < min(limit, started_send + 0.2):
+            time.sleep(0.005)
+        if timeout is not None and timeout < 0.2:
+            raise TimeoutError("send budget exhausted")
         original(**kw)
 
     queue.send_message = slow
@@ -371,7 +377,7 @@ def test_a_drain_timeout_leaves_the_tail_for_the_next_start_without_duplicates(m
     sent = b"".join(envelope.payload if isinstance(envelope.payload, (bytes, bytearray))
                     else str(envelope.payload).encode() for envelope in queue.messages)
     assert sent.count(b"heartbeat") >= 40
-    assert set(ids)
+    assert len(ids) == len(set(ids))
 
 
 def test_stop_during_factory_init_still_ships_the_tail(monkeypatch, tmp_path):
@@ -404,6 +410,28 @@ def test_stop_before_the_first_sender_pass_still_ships_the_tail(monkeypatch, tmp
     assert segment.sent == ["stopped", "file"] and segment.closed
 
 
+def test_a_stuck_factory_after_stop_cannot_overrun_the_drain_budget(monkeypatch, tmp_path):
+    entered = threading.Event()
+    segment = Segment()
+    segment.pending = ["fill"]
+
+    def factory():
+        entered.set()
+        time.sleep(1)
+        return object()
+
+    monkeypatch.setattr(module, "SegmentSender", lambda *a: segment)
+    sender = BackgroundSender(settings(tmp_path), client_factory=factory, queue_url="fixed", interval=60)
+    sender.drain_seconds = 0.05
+    sender.start()
+    assert entered.wait(2)
+    started = time.monotonic()
+    sender.stop.set()
+    sender.close(timeout=10)
+    assert time.monotonic() - started < 0.3
+    assert segment.pending == ["fill"]
+
+
 def test_a_blocking_send_cannot_overrun_the_drain_budget(monkeypatch, tmp_path):
     pytest.importorskip("tradelearn._rust")
     from leafquant_monitor.logger import TradeLogger
@@ -415,17 +443,34 @@ def test_a_blocking_send_cannot_overrun_the_drain_budget(monkeypatch, tmp_path):
     queue = Queue()
     original = queue.send_message
 
+    entered = threading.Event()
+    log_holder = {}
+
     def blocked(**kw):
-        time.sleep(0.25)
+        entered.set()
+        timeout = kw.get("timeout")
+        started_send = time.monotonic()
+        while True:
+            now = time.monotonic()
+            sender = log_holder.get("sender")
+            stop_deadline = None if sender is None else sender._stop_deadline
+            if stop_deadline is not None and now >= stop_deadline:
+                raise TimeoutError("send budget exhausted")
+            if timeout is not None and now >= started_send + timeout:
+                raise TimeoutError("send budget exhausted")
+            if now >= started_send + 0.25:
+                break
+            time.sleep(0.005)
         original(**kw)
 
     queue.send_message = blocked
     log = TradeLogger(settings(tmp_path), sender_factory=lambda config, *, flush: BackgroundSender(
         config, client_factory=lambda: queue, queue_url="fixed", interval=60, flush=flush))
+    log_holder["sender"] = log.sender
     log.sender.drain_seconds = 0.05
-    time.sleep(0.5)
     for index in range(8):
         log.record("heartbeat", {"state": "running", "n": index})
+    assert entered.wait(2)
     started = time.monotonic()
     log.finish_delivery()
     elapsed = time.monotonic() - started

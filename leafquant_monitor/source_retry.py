@@ -37,13 +37,15 @@ class RetryingSourceFileSender(SourceFileSender):
     def send_once(self,limit=256,deadline=None):
         # Prioritize unsent originals: retry cannot consume their bounded budget
         # or advance a retry sweep while their first delivery is still pending.
-        if deadline is not None and time.monotonic()>=deadline:
+        from .sender import deadline_value
+        current=deadline_value(deadline)
+        if current is not None and time.monotonic()>=current:
             return 0
         if not self.db.execute('SELECT 1 FROM source_pending LIMIT 1').fetchone():
-            self.retry_once()
+            self.retry_once(deadline=deadline)
         return super().send_once(limit=limit,deadline=deadline)
 
-    def retry_once(self,*,now=None):
+    def retry_once(self,*,now=None,deadline=None):
         now=time.time() if now is None else now
         if not isinstance(now,(int,float)) or not 0<=now<float('inf'):raise ValueError('valid retry clock required')
         scan_key='source-retry-scan:'+self.producer_id
@@ -56,7 +58,11 @@ class RetryingSourceFileSender(SourceFileSender):
             rows=self.db.execute(query,(self.producer_id,cursor,self.MAX_SCAN)).fetchall()
             if not rows and cursor:rows=self.db.execute(query,(self.producer_id,'',self.MAX_SCAN)).fetchall()
             advanced=cursor
+            from .sender import deadline_value
             for file_id,path,ino,start,offset,prefix,encoded,cap,seal_id in rows:
+                current=deadline_value(deadline)
+                if current is not None and time.monotonic()>=current:
+                    break
                 advanced=file_id
                 state_key='source-retry:'+self.producer_id+':'+file_id
                 error_key='source-retry-error:'+self.producer_id+':'+file_id
@@ -87,6 +93,9 @@ class RetryingSourceFileSender(SourceFileSender):
                 index=state['index'];count=0;budget=0
                 if index>len(chunks):raise ValueError('retry cursor exceeds manifest')
                 while index<=len(chunks) and count<self.MAX_EVENTS:
+                    current=deadline_value(deadline)
+                    if current is not None and time.monotonic()>=current:
+                        break
                     if index<len(chunks):
                         c=chunks[index];end=c['offset']+c['length']
                         if budget+c['length']>self.MAX_PAYLOAD_BYTES:break
