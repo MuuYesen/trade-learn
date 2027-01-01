@@ -37,6 +37,7 @@
 #### 接入
 - 非 ASCII 类名(如中文)不再启动崩溃:默认策略 ID 自动取 `S-<类名短哈希>`,原类名作 `display_name`;英文类名的 ID 不变。
 - 策略 ID 一律自动取类名,公开示例与指南不再写 `strategy_id`/`trader_id`;同类重名限制改为按账户(提示改类名)。只带 `oms_type` 等设置、没有 ID 的 `StrategyConfig` 同样按类名生成 ID。
+- 有交易所日历的策略,`run_start` 默认写 `log_lead_seconds=-300`、`log_tail_seconds=0`(开盘后 5 分钟起到收盘应有日志,平台据此对停跑告警;原来没写这两项的策略没有任何告警)。只在盘中某一段运行的策略要自己写这两项。
 - 示例与指南:股票/期货用 `cerebro.addcalendar(...)` 写日历,`monitor={...}` 只写凭据(`display_name` 可选),不再教类属性写法。无日历时 `timezone` 为 UTC,可在 `monitor={...}` 覆盖。
 
 

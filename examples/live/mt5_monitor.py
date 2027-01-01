@@ -6,7 +6,10 @@ MT5 需要 tl-store 的私有只读网关与执行网关（两个监听端口、
 """
 from pathlib import Path
 
-from nautilus_trader.live import LiveNodeConfig
+from nautilus_trader.common import Environment
+from nautilus_trader.config import DataClientConfig, ExecutionClientConfig
+from nautilus_trader.live import LiveExecutionEngineConfig, LiveNodeConfig, SubmissionRecoveryPolicy
+from nautilus_trader.model import TraderId
 
 from tl_store.mt5 import GatewayProfile, MT5DataConfig, MT5StoreConfig
 from tl_store.mt5.execution import MT5ExecutionConfig
@@ -28,11 +31,17 @@ if __name__ == "__main__":
         market_data=MT5DataConfig(profile=market, token="YOUR_READ_ONLY_GATEWAY_TOKEN"),
         execution=MT5ExecutionConfig(
             profile=execution, token="YOUR_EXECUTION_GATEWAY_TOKEN", margin_mode=2, magic=990000011,
-            currency="USD", intent_path=Path("/var/lib/tradelearn/mt5-intents.sqlite")),
-        node_config=LiveNodeConfig(),  # 补上你的 trader id 与对账设置
+            currency="USD", intent_path=Path("/var/lib/tradelearn/mt5/broker-intents.sqlite")),
+        # tl-store 要求：SANDBOX 节点、开启对账、未决下单保留
+        node_config=LiveNodeConfig(
+            trader_id=TraderId("DEMO-001"), environment=Environment.SANDBOX,
+            exec_engine=LiveExecutionEngineConfig(
+                reconciliation=True, submission_recovery_policy=SubmissionRecoveryPolicy.RETAIN_UNRESOLVED),
+            data_clients={"MT5": DataClientConfig()}, exec_clients={"MT5": ExecutionClientConfig()},
+        ),
         state_dir=Path("/var/lib/tradelearn/mt5"),
         allow_demo_read=True, allow_demo_execution=True,
-    ))
+    ), adapter="mt5")
     cerebro = bt.Cerebro(stdstats=False)
     cerebro.setbroker(store.getbroker())
     cerebro.adddata(store.getdata(dataname=symbol, timeframe=bt.TimeFrame.Seconds, compression=1, price="mid"))

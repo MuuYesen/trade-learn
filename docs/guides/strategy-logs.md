@@ -105,7 +105,7 @@ cerebro.run(monitor={
 |---|---|
 | `display_name` / `timezone` | 显示名；IANA 时区（覆盖自动值） |
 | `benchmark` | 基准品种 ID，收盘时经标准日线请求取得（需要日历） |
-| `log_lead_seconds` / `log_tail_seconds` | 有日历时日志应到的时间：开盘前多少秒起（负数=开盘后宽限）、收盘后多少秒止；不声明就没有应日志义务 |
+| `log_lead_seconds` / `log_tail_seconds` | 有日历时日志应到的时间：开盘前多少秒起（负数=开盘后宽限）、收盘后多少秒止；默认 `-300` / `0`（开盘后 5 分钟起到收盘）。**只在盘中某一段运行的策略要自己写这两项**，否则其余时段没有日志会被当作停跑 |
 | `decision_interval_ns` | 决策时钟粒度（正整数 ns）；不声明不写 |
 | `expected_order_interval_seconds` | 订单最长预期间隔（正整数秒），订单停滞告警用；不声明不写 |
 
