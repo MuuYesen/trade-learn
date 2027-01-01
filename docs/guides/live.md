@@ -34,7 +34,7 @@ from tradelearn import engine as bt
 from tradelearn.engine.stores import NautilusStore
 from nautilus_trader.common import Environment
 from nautilus_trader.live import LiveNodeConfig
-from nautilus_trader.model import AccountId, TraderId
+from nautilus_trader.model import AccountId
 from nautilus_trader.adapters.binance import (
     BinanceDataClientConfig, BinanceDataClientFactory, BinanceEnvironment,
     BinanceExecutionClientConfig, BinanceExecutionClientFactory,
@@ -60,7 +60,6 @@ connection = dict(
     api_secret=os.environ["BINANCE_TESTNET_API_SECRET"],
 )
 config = LiveNodeConfig(
-    trader_id=TraderId("TL-001"),
     environment=Environment.SANDBOX,
     data_clients={"BINANCE": BinanceDataClientConfig(
         **connection, spot_market_data_mode=BinanceSpotMarketDataMode.Json,
@@ -170,10 +169,13 @@ class Ma(bt.SessionGuardStrategy):
 
 **入口**：用 `from tradelearn.engine.stores import NautilusStore` 或 `bt.stores.NautilusStore` 组装 `getdata/getbroker`。普通 `bt.Strategy` 与 `bt.talib.SMA` 不接收私有运行对象或 SDK 基类；只调用 `cerebro.run()`。`monitor=True` 与默认一致，只开通用原生宿主的本地日志。
 
-监控用户配置只公开 `credentials` 一项：access_key_id/secret_access_key 是平台按客户发给你的受限长期 IAM 发送钥对（一个客户一把，可用于该客户的全部策略）。队列地址不再由用户填写：启动时用本次的策略 ID 向平台握手，由平台返回；平台拒绝该策略 ID（重名、非本客户、凭据无效）时启动即报错。示例字符串明确表示本人参数，不是可用生产凭据：
+监控的连接配置只有 `credentials` 一项（另按上例写 `display_name`、`timezone`、`calendar` 三项声明，见[策略日志](strategy-logs.md)）：access_key_id/secret_access_key 是平台按客户发给你的受限长期 IAM 发送钥对（一个客户一把，可用于该客户的全部策略）。队列地址不再由用户填写：启动时用本次的策略 ID 向平台握手，由平台返回；平台拒绝该策略 ID（重名、非本客户、凭据无效）时启动即报错。示例字符串明确表示本人参数，不是可用生产凭据：
 
 ```python
 cerebro.run(monitor={
+    "display_name": "我的策略",      # 页面上显示的名称，可用中文
+    "timezone": "Asia/Tokyo",        # 必填：按哪个时区切日，不写启动即报错
+    # 股票、期货要写交易所日历，如 "calendar": "XNYS"（缺了不发收盘记录，收盘估值和基准超额出不来）；7×24 品种不写
     "credentials": {
         "access_key_id": "YOUR_RESTRICTED_SENDER_ACCESS_KEY_ID",
         "secret_access_key": "YOUR_RESTRICTED_SENDER_SECRET_ACCESS_KEY",

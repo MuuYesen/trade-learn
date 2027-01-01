@@ -37,4 +37,11 @@ if __name__ == "__main__":
     cerebro.setbroker(store.getbroker())
     cerebro.adddata(store.getdata(dataname=symbol, timeframe=bt.TimeFrame.Seconds, compression=1, price="mid"))
     cerebro.addstrategy(MyStrategy)
-    cerebro.run()  # 默认写本机日志；发送到监控服务改成 monitor={...}，关闭用 monitor=False
+    # 默认只写本机日志。发送到监控服务改成下面这样，关闭用 monitor=False：
+    # cerebro.run(monitor={
+    #     "display_name": "我的策略",      # 页面上显示的名称，可用中文
+    #     "timezone": "Asia/Tokyo",  # 必填：按哪个时区切日
+    #     # BTCUSD 这类 7×24 品种不写 "calendar"；股票、期货要写，如 "calendar": "XNYS"
+    #     "credentials": {"access_key_id": "...", "secret_access_key": "..."},
+    # })
+    cerebro.run()

@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+#### 接入
+- 非 ASCII 类名(如中文)不再启动崩溃:默认策略 ID 自动取 `S-<类名短哈希>`,原类名作 `display_name`;英文类名的 ID 不变。
+- 策略 ID 一律自动取类名,公开示例与指南不再写 `strategy_id`/`trader_id`;同类重名限制改为按账户(提示改类名)。只带 `oms_type` 等设置、没有 ID 的 `StrategyConfig` 同样按类名生成 ID。
+- 发送到监控但缺 `timezone`,或声明 `trading_calendar="trading_days"` 却没写 `calendar`,启动即报错并给出写法(只写本机日志不受影响)。
+- 示例与指南:`monitor={...}` 写明 `display_name`、`timezone`、`calendar`,不再教类属性写法。
+
 - 监控账户快照：声明了交易日历的策略，午休按非交易时段处理（持仓标记价取最新成交价而非中间价），与 Monitor 读侧一致。无午休的市场（美股、24x7）不变。
 
 #### Fixed
