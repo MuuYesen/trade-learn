@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="PyPI version">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python versions">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/release-0.5.2-blue?style=flat-square" alt="Source version">
+  <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="Source version">
   <a href="https://discord.gg/JbqZ7p33ra"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -95,18 +95,18 @@
 
 ## インストール
 
-正式版[0.5.2](https://pypi.org/project/trade-learn/0.5.2/)は公開済みです。固定ソースは`v0.5.2`、16wheelとsdistの17ファイルを検証済みで、Linux fresh資格は569項目合格です。Mac公開wheelの実行コード/nativeは検証済み実物と同一です。[Releaseの範囲](https://github.com/MuuYesen/trade-learn/releases/tag/v0.3.5)を参照してください。旧配布物は変更しません。
+最新の正式版は[PyPI](https://pypi.org/project/trade-learn/)を参照してください。各バージョンの範囲・ファイル検証・資格は対応する[GitHub Releaseの説明](https://github.com/MuuYesen/trade-learn/releases)にあり、旧配布物は変更しません。以下のコマンドはバージョンを固定していません。固定するには`==x.y.z`を付けてください。
 
 ```bash
-pip install trade-learn==0.5.2
+pip install trade-learn
 # 公式NA/cTraderにはCPython3.13または3.14が必要です。
-pip install "trade-learn[nautilus,tl-store]==0.5.2"
+pip install "trade-learn[nautilus,tl-store]"
 # uv を使う場合は --prerelease=allow が必要です（NautilusTrader がプレリリース 2.0.0rc7 に固定されているため。pip では不要）
-uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
-pip install "trade-learn[research]==0.5.2"
+uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]"
+pip install "trade-learn[research]"
 ```
 
-統一lockと必須CIは合格済みです。`[tl-store]`は公開`tl-store==0.2.9`、`[nautilus]`は公式`nautilus_trader==2.0.0rc7`に固定します。他のPython ABIではNAがmarkerで除外され、ブリッジは実行できません。CLIは`new/lab/doctor`とhelp/versionのみです。研究環境はJupyterLab、研究フロー Skill、ローカルMLflow記録を提供し、追加サービスを自動起動しません。
+統一lockと必須CIは合格済みです。`[tl-store]`は公開`tl-store`（バージョンは`pyproject.toml`）、`[nautilus]`は公式`nautilus_trader==2.0.0rc7`に固定します。他のPython ABIではNAがmarkerで除外され、ブリッジは実行できません。CLIは`new/lab/doctor`とhelp/versionのみです。研究環境はJupyterLab、研究フロー Skill、ローカルMLflow記録を提供し、追加サービスを自動起動しません。
 
 実wheelはMac arm64/Windows AMD64/Linux x64のCP310–314、Linux ARM64のCP313を対象とします。Linux CP313+Storea8+NA2rc7のfreshインストールとMac CP312研究実物を検証済みです。Storeの他OSビルド、自然venue、KQのWindows未実装/LinuxARM未検証は区別します。
 
@@ -114,7 +114,7 @@ pip install "trade-learn[research]==0.5.2"
 
 ## クイックスタート
 
-以下は指標とレポートを使用します。先に `trade-learn[research]==0.5.2` をインストールしてください。
+以下は指標とレポートを使用します。先に `trade-learn[research]` をインストールしてください。
 
 **Lite — 最短パス**（迅速な検証、教育、ターゲットウェイト戦略に最適）：
 

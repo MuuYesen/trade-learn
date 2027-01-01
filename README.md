@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="PyPI version">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python versions">
   <img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/release-0.5.2-blue?style=flat-square" alt="Release version">
+  <img src="https://img.shields.io/pypi/v/trade-learn?style=flat-square" alt="Release version">
   <a href="https://discord.gg/JbqZ7p33ra"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -108,16 +108,16 @@
 
 ## 安装
 
-当前正式版本为 [0.5.2](https://pypi.org/project/trade-learn/0.5.2/)，建议在 Python 虚拟环境中安装。
+最新正式版见 [PyPI](https://pypi.org/project/trade-learn/)（各版本的发行范围见 [GitHub Releases](https://github.com/MuuYesen/trade-learn/releases)），建议在 Python 虚拟环境中安装。下面的命令不写死版本号；要固定版本请自行加 `==x.y.z`。
 
 ```bash
-pip install trade-learn==0.5.2
+pip install trade-learn
 # NautilusTrader 与 cTrader 需要 CPython 3.13 或 3.14 及匹配平台的 wheel
-pip install "trade-learn[nautilus,tl-store]==0.5.2"
+pip install "trade-learn[nautilus,tl-store]"
 # 使用 uv 时需加 --prerelease=allow：NautilusTrader 精确钉预发布版 2.0.0rc7（pip 不需要）
-uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]==0.5.2"
+uv pip install --prerelease=allow "trade-learn[nautilus,tl-store]"
 # 研究工具、JupyterLab、本地 MLflow
-pip install "trade-learn[research]==0.5.2"
+pip install "trade-learn[research]"
 ```
 
 | 安装组 | 用途 |
