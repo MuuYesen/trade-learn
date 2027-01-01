@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from tradelearn.data._contract import DataProvider, parse_date
 from tradelearn.data.cache import _write_bytes_atomically, _write_parquet_atomically
 
 _SECTOR_FUNDS = {
@@ -27,9 +28,10 @@ _SECTOR_FUNDS = {
 _COLUMNS = ["date", "symbol", "weight", "l1_code", "l1_name"]
 
 
-class SSGASPYProvider:
+class SSGASPYProvider(DataProvider):
     """Archive observed SPY equity snapshots by the workbook's holdings date."""
 
+    label = "SSGA"
     ENDPOINT = (
         "https://www.ssga.com/library-content/products/fund-data/etfs/us/"
         "holdings-daily-us-en-{fund}.xlsx"
@@ -138,11 +140,11 @@ class SSGASPYProvider:
 
     def _raw_path(self, day, fund):
         """Original workbook of one fund by holdings date."""
-        return self._archive / "raw" / pd.Timestamp(day).date().isoformat() / f"{fund}.xlsx"
+        return self._archive / "raw" / parse_date(day, "as_of").date().isoformat() / f"{fund}.xlsx"
 
     def _path(self, day):
         """Locate a snapshot by holdings date."""
-        return self._archive / f"{pd.Timestamp(day).date().isoformat()}.parquet"
+        return self._archive / f"{parse_date(day, 'as_of').date().isoformat()}.parquet"
 
     def snapshot(self, as_of):
         """Read the exact dated snapshot. Missing dates raise FileNotFoundError."""
@@ -152,11 +154,11 @@ class SSGASPYProvider:
         """Return the ticker set observed in the exact SPY snapshot."""
         return set(self.snapshot(as_of)["symbol"])
 
-    def index_weights(self, index, start, end):
+    def index_weights(self, index, *, start, end):
         """Return only observed snapshots between the inclusive endpoints."""
         if str(index).strip().upper() != "SPY":
             raise ValueError("SSGA holdings provider supports SPY only")
-        first, last = pd.Timestamp(start).date(), pd.Timestamp(end).date()
+        first, last = parse_date(start, "start").date(), parse_date(end, "end").date()
         if first > last:
             raise ValueError("SPY snapshot range must be ordered")
         paths = (
@@ -168,7 +170,7 @@ class SSGASPYProvider:
         frames = [pd.read_parquet(path, columns=columns) for path in paths]
         return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
 
-    def security_industry(self, symbol, as_of):
+    def security_industry(self, symbol, *, as_of):
         """Return observed GICS level 1, or None when no classification is supplied."""
         frame = self.snapshot(as_of)
         found = frame.loc[frame["symbol"].eq(str(symbol).strip().upper()), ["l1_code", "l1_name"]]

@@ -1,6 +1,7 @@
 """TradingView websocket protocol and provider integration."""
 import json
 import pytest
+import tradelearn.data as data
 from tradelearn.data import providers
 
 
@@ -123,9 +124,9 @@ def test_provider_exposes_chart_methods():
         def search_symbols(self, query):
             return [{"symbol": query}]
     provider = providers.TradingViewProvider(client_factory=Client)
-    assert provider.history_window("NASDAQ:AAPL", "1D", count=4, to=123, forward=True) == [("NASDAQ:AAPL", "1D"), {"count": 4, "to": 123, "forward": True, "adjustment": "splits"}]
-    assert provider.resolve_symbol("NASDAQ:AAPL") == {"name": "NASDAQ:AAPL"}
-    assert provider.search_symbols("AAPL") == [{"symbol": "AAPL"}]
+    assert provider.history_window("NASDAQ:AAPL", "1D", count=4, to=123, forward=True) == [("NASDAQ:AAPL", "1D"), {"count": 4, "to": 123, "forward": True, "adjustment": "none"}]
+    assert provider.resolve("NASDAQ:AAPL") == {"name": "NASDAQ:AAPL"}
+    assert provider.search("AAPL") == [{"symbol": "AAPL"}]
 
 
 def test_missing_websocket_dependency_has_safe_error(monkeypatch):
@@ -268,6 +269,9 @@ def test_http_cleanup_failure_does_not_leak_worker_capacity(monkeypatch):
     slots.release()
 
 
+PROVIDER_ADJUST = {None: "none", "none": "none", "splits": "split", "DIVIDENDS": "dividend"}      # the transport's wire words -> the provider's adjust vocabulary
+
+
 @pytest.mark.parametrize("method", ["resolve", "history", "get_hist", "provider_resolve", "provider_history"])
 @pytest.mark.parametrize("mode", [None, "none", "splits", "DIVIDENDS"])
 def test_adjustment_is_sent_in_actual_resolve_packet(method, mode):
@@ -275,30 +279,46 @@ def test_adjustment_is_sent_in_actual_resolve_packet(method, mode):
     ws = Socket(messages)
     client = transport(ws)
     kwargs = {} if mode is None else {"adjustment": mode}
+    expected = (mode or "splits").lower()                       # the transport's own default is still splits
     if method.startswith("provider_"):
         injected = client
         client = providers.TradingViewProvider(client_factory=lambda: injected)
         method = method.removeprefix("provider_")
-    if method == "resolve":
+        kwargs = {} if mode is None else {"adjust": PROVIDER_ADJUST[mode]}
+        expected = {"none": "none", "split": "splits", "dividend": "dividends"}[PROVIDER_ADJUST[mode]]      # the provider's default is none
+        if method == "resolve":
+            client.resolve("NASDAQ:AAPL", **kwargs)
+        else:
+            client.history_window("NASDAQ:AAPL", "1D", **kwargs)
+    elif method == "resolve":
         client.resolve_symbol("NASDAQ:AAPL", **kwargs)
     elif method == "history":
         client.history_window("NASDAQ:AAPL", "1D", **kwargs)
     else:
         client.get_hist("AAPL", "NASDAQ", **kwargs)
     packet = next(c for c in commands(ws) if c["m"] == "resolve_symbol")
-    assert json.loads(packet["p"][2][1:])["adjustment"] == (mode or "splits").lower()
+    assert json.loads(packet["p"][2][1:])["adjustment"] == expected
 
 
 @pytest.mark.parametrize("mode", ["pre", "post", "", None, 1])
 def test_invalid_adjustment_never_opens_network(mode):
     ws = Socket([])
-    for client in (transport(ws), providers.TradingViewProvider(client_factory=lambda: transport(ws))):
-        with pytest.raises(ValueError, match="adjustment"):
-            client.resolve_symbol("NASDAQ:AAPL", adjustment=mode)
-        with pytest.raises(ValueError, match="adjustment"):
-            client.history_window("NASDAQ:AAPL", "1D", adjustment=mode)
+    with pytest.raises(ValueError, match="adjustment"):
+        transport(ws).resolve_symbol("NASDAQ:AAPL", adjustment=mode)
+    with pytest.raises(ValueError, match="adjustment"):
+        transport(ws).history_window("NASDAQ:AAPL", "1D", adjustment=mode)
     with pytest.raises(ValueError, match="adjustment"):
         transport(ws).get_hist("AAPL", "NASDAQ", adjustment=mode)
+    provider = providers.TradingViewProvider(client_factory=lambda: transport(ws))
+    for bad in (mode, "splits", "dividends"):                   # the provider speaks adjust: none / split / dividend
+        if bad in ("none", "split", "dividend"):
+            continue
+        with pytest.raises(ValueError):
+            provider.resolve("NASDAQ:AAPL", adjust=bad)
+        with pytest.raises(ValueError):
+            provider.history_window("NASDAQ:AAPL", "1D", adjust=bad)
+    with pytest.raises(data.UnsupportedOptionError, match="adjust"):           # the 0.6.x keyword
+        provider.history_window("NASDAQ:AAPL", "1D", adjustment="splits")
     assert not ws.sent
 
 

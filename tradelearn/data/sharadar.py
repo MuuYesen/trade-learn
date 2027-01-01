@@ -14,6 +14,7 @@ from collections.abc import Iterable
 
 import pandas as pd
 
+from tradelearn.data._contract import DataProvider, parse_date, require_adjust
 from tradelearn.data.bars import normalize_bars
 
 TABLES = ("SEP", "SFP", "TICKERS", "SP500", "ACTIONS")
@@ -32,9 +33,10 @@ BAR_ROW_LIMIT = 100_000
 _COLUMNS = ["open", "high", "low", "close", "volume", "closeadj"]
 
 
-class SharadarProvider:
+class SharadarProvider(DataProvider):
     """Daily US prices and sectors from Sharadar; adjusted by ``closeadj`` (splits, dividends)."""
 
+    label = "Sharadar"
     ENDPOINT = "https://api.sharadar.com/v1.0/data"
     ROW_LIMIT = 20000
 
@@ -149,9 +151,10 @@ class SharadarProvider:
     @staticmethod
     def _date(value):
         """Normalize a date-like value to a Timestamp."""
-        date = pd.Timestamp(value)
-        if pd.isna(date):
-            raise ValueError("Invalid Sharadar date")
+        try:
+            date = parse_date(value, "date")
+        except ValueError as error:
+            raise ValueError(f"Sharadar {error}") from None
         return (date.tz_convert("UTC").tz_localize(None) if date.tzinfo else date).normalize()
 
     BATCH_TICKERS = 30
@@ -241,32 +244,42 @@ class SharadarProvider:
         numbers.index = pd.DatetimeIndex(dates, name="date")
         return numbers.sort_index(), ticker
 
-    def index_daily_close(self, index, start, end):
+    def index_daily_close(self, index, *, start, end):
         """Adjusted close (dividends reinvested) of the benchmark fund (e.g. SPY) by session."""
         numbers, _ = self._prices("funds", index, start, end)
         return numbers["closeadj"]
 
-    def security_daily(self, symbol, start, end, *, adjust="none"):
-        """Daily Bars. ``none``: split-adjusted prices; ``post``: closeadj * (price/close).
+    def history_ohlc(self, symbol, *, start=None, end=None, freq="1d", adjust="none", exchange=None, anchor=None, **legacy):
+        """Daily US stock Bars. ``adjust`` is REQUIRED in effect: Sharadar has no raw prices, so the default ``none`` is refused.
 
-        Scaling every field from closeadj keeps ``close`` equal to the vendor's and the OHLC order
-        exact; scaling high by closeadj/close instead can round it one ulp below the close.
+        ``split``: split-adjusted prices (what 0.6.x called ``none``); ``dividend``: ``closeadj * (price/close)`` (splits and dividends, what 0.6.x called ``post``).
+        Scaling every field from closeadj keeps ``close`` equal to the vendor's and the OHLC order exact; scaling high by closeadj/close instead can
+        round it one ulp below the close.
         """
-        if adjust not in ("none", "post"):
-            raise ValueError("Unsupported Sharadar adjustment")
+        self._reject_options(exchange=exchange, anchor=anchor, legacy=legacy)
+        adjust = require_adjust(self.label, adjust, ("split", "dividend"), hints={
+            "none": "Sharadar 没有未复权价：它的价格是拆股已复权价。请显式写 adjust=\"split\"（拆股复权）或 adjust=\"dividend\"（拆股+分红复权）",
+            "post": "Sharadar 的 adjust=\"post\" 已改名为 \"dividend\"（拆股+分红复权）；\"split\" 是只拆股复权",
+            "pre": "Sharadar 没有 A 股式前复权；可用 adjust=\"split\" 或 \"dividend\"",
+        })
+        if freq != "1d":
+            raise ValueError("Sharadar 只提供日线：freq 必须是 '1d'")
+        if start is None or end is None:
+            raise ValueError("Sharadar history_ohlc 需要同时给出 start 与 end")
         numbers, ticker = self._prices("stocks", symbol, start, end)
-        anchor = numbers["closeadj" if adjust == "post" else "close"]
+        total = adjust == "dividend"
+        anchor_prices = numbers["closeadj" if total else "close"]
         prices = {column: numbers[column] for column in ("open", "high", "low")}
-        if adjust == "post":
+        if total:
             prices = {
-                column: anchor * (value / numbers["close"]) for column, value in prices.items()
+                column: anchor_prices * (value / numbers["close"]) for column, value in prices.items()
             }
         raw = pd.DataFrame(
             {
                 "timestamp": numbers.index,
                 "symbol": ticker,
                 **prices,
-                "close": anchor,
+                "close": anchor_prices,
                 "volume": numbers["volume"],
                 "amount": numbers["volume"] * numbers["close"],
             }
@@ -277,7 +290,7 @@ class SharadarProvider:
         bars.attrs.update(adjustment_anchor="none", volume_unit="shares", amount_unit="USD")
         return bars
 
-    def security_industry(self, symbol, as_of):
+    def security_industry(self, symbol, *, as_of):
         """Sharadar sector (current reference snapshot, not point-in-time), or None when absent."""
         ticker = str(symbol).strip().upper()
         frame = (
@@ -325,10 +338,10 @@ class SharadarProvider:
             net[key] = net.get(key, 0) + (1 if kind == "added" else -1)
         return current, sorted(((d, n, v) for (d, n), v in net.items() if v), reverse=True)
 
-    def members_on(self, day):
+    def members_on(self, as_of):
         """S&P 500 members in force on ``day`` (events dated D are in force on D)."""
         current, events = self._membership()
-        wanted = self._date(day).strftime("%Y-%m-%d")
+        wanted = self._date(as_of).strftime("%Y-%m-%d")
         members = set(current)
         for date, name, change in events:
             if date <= wanted:
