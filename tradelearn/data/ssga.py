@@ -98,8 +98,8 @@ class SSGASPYProvider:
     def _parse(fund, rows):
         """Validate the fund, as-of date, and weights without relying on the Sector column.
 
-        Rows without a SEDOL (cash, futures, contingent-value lines) are not equities: a negative weight on such a row is
-        skipped, while a negative weight on an equity row is still rejected."""
+        Rows without a SEDOL (cash, futures, contingent-value lines) are not equities: a negative
+        weight on such a row is skipped, while a negative weight on an equity row is still rejected."""
         metadata = {}
         for row in rows:
             if row[0] == "Name" and {"Ticker", "Weight"}.issubset(row):
@@ -121,8 +121,10 @@ class SSGASPYProvider:
                 continue  # Cash, blank rows, and the footer.
             symbol = str(symbol).strip().upper().replace(" ", ".")
             weight = float(weight)
-            if weight < 0 and sedol_col is not None and str(row[sedol_col] or "-").strip() in ("", "-"):
-                # Futures hedge lines (ticker like IXRH7, no SEDOL) can be short: 2026-12-30 XLP carried -0.002286.
+            no_sedol = sedol_col is not None and str(row[sedol_col] or "-").strip() in ("", "-")
+            if weight < 0 and no_sedol:
+                # Futures hedge lines (ticker like IXRH7, no SEDOL) can be short:
+                # 2026-12-30 XLP carried -0.002286.
                 # They are not equities, so they stay out of the equity weights like cash; a negative equity still fails.
                 continue
             if not math.isfinite(weight) or weight < 0 or symbol in weights:
