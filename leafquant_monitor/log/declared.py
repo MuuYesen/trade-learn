@@ -16,8 +16,23 @@ _ENUMS = FORMAT["kinds"]["run_start"]["enum"]
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 FIELDS = ("display_name", "timezone", "market", "trading_calendar",
           "decision_interval_ns", "expected_order_interval_seconds", "log_lead_seconds", "log_tail_seconds")
-# The registry facts ``cerebro.run(monitor={...})`` can declare (the class attributes ``monitor_<key>`` carry the same).
+# The registry facts ``cerebro.run(monitor={...})`` can declare; ``MonitorSettings.declarations`` carries the same for
+# a directly built Nautilus strategy. The exchange calendar comes from ``cerebro.addcalendar()`` / the data feeds.
 RUN_KEYS = FIELDS
+DECLARATION_KEYS = ("calendar", "benchmark") + FIELDS
+
+
+def check_declarations(values):
+    """The validated declaration dict of ``MonitorSettings``; unknown names are refused, never dropped."""
+    values = dict(values or {})
+    unknown = set(values) - set(DECLARATION_KEYS)
+    if unknown:
+        raise ValueError(f"unknown monitor declarations: {sorted(unknown)}")
+    for key in ("calendar", "benchmark"):
+        if key in values and (not isinstance(values[key], str) or not values[key].strip()):
+            raise ValueError(f"{key} must be a non-empty string")
+    check_registry_fields({k: v for k, v in values.items() if k in FIELDS})
+    return values
 # When logs are due around a session of the declared exchange calendar: from this long before the open (negative = a grace
 # after it) until this long after the close.
 _SECONDS = {"log_lead_seconds": (-3600, 3600), "log_tail_seconds": (0, 3600)}
