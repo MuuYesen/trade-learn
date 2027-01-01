@@ -429,6 +429,7 @@ def test_engine_monitor_assembles_one_logger_and_joins_sender(tmp_path, monkeypa
     node.run_async = run
     monkeypatch.setattr(a, '_build_node', lambda: node)
     [business] = engine.run(monitor=dict(
+        timezone='Asia/Tokyo',
         credentials=dict(access_key_id='synthetic',secret_access_key='synthetic')))
     assert calls == ['bootstrap', 'sender-start', 'sender-close']
     assert a._remote_monitor._closed and a._remote_monitor._credentials == {}
@@ -453,6 +454,7 @@ def test_monitor_denial_prevents_native_node_and_local_state(tmp_path, monkeypat
     monkeypatch.setattr(a, '_build_node', lambda: pytest.fail('denied monitor reached Node'))
     with pytest.raises(RuntimeError, match='denied'):
         engine.run(monitor=dict(
+            timezone='Asia/Tokyo',
             credentials=dict(access_key_id='synthetic',secret_access_key='synthetic')))
     assert not list(tmp_path.iterdir())
 

@@ -82,7 +82,7 @@
 **触发**：「帮我调参」「最优参数是多少」「试试这些组合」。
 
 - **运行入口**：
-  - 网格试验：`tradelearn.integrations.search.grid_search(Strategy, bars, 网格, cerebro_factory=...)`（单标的 DataFrame）、`Cerebro.optstrategy`、`tradelearn.optimize.OptunaSearch`；所有入口的 `trial_records` 记全部候选，含失败和取消的，是尝试台账 N 的来源。
+  - 网格试验：`Cerebro.optstrategy`、Lite `Backtest.optimize`、`tradelearn.optimize.OptunaSearch`；所有入口的 `trial_records` 记全部候选，含失败和取消的，是尝试台账 N 的来源。
   - **不要用 Lite 的 `Backtest.optimize()` 选参数**：它按 `return_pct` 只返回单个最优点，记录里的年化指标也受第零节第 3 条影响；需要时只把它的 `trial_records` 当台账读。
   - 滚动验证：`research.validation.walk_forward(data, folds, evaluate=..., candidates=网格, objective=..., select=...)`（新增），每折只在训练段评分和选择，候选失败则该折失败并保留。
   - 稳定区域：在 `select` 里调用 `research.parameter_surface.stable_region(训练评分, 有序轴, standard_error=...)`（新增），返回 `smoothed`、`best_cell`、`components`、`boundary_cells`、`coverage`、`unavailable_cells`。

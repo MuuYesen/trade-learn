@@ -76,6 +76,12 @@ class _ClosedHost:
     logger: object = None
 
 
+# The StrategyConfig settings kept when the ID is filled in from the class name.
+_STRATEGY_OPTIONS = ('external_order_instrument_ids', 'log_commands', 'log_events', 'log_rejected_due_post_only_as_warning',
+                     'manage_contingent_orders', 'manage_gtd_expiry', 'manage_stop', 'market_exit_interval_ms',
+                     'market_exit_max_attempts', 'market_exit_reduce_only', 'market_exit_time_in_force', 'oms_type',
+                     'order_id_tag', 'use_hyphens_in_client_order_ids', 'use_uuid_client_order_ids')
+
 class NautilusStore:
     """One native Store for official factories and explicitly selected installed adapters.
 
@@ -86,6 +92,7 @@ class NautilusStore:
 
     _tradelearn_store_adapter_api = 2
     _tradelearn_store_interface = 1
+    _tradelearn_default_strategy_id = True  # an adapter may pass a StrategyConfig without strategy_id
 
     @classmethod
     def register_adapter(cls, name, factory):
@@ -204,10 +211,16 @@ class NautilusStore:
         self.account_provider = account_provider
         self._state_root = Path(state_dir).resolve()
         self._trader_id = str(config.trader_id)
-        self._default_identity = strategy_config is None
-        # Without a StrategyConfig the strategy ID is the strategy class name, resolved when run() sees the class;
-        # until then a placeholder keeps the account-isolated state path available.
-        self._set_identity(strategy_config or StrategyConfig(strategy_id=StrategyId('PENDING-001')))
+        # Without a strategy ID (no StrategyConfig, or one that only sets order behaviour such as oms_type) the ID is the
+        # strategy class name, resolved when run() sees the class; until then a placeholder keeps the account-isolated
+        # state path available.
+        self._default_identity = strategy_config is None or strategy_config.strategy_id is None
+        self._identity_options = {}
+        if self._default_identity and strategy_config is not None:
+            self._identity_options = {name: value for name in _STRATEGY_OPTIONS
+                                      if (value := getattr(strategy_config, name)) is not None}
+        self._set_identity(StrategyConfig(strategy_id=StrategyId('PENDING-001'), **self._identity_options)
+                           if self._default_identity else strategy_config)
         self._broker = NautilusBroker(_Disconnected())
         self._broker._store = self
         self._feeds = []
@@ -225,19 +238,51 @@ class NautilusStore:
         self.state_path = self._state_root / sha256(self.intent_identity.encode()).hexdigest()
 
     def _resolve_default_identity(self, engine):
-        """No StrategyConfig given: the strategy ID is the strategy class name (deterministic, readable)."""
+        """No StrategyConfig given: the strategy ID is the strategy class name (deterministic, readable). Nautilus and
+        the platform take ASCII IDs only, so a class named in another script gets ``S-<8 hex of the name>`` (the same on
+        every start and machine) and keeps its name as the display name unless one is declared."""
         if not getattr(self, '_default_identity', False):
             return
         from nautilus_trader.config import StrategyConfig
         from nautilus_trader.model import StrategyId
         from .components import strategy_spec
-        name = strategy_spec(engine)[0].__name__
+        strategy_cls = strategy_spec(engine)[0]
+        name = strategy_cls.__name__
+        if not name.isascii():
+            declared = self.__dict__.setdefault('_monitor_declaration', {})
+            if not declared.get('display_name') and not getattr(strategy_cls, 'monitor_display_name', None):
+                declared['display_name'] = name
+            name = 'S-' + sha256(name.encode()).hexdigest()[:8]
         # The framework ID needs an order tag; the platform strategy ID (declared or default) is the bare class name.
-        self._set_identity(StrategyConfig(strategy_id=StrategyId(f'{name}-001')))
+        self._set_identity(StrategyConfig(strategy_id=StrategyId(f'{name}-001'), **self._identity_options))
         self._default_strategy_id = name
 
+    def _require_declarations_to_send(self, engine, remote):
+        """Refuse at start, not after the logs have arrived, what the platform cannot work with: no time zone (it cannot
+        register the strategy), or weekday trading without the exchange calendar (no session close, so no daily figures
+        by instrument). Local-only logging (no connection options) needs neither."""
+        if not isinstance(remote, dict):
+            return
+        from .components import strategy_spec
+        strategy_cls = strategy_spec(engine)[0]
+        declared = self.__dict__.get('_monitor_declaration', {})
+
+        def value(key, attribute):
+            return declared.get(key) or getattr(strategy_cls, attribute, None)
+        if not value('timezone', 'monitor_timezone'):
+            raise ValueError(
+                "sending to monitoring needs the time zone your trading day is cut by: add it to cerebro.run, e.g. "
+                'cerebro.run(monitor={"timezone": "Asia/Tokyo", "display_name": "...", "credentials": {...}}) / '
+                '发送到监控需要写明按哪个时区切日：在 cerebro.run(monitor={...}) 里加 "timezone"，如 "Asia/Tokyo"')
+        if value('trading_calendar', 'monitor_trading_calendar') == 'trading_days' and not value('calendar', 'monitor_calendar'):
+            raise ValueError(
+                'trading_calendar "trading_days" needs the exchange calendar that ends each day: add it to '
+                'cerebro.run(monitor={"calendar": "XNYS", ...}) (24x7 instruments declare neither) / '
+                '股票、期货要写交易所日历，如 cerebro.run(monitor={"calendar": "XNYS", ...})；7×24 品种两项都不写')
+
     def _claim_default_strategy_id(self):
-        """Two live runs of one class on this machine would share the class-name ID: refuse the second at start."""
+        """Two live runs of one class on one account would write one strategy's log twice: refuse the second at start.
+        Other accounts are free: the platform tells strategies apart by customer and account."""
         try:
             import fcntl
         except ImportError:  # no advisory locks on this platform; the platform's registration still rejects a duplicate
@@ -249,15 +294,16 @@ class NautilusStore:
         directory = Path(os.environ.get('TRADELEARN_STRATEGY_ID_LOCK_DIR')
                          or Path(tempfile.gettempdir()) / 'tradelearn-strategy-ids')
         directory.mkdir(parents=True, exist_ok=True)
-        handle = open(directory / f'{self._default_strategy_id}.lock', 'w')
+        account = sha256(self.account_id.encode()).hexdigest()[:8]
+        handle = open(directory / f'{self._default_strategy_id}.{account}.lock', 'w')
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             handle.close()
             raise ValueError(
-                f'strategy ID {self._default_strategy_id!r} (the strategy class name) is already running here; '
-                'for several instances of one class set a strategy ID: cerebro.run(monitor={"strategy_id": "..."}) '
-                '/ 同类多实例请设置策略 ID') from None
+                f'a strategy class named like this one is already running on account {self.account_id} on this machine '
+                f'(strategy ID {self._default_strategy_id!r}): give the second strategy a different class name / '
+                '同一账户里同名策略类已在运行，请给第二个策略改一个不同的类名') from None
         self._strategy_id_lock = handle  # held for the run
 
     @staticmethod
@@ -730,6 +776,7 @@ class NautilusStore:
             check_registry_fields({k: v for k, v in self._monitor_declaration.items() if k in REGISTRY_KEYS})
             remote = {k: v for k, v in remote.items() if k not in names} or True
         self._validate(engine, run_kwargs)
+        self._require_declarations_to_send(engine, remote)
         self._resolve_default_identity(engine)
         self._broker._load_risk_limits(Path.cwd())
         self._broker._monitoring = remote is not False

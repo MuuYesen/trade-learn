@@ -182,7 +182,7 @@ def load_reference_query(allow_provider_stubs: bool = False) -> Any:
         reference_pkg = types.ModuleType("tradelearn")
         reference_pkg.__path__ = [str(REFERENCE)]
         sys.modules["tradelearn"] = reference_pkg
-        query_module = importlib.import_module("tradelearn.sentinel")
+        query_module = importlib.import_module("tradelearn.query")
         Query = query_module.Query
     except ModuleNotFoundError as exc:
         missing_name = exc.name or str(exc)
