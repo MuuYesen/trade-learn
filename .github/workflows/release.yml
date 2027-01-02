@@ -186,7 +186,8 @@ jobs:
       - name: Install exact candidate and fixed official dependencies
         run: |
           wheels=(consumer-wheels/*.whl)
-          test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
+          test "${#wheels[@]}" -eq 1
+          test -f "${wheels[0]}"
           python -m pip install "${wheels[0]}[nautilus,tl-store]" pytest
           python -m pip check
       - name: Verify installed public entry, plain strategy, native lifecycle and frozen template
