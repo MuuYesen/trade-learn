@@ -40,7 +40,8 @@ def _logger(tmp_path, source="TESTSRC", account_id="TESTSRC-123"):
 def _account_state(equity="1000.00", ts=1_797_000_000_000_000_000):
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str(f"{equity} USD"), Money.from_str("0.00 USD"), Money.from_str(f"{equity} USD"))
-    return AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd)
+    return AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, usd,
+                        {"NetLiquidation": equity})
 
 
 def _cache(state):
@@ -267,12 +268,13 @@ def test_the_adapter_private_info_of_the_account_state_is_never_logged(tmp_path)
 
 def test_an_ibkr_shaped_state_without_base_currency_still_writes_ext_account(tmp_path):
     """IBKR AccountState (cash account in USD, no base currency, open position, no mark): equity/margin_used/
-    available_margin come from the standard AccountBalance for every adapter; unrealized/balance stay absent."""
+    available_margin come from the standard AccountBalance backed by NetLiquidation; unrealized/balance stay absent."""
     usd = Currency.from_str("USD")
     balance = AccountBalance(Money.from_str("1006609.47 USD"), Money.from_str("1344.99 USD"),
                              Money.from_str("1005264.48 USD"))
     ts = 1_797_000_000_000_000_000
-    state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, None)
+    state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(), ts, ts, None,
+                         {"NetLiquidation": "1006609.47"})
     logger, recorder = _logger(tmp_path, source="IBKR")
     cache = NS(account=lambda _id: NS(last_event=state), positions_open=lambda **_: [_position()],
                orders_open=lambda **_: [], orders=lambda **_: [], instrument=lambda _id: None, price=lambda _id, kind: None)
@@ -331,7 +333,7 @@ def test_the_session_close_account_carries_the_same_venue_facts_as_the_snapshot_
     balance = AccountBalance(Money.from_str("1000.00 USD"), Money.from_str("0.00 USD"), Money.from_str("1000.00 USD"))
     state = AccountState(AccountId("TESTSRC-123"), AccountType.MARGIN, [balance], [], True, UUID4(),
                          1_797_000_000_000_000_000, 1_797_000_000_000_000_000, usd,
-                         {"AccruedCash": "100.55", "TotalCashValue": "52450.46"})
+                         {"AccruedCash": "100.55", "TotalCashValue": "52450.46", "NetLiquidation": "1000.00"})
     make_private_test_directory(tmp_path)
     recorder = Recorder()
     logger = TradeLogger(MonitorSettings(source, "ic-test", "123", str(tmp_path), framework_strategy_id="IC-001",

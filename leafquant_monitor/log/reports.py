@@ -7,7 +7,7 @@ Import of ``nautilus_trader`` is deferred so the decoder/renderer stay usable wi
 from __future__ import annotations
 
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from ..snapshots import public_value
 from .emit import without_nulls
@@ -64,6 +64,23 @@ def account_info_keys(source):
     """Read the descriptor's mapping from normalized facts to native AccountState.info keys."""
     from ..adapters import account_descriptor
     return dict(account_descriptor(source).get('account_info', {}))
+
+
+def equity_total_verified(event, evidence_key, total):
+    """Require a reported native equity tag in the only reported currency."""
+    if evidence_key is None:
+        return True
+    if not event.is_reported or len({row.total.currency.code for row in event.balances}) != 1:
+        return False
+    raw = (event.info or {}).get(evidence_key)
+    if raw is None:
+        return False
+    try:
+        value = Decimal(str(raw))
+        native_total = Decimal(total)
+        return value.is_finite() and value.quantize(native_total) == native_total
+    except InvalidOperation:
+        return False
 
 
 def account_info_facts(account_state, keys, currencies):
@@ -126,7 +143,7 @@ def _mark(cache, instrument_id, prefer_last):
 
 def open_price_valuation(cache, positions, *, observed_ns, prefer_last=False):
     """Retain available per-position values. An incomplete or mixed-currency book has no gross exposure."""
-    from decimal import Decimal
+    from decimal import Decimal, InvalidOperation
 
     valuations, total, currencies = {}, Decimal(0), set()
     for position in positions:

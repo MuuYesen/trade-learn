@@ -27,7 +27,7 @@ class Money:
 
 
 def account(balances, base="USD", margins=()):
-    state = NS(balances=balances, margins=list(margins), ts_event=11, ts_init=22)
+    state = NS(balances=balances, margins=list(margins), ts_event=11, ts_init=22, is_reported=True)
     return NS(last_event=state, base_currency=None if base is None else Ccy(base))
 
 
@@ -166,6 +166,7 @@ def test_an_empty_account_state_keeps_the_last_valid_projection_marked_stale():
     pytest.importorskip("nautilus_trader")
     # IB error 322 (account summary requests exceeded) leaves an AccountState with balances=[].
     good, empty = account([balance(1000, 800)]), account([])
+    good.last_event.info = {"NetLiquidation": "1000.00"}
     current = {"value": good}
     provider = NativeAccountProvider("IB-DU1")
     cache = NS(account=lambda account_id: current["value"])
@@ -251,7 +252,8 @@ def _refresh_host(account_events, provider_account_id="IB-DU1"):
 
 def _state(event_id, ts_init, balances=None):
     return NS(event_id=event_id, ts_init=ts_init, ts_event=ts_init,
-              balances=[balance(100, 80)] if balances is None else balances, margins=[])
+              balances=[balance(100, 80)] if balances is None else balances, margins=[],
+              is_reported=True, info={"NetLiquidation": "100.00"})
 
 
 def test_native_refresh_never_queries_an_adapter_that_pushes_and_survives_an_unanswered_query():
