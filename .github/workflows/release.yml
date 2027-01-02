@@ -185,7 +185,9 @@ jobs:
           path: consumer-wheels
       - name: Install exact candidate and fixed official dependencies
         run: |
-          python -m pip install consumer-wheels/*.whl 'nautilus_trader==2.0.0rc7' 'tl-store==0.2.1a6' pytest pandas
+          wheels=(consumer-wheels/*.whl)
+          test "${#wheels[@]}" -eq 1 && test -f "${wheels[0]}"
+          python -m pip install "${wheels[0]}[nautilus,tl-store]" pytest
           python -m pip check
       - name: Verify installed public entry, plain strategy, native lifecycle and frozen template
         env:
