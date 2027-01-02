@@ -122,7 +122,28 @@ def test_release_workflow_builds_cross_platform_artifacts_and_publishes_with_oid
     assert "macos-26" in workflow
     assert "os: macos-26" in workflow and "cibw-archs: arm64" in workflow
     assert "publish-macos:" in workflow and "needs.release-metadata.outputs.publish" in workflow
+    assert "publish-windows:" in workflow
+    assert "github-release-windows:" in workflow
+    assert "github-release-macos:" in workflow
     assert "windows-latest" in workflow
+    assert "PIP_RETRIES" in workflow
+    assert "CIBW_ENVIRONMENT_PASS_LINUX: PIP_RETRIES PIP_DEFAULT_TIMEOUT" in workflow
+    assert "CIBW_BEFORE_TEST_LINUX:" in workflow
+    linux = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["cibuildwheel"]["linux"]
+    assert linux["environment-pass"] == ["PIP_RETRIES", "PIP_DEFAULT_TIMEOUT"]
+    assert "before-test" not in linux
+    wheels = (RELEASE_WORKFLOW.parent / "build-wheels.yml").read_text(encoding="utf-8")
+    before_test = wheels.split("CIBW_BEFORE_TEST_LINUX:", 1)[1].splitlines()[0]
+    assert "PIP_RETRIES" in before_test and "== '5'" in before_test
+    assert "PIP_DEFAULT_TIMEOUT" in before_test and "== '60'" in before_test
+    release = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    windows_pypi = release.split("publish-windows:", 1)[1].split("github-release-windows:", 1)[0]
+    macos_pypi = release.split("publish-macos:", 1)[1].split("github-release-macos:", 1)[0]
+    assert "github-release" not in windows_pypi
+    assert "github-release" not in macos_pypi
+    assert "- publish" in windows_pypi and "- wheels-windows" in windows_pypi
+    assert "- publish" in macos_pypi and "- wheels-macos" in macos_pypi
+    assert "- native-indicators-macos" in macos_pypi
     assert "CIBW_ARCHS: ${{ inputs.cibw-archs }}" in workflow
     assert "python -m build --sdist" in workflow
     assert "python -m cibuildwheel --output-dir wheelhouse" in workflow

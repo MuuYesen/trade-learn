@@ -179,6 +179,7 @@ test-command = "python {project}/scripts/check_preview_wheel.py"
 
 [tool.cibuildwheel.linux]
 archs = ["x86_64", "aarch64"]
+environment-pass = ["PIP_RETRIES", "PIP_DEFAULT_TIMEOUT"]
 
 [tool.cibuildwheel.macos]
 archs = ["x86_64", "arm64"]

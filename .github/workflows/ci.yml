@@ -62,6 +62,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv lock --check
+      - run: python3 scripts/export_guide_examples.py --check
 
   silent-exceptions:
     name: no silent broad exception handlers
